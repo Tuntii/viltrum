@@ -48,7 +48,7 @@ pub:
 // Last-Modified) and get 304 for a matching If-None-Match or If-Modified-Since; a GET
 // may ask for one byte range (206, or 416 past the end). A missing, unreadable or
 // non-regular file answers 404. The answer bypasses capture, so gzip leaves it alone.
-pub fn (mut c Ctx) file(path string, o FileOptions) {
+pub fn (mut c Context) file(path string, o FileOptions) {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {
 			panic('viltrum: file() on a request that already has a response')
@@ -84,14 +84,14 @@ pub fn (mut c Ctx) file(path string, o FileOptions) {
 // empty name is collapsed; one naming '.' or '..', or holding NUL or a backslash,
 // answers 404 and is never opened, so nothing outside dir is reachable through the
 // URL. Dotfiles answer 404 too unless o.dotfiles is set.
-pub fn (mut c Ctx) static_file(dir string, rel string, o StaticOptions) {
+pub fn (mut c Context) static_file(dir string, rel string, o StaticOptions) {
 	c.static_file_at(dir, rel, &o)
 }
 
 // static_file_at is static_file with the options behind a pointer: what
 // App.static_files calls, since V -prod pins an options struct passed by value around
 // every call in the function.
-pub fn (mut c Ctx) static_file_at(dir string, rel string, o &StaticOptions) {
+pub fn (mut c Context) static_file_at(dir string, rel string, o &StaticOptions) {
 	if c.responded || c.deferred {
 		return
 	}
@@ -175,7 +175,7 @@ pub fn (mut c Ctx) static_file_at(dir string, rel string, o &StaticOptions) {
 
 // append_rel decodes rel onto pbuf name by name; false for a name that must not be
 // opened. A decoded %2F separates names like '/' does, so it cannot smuggle '..'.
-fn (mut c Ctx) append_rel(rel string, dotfiles bool) bool {
+fn (mut c Context) append_rel(rel string, dotfiles bool) bool {
 	base := c.pbuf.len
 	mut start := base
 	mut i := 0
@@ -223,7 +223,7 @@ fn (mut c Ctx) append_rel(rel string, dotfiles bool) bool {
 }
 
 // redirect_slash answers 301 to the request path with a '/' added, query kept.
-fn (mut c Ctx) redirect_slash() {
+fn (mut c Context) redirect_slash() {
 	path := c.path()
 	mut s := 0
 	for s + 1 < path.len && path[s] == `/` && path[s + 1] == `/` {
@@ -244,7 +244,7 @@ fn (mut c Ctx) redirect_slash() {
 }
 
 // open_pbuf opens the path in pbuf; -1 when it cannot be opened.
-fn (mut c Ctx) open_pbuf(info &C.viltrum_file_info) int {
+fn (mut c Context) open_pbuf(info &C.viltrum_file_info) int {
 	c.pbuf << 0
 	fd := C.viltrum_file_open(c.pbuf.data, info)
 	unsafe {
@@ -256,7 +256,7 @@ fn (mut c Ctx) open_pbuf(info &C.viltrum_file_info) int {
 // send_file answers with the open file fd, which it takes over (closes or hands to
 // the engine), or with the copy in fcache slot when fd is -1; coding names the
 // Content-Encoding its bytes are in, '' for none.
-fn (mut c Ctx) send_file(fd int, slot int, info &C.viltrum_file_info, content_type string, coding string, max_age int) {
+fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, content_type string, coding string, max_age int) {
 	etag := c.make_etag(info)
 	format_imf(info.mtime, &c.lastmod[0])
 	c.set_header('ETag', etag)
@@ -340,7 +340,7 @@ fn close_fd(fd int) {
 }
 
 // answer_head marks the response written and writes its head; length as write_head.
-fn (mut c Ctx) answer_head(status int, content_type string, coding string, length i64) {
+fn (mut c Context) answer_head(status int, content_type string, coding string, length i64) {
 	c.responded = true
 	c.wrote = true
 	c.status = status
@@ -367,7 +367,7 @@ pub fn close_file(fd int) {
 
 // make_etag is "mtime-size" in hex (with the nanoseconds where the platform has them),
 // which changes whenever the file is replaced or rewritten.
-fn (mut c Ctx) make_etag(info &C.viltrum_file_info) string {
+fn (mut c Context) make_etag(info &C.viltrum_file_info) string {
 	unsafe {
 		mut p := &c.etag[0]
 		p[0] = `"`
@@ -383,7 +383,7 @@ fn (mut c Ctx) make_etag(info &C.viltrum_file_info) string {
 	}
 }
 
-fn (mut c Ctx) max_age_value(secs int) string {
+fn (mut c Context) max_age_value(secs int) string {
 	unsafe {
 		mut p := put_str(&c.crange[0], 'max-age=')
 		p = put_uint(p, u64(secs))
@@ -393,7 +393,7 @@ fn (mut c Ctx) max_age_value(secs int) string {
 
 // content_range is "bytes start-end/size", or "bytes */size" for start < 0. It shares
 // crange with max_age_value, so it goes past the end of that one.
-fn (mut c Ctx) content_range(start i64, end i64, size i64) string {
+fn (mut c Context) content_range(start i64, end i64, size i64) string {
 	unsafe {
 		base := &c.crange[24]
 		mut p := put_str(base, 'bytes ')
@@ -432,7 +432,7 @@ fn put_hex(p &u8, n u64) &u8 {
 
 // not_modified: If-None-Match decides when present (weak comparison, RFC 9110
 // 13.1.2); otherwise If-Modified-Since, against the file's whole seconds.
-fn (c &Ctx) not_modified(etag string, mtime i64) bool {
+fn (c &Context) not_modified(etag string, mtime i64) bool {
 	if inm := c.header('if-none-match') {
 		return etag_listed(inm, etag)
 	}
@@ -445,7 +445,7 @@ fn (c &Ctx) not_modified(etag string, mtime i64) bool {
 
 // if_range_holds: a Range is honored only while If-Range, if sent, still names this
 // file: the same strong ETag or exactly its Last-Modified.
-fn (c &Ctx) if_range_holds(etag string, mtime i64) bool {
+fn (c &Context) if_range_holds(etag string, mtime i64) bool {
 	v := c.header('if-range') or { return true }
 	if v.len > 0 && v[0] == `"` {
 		return v == etag

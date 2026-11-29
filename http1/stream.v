@@ -362,19 +362,19 @@ fn chunk_head(mut out []u8, n int) {
 // chunked to HTTP/1.1 clients, closes the connection when it ends for HTTP/1.0 ones,
 // and is its own stream's DATA for HTTP/2 ones. A HEAD request, or a status without a body, gets the head alone. Middleware
 // that rewrites bodies (gzip) leaves a stream alone.
-pub fn (mut c Ctx) stream(status int, content_type string, h &StreamHandler) {
+pub fn (mut c Context) stream(status int, content_type string, h &StreamHandler) {
 	c.open_stream(status, content_type, h, false)
 }
 
 // sse answers with a Server-Sent Events stream (text/event-stream) run by h: write
 // events with Stream.event, comments with Stream.comment.
-pub fn (mut c Ctx) sse(h &StreamHandler) {
+pub fn (mut c Context) sse(h &StreamHandler) {
 	c.set_header('Cache-Control', 'no-cache')
 	c.set_header('X-Accel-Buffering', 'no') // nginx buffers responses, a stream too, without it
 	c.open_stream(200, 'text/event-stream', h, true)
 }
 
-fn (mut c Ctx) open_stream(status int, content_type string, h &StreamHandler, sse bool) {
+fn (mut c Context) open_stream(status int, content_type string, h &StreamHandler, sse bool) {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {
 			panic('viltrum: stream() on a request that already has a response')

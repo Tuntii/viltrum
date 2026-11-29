@@ -21,6 +21,15 @@ fn redirect(mut c viltrum.Ctx) {
 	c.no_content(302)
 }
 
+struct Msg {
+	message string
+}
+
+// generic method through viltrum.Ctx: V master copied its receiver (#148)
+fn json_msg(mut c viltrum.Ctx) {
+	c.json(200, Msg{ message: 'hi' })
+}
+
 fn silent(mut c viltrum.Ctx) {}
 
 fn big(mut c viltrum.Ctx) {
@@ -44,6 +53,7 @@ fn build_app() &viltrum.App {
 	mut api := a.group('/api', tag)
 	api.get('/users/:id', user)
 	a.get('/r', redirect)
+	a.get('/j', json_msg)
 	a.get('/silent', viltrum.recover, silent)
 	a.get('/big', viltrum.gzip, big)
 	a.get('/wait/:ms', viltrum.recover, wait)
@@ -69,6 +79,8 @@ fn test_routes_groups_and_global_middleware() {
 	assert r5.starts_with('HTTP/1.1 500 ') && r5.contains('Connection: close\r\n')
 	r6 := a.handle_raw('GET /big HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n')!
 	assert r6.contains('Content-Encoding: gzip\r\n')
+	r7 := a.handle_raw('GET /j HTTP/1.1\r\nHost: x\r\n\r\n')!
+	assert r7.starts_with('HTTP/1.1 200 ') && r7.ends_with('\r\n\r\n{"message":"hi"}')
 }
 
 fn test_header_injection_is_dropped() {

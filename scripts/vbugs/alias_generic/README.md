@@ -6,8 +6,8 @@ alias that has the same name as the struct it aliases gets a temporary copy as i
 writes is lost. `viltrum.Ctx` is such an alias (`pub type Ctx = http1.Ctx`), so `c.json(...)` in any handler
 marks the copy as answered and the engine answers 500.
 
-CI's V master job runs this probe (`scripts/check.sh`, `VILTRUM_V_MASTER=1`): while it fails, the example handler
-tests are skipped with a warning; when V is fixed it passes and they run again.
+Viltrum sidesteps it since #148: the struct is `http1.Context` and both `Ctx` names are aliases of it, so no
+alias shares its struct's name. The probe stays as the upstream repro.
 
 ## Report draft (not posted)
 

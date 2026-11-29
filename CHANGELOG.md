@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.7](https://github.com/Tuntii/viltrum/compare/v1.18.6...v1.18.7) (2026-11-29)
+
+### Bug Fixes
+
+* **http1:** name the context struct Context so c.json works on V master ([#148](https://github.com/Tuntii/viltrum/issues/148)) ([#149](https://github.com/Tuntii/viltrum/issues/149)) ([caae345](https://github.com/Tuntii/viltrum/commit/caae345fb3134f62243f15a1d6f9ca565e4401cd)), closes [vlang/v#32402](https://github.com/vlang/v/issues/32402)
+
 ## [1.18.6](https://github.com/Tuntii/viltrum/compare/v1.18.5...v1.18.6) (2026-11-26)
 
 ### Bug Fixes

@@ -25,7 +25,7 @@ pub fn (m Method) name() string {
 }
 
 // method_name is the request method exactly as the client sent it.
-pub fn (c &Ctx) method_name() string {
+pub fn (c &Context) method_name() string {
 	if c.head.method_raw.len == 0 {
 		return c.head.method.name()
 	}
@@ -34,17 +34,17 @@ pub fn (c &Ctx) method_name() string {
 
 // body_text is the request body as a string view, for decoders that take a string
 // (json2.decode[T](c.body_text())). Valid until the handler returns.
-pub fn (c &Ctx) body_text() string {
+pub fn (c &Context) body_text() string {
 	return str_view(c.body_bytes, 0, c.body_bytes.len)
 }
 
-pub fn (mut c Ctx) html(status int, s string) {
+pub fn (mut c Context) html(status int, s string) {
 	c.respond(status, ct_html, s.str, s.len)
 }
 
 // redirect answers status (301, 302, 303, 307 or 308) with a Location header and an
 // empty body. 303 sends a browser's form POST on as a GET; 307 and 308 keep the method.
-pub fn (mut c Ctx) redirect(status int, location string) {
+pub fn (mut c Context) redirect(status int, location string) {
 	c.set_header('Location', location)
 	c.respond(status, '', unsafe { nil }, 0)
 }
@@ -76,7 +76,7 @@ pub:
 
 // cookie returns the value of the request cookie name, unquoted. Every Cookie header
 // is searched; the first match wins.
-pub fn (c &Ctx) cookie(name string) ?string {
+pub fn (c &Context) cookie(name string) ?string {
 	for k in 0 .. c.head.nfields {
 		f := c.head.fields[k]
 		if !eq_ci_span(c.buf, f.name, 'cookie') {
@@ -129,7 +129,7 @@ pub fn (c &Ctx) cookie(name string) ?string {
 
 // set_cookie adds a Set-Cookie header. A cookie whose name is not a token, or whose
 // value, path or domain holds a character a cookie cannot carry, is dropped.
-pub fn (mut c Ctx) set_cookie(ck Cookie) {
+pub fn (mut c Context) set_cookie(ck Cookie) {
 	if !valid_name(ck.name) || !valid_cookie_value(ck.value) || !valid_attr(ck.path)
 		|| !valid_attr(ck.domain) {
 		$if viltrum_debug ? {
@@ -174,7 +174,7 @@ pub fn (mut c Ctx) set_cookie(ck Cookie) {
 
 // clear_cookie tells the browser to drop cookie name now (Max-Age=0). Path and
 // domain must match the ones it was set with.
-pub fn (mut c Ctx) clear_cookie(ck Cookie) {
+pub fn (mut c Context) clear_cookie(ck Cookie) {
 	c.set_cookie(Cookie{
 		...ck
 		value:   ''
@@ -207,7 +207,7 @@ fn valid_attr(v string) bool {
 
 // set_allow adds the Allow header for a 405 from c.allow, the methods the router
 // has for this path (the engine fills it in before a 405 chain runs).
-pub fn (mut c Ctx) set_allow() {
+pub fn (mut c Context) set_allow() {
 	if c.allow == 0 {
 		return
 	}
@@ -235,14 +235,14 @@ pub fn (mut c Ctx) set_allow() {
 // can point into it while nextra is 0, so that is when it starts over; begin()
 // does not touch it, which keeps it off the path of every request.
 
-fn (mut c Ctx) hval_open() {
+fn (mut c Context) hval_open() {
 	if c.nextra == 0 {
 		c.nhval = 0
 		c.hval_full = false
 	}
 }
 
-fn (mut c Ctx) hval_put(s string) {
+fn (mut c Context) hval_put(s string) {
 	if c.nhval + s.len > c.hval.len {
 		c.hval_full = true
 		return
@@ -251,14 +251,14 @@ fn (mut c Ctx) hval_put(s string) {
 	c.nhval += s.len
 }
 
-fn (mut c Ctx) hval_int(n int) {
+fn (mut c Context) hval_int(n int) {
 	mut tmp := [12]u8{}
 	end := unsafe { put_uint(&tmp[0], u64(n)) }
 	c.hval_put(unsafe { tos(&tmp[0], int(end - &tmp[0])) })
 }
 
 // hval_header sets name to the value written since start, unless it did not fit.
-fn (mut c Ctx) hval_header(name string, start int) {
+fn (mut c Context) hval_header(name string, start int) {
 	if c.hval_full {
 		$if viltrum_debug ? {
 			panic('viltrum: response header values over ${c.hval.len} bytes') // cold: debug builds only

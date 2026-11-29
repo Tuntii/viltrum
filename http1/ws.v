@@ -342,7 +342,7 @@ pub fn valid_utf8(p &u8, n int) bool {
 // connection to h once the response is out, or refuses an invalid upgrade: 426 for
 // a plain request or another WebSocket version, 403 for an Origin h rejects, 400
 // for anything else wrong.
-pub fn (mut c Ctx) ws_upgrade(h &WsHandler) {
+pub fn (mut c Context) ws_upgrade(h &WsHandler) {
 	if !c.field_has_token('upgrade', 'websocket') {
 		c.set_header('Upgrade', 'websocket')
 		c.text(426, 'websocket upgrade required')
@@ -387,7 +387,7 @@ pub fn (mut c Ctx) ws_upgrade(h &WsHandler) {
 
 // field_has_token reports whether any request field named name lists tok in its
 // comma-separated value (both compared without case).
-fn (c &Ctx) field_has_token(name string, tok string) bool {
+fn (c &Context) field_has_token(name string, tok string) bool {
 	for k in 0 .. c.head.nfields {
 		f := c.head.fields[k]
 		if !eq_ci_span(c.buf, f.name, name) {

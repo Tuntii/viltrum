@@ -40,7 +40,7 @@ pub fn (p FormPart) safe_filename() ?string {
 
 // form_value returns the first field called name of a form body: a urlencoded
 // field with %XX and '+' decoded, or a multipart part that is not a file, as sent.
-pub fn (mut c Ctx) form_value(name string) ?string {
+pub fn (mut c Context) form_value(name string) ?string {
 	ct := c.header('content-type') or { return none }
 	if is_media(ct, 'application/x-www-form-urlencoded') {
 		return c.pair_value(c.body_bytes, 0, c.body_bytes.len, name)
@@ -57,12 +57,12 @@ pub fn (mut c Ctx) form_value(name string) ?string {
 	return none
 }
 
-pub fn (mut c Ctx) form_int(name string) ?i64 {
+pub fn (mut c Context) form_int(name string) ?i64 {
 	return parse_i64(c.form_value(name)?)
 }
 
 // form_file returns the first file part called name of a multipart/form-data body.
-pub fn (c &Ctx) form_file(name string) ?FormPart {
+pub fn (c &Context) form_file(name string) ?FormPart {
 	mut it := c.form_parts()
 	return next_file(mut it, name)
 }
@@ -97,7 +97,7 @@ mut:
 //		p := it.next() or { break }
 //		...
 //	}
-pub fn (c &Ctx) form_parts() FormParts {
+pub fn (c &Context) form_parts() FormParts {
 	ct := c.header('content-type') or { '' }
 	if !is_media(ct, 'multipart/form-data') {
 		return FormParts{

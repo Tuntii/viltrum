@@ -20,7 +20,14 @@ struct HeaderPair {
 //
 // Every string or slice a Ctx returns about the request points into connection
 // buffers and is valid only until the handler returns. Clone it to keep it.
-pub struct Ctx {
+//
+// The struct is named Context and Ctx is an alias because V master copies the
+// receiver of generic methods (c.json) called through an alias named like its
+// struct (viltrum.Ctx = http1.Ctx), so the response went to a copy and the engine
+// answered 500 (#148, vlang/v#32402).
+pub type Ctx = Context
+
+pub struct Context {
 pub mut:
 	// request
 	buf         []u8 // the whole message
@@ -112,7 +119,7 @@ pub fn Ctx.new() Ctx {
 }
 
 // begin resets per-request state for msg; c.head must already hold its parsed head.
-pub fn (mut c Ctx) begin(msg []u8) {
+pub fn (mut c Context) begin(msg []u8) {
 	c.buf = msg
 	c.body_bytes = view(msg, 0, 0)
 	c.nparams = 0
@@ -135,12 +142,12 @@ pub fn (mut c Ctx) begin(msg []u8) {
 	}
 }
 
-pub fn (mut c Ctx) set_body(b []u8) {
+pub fn (mut c Context) set_body(b []u8) {
 	c.body_bytes = b
 }
 
 // set_chunked_body decodes the chunked body that starts at buf[start].
-pub fn (mut c Ctx) set_chunked_body(start int) {
+pub fn (mut c Context) set_chunked_body(start int) {
 	unsafe {
 		c.cbuf.len = 0
 	}
@@ -150,23 +157,23 @@ pub fn (mut c Ctx) set_chunked_body(start int) {
 
 // --- request ---
 
-pub fn (c &Ctx) method() Method {
+pub fn (c &Context) method() Method {
 	return c.head.method
 }
 
-pub fn (c &Ctx) path() string {
+pub fn (c &Context) path() string {
 	if c.head.path.len == 0 {
 		return '/'
 	}
 	return str_view(c.buf, c.head.path.start, c.head.path.len)
 }
 
-pub fn (c &Ctx) query() string {
+pub fn (c &Context) query() string {
 	return str_view(c.buf, c.head.query.start, c.head.query.len)
 }
 
 // header returns the first request field named name (any case).
-pub fn (c &Ctx) header(name string) ?string {
+pub fn (c &Context) header(name string) ?string {
 	for k in 0 .. c.head.nfields {
 		f := c.head.fields[k]
 		if eq_ci_span(c.buf, f.name, name) {
@@ -184,7 +191,7 @@ mut:
 }
 
 // header_values iterates every request field named name (repeated fields are not joined).
-pub fn (c &Ctx) header_values(name string) HeaderValues {
+pub fn (c &Context) header_values(name string) HeaderValues {
 	return HeaderValues{
 		c:    unsafe { c }
 		name: name
@@ -202,7 +209,7 @@ pub fn (mut it HeaderValues) next() ?string {
 	return none
 }
 
-pub fn (c &Ctx) param(name string) ?string {
+pub fn (c &Context) param(name string) ?string {
 	for k in 0 .. c.nparams {
 		if c.param_names[k] == name {
 			s := c.params[k]
@@ -212,20 +219,20 @@ pub fn (c &Ctx) param(name string) ?string {
 	return none
 }
 
-pub fn (c &Ctx) param_int(name string) ?i64 {
+pub fn (c &Context) param_int(name string) ?i64 {
 	return parse_i64(c.param(name)?)
 }
 
 // query_param returns the first value of name in the query string with %XX and '+'
 // decoded. A value without escapes is a view into the request; a decoded one lives
 // in a per-request buffer. Both are valid until the handler returns.
-pub fn (mut c Ctx) query_param(name string) ?string {
+pub fn (mut c Context) query_param(name string) ?string {
 	return c.pair_value(c.buf, c.head.query.start, c.head.query.start + c.head.query.len, name)
 }
 
 // pair_value finds name among the urlencoded pairs of src[start..end] (a query string
 // or a form body) and returns its value decoded.
-fn (mut c Ctx) pair_value(src []u8, start int, end int, name string) ?string {
+fn (mut c Context) pair_value(src []u8, start int, end int, name string) ?string {
 	mut i := start
 	for i < end {
 		ks := i
@@ -253,15 +260,15 @@ fn (mut c Ctx) pair_value(src []u8, start int, end int, name string) ?string {
 	return none
 }
 
-pub fn (mut c Ctx) query_int(name string) ?i64 {
+pub fn (mut c Context) query_int(name string) ?i64 {
 	return parse_i64(c.query_param(name)?)
 }
 
-pub fn (c &Ctx) body() []u8 {
+pub fn (c &Context) body() []u8 {
 	return c.body_bytes
 }
 
-pub fn (c &Ctx) body_int() ?i64 {
+pub fn (c &Context) body_int() ?i64 {
 	b := c.body_bytes
 	if b.len == 0 {
 		return none
@@ -271,11 +278,11 @@ pub fn (c &Ctx) body_int() ?i64 {
 
 // worker_id is the index of the worker serving this request (0 .. workers-1), for
 // per-worker state that must not be shared between threads.
-pub fn (c &Ctx) worker_id() int {
+pub fn (c &Context) worker_id() int {
 	return c.worker
 }
 
-fn (mut c Ctx) key_is(src []u8, s int, e int, name string) bool {
+fn (mut c Context) key_is(src []u8, s int, e int, name string) bool {
 	if !needs_decode(src, s, e) {
 		return str_view(src, s, e - s) == name
 	}
@@ -296,7 +303,7 @@ fn needs_decode(buf []u8, s int, e int) bool {
 	return false
 }
 
-fn (mut c Ctx) decoded(src []u8, s int, e int) string {
+fn (mut c Context) decoded(src []u8, s int, e int) string {
 	if !needs_decode(src, s, e) {
 		return str_view(src, s, e - s)
 	}
@@ -326,7 +333,7 @@ fn (mut c Ctx) decoded(src []u8, s int, e int) string {
 
 // begin_resumed resets the Ctx for a response written after its request is gone
 // (see after). Only the request's method, version and keep-alive survive.
-pub fn (mut c Ctx) begin_resumed(method Method, minor int, keep_alive bool) {
+pub fn (mut c Context) begin_resumed(method Method, minor int, keep_alive bool) {
 	c.head.method = method
 	c.head.minor = minor
 	c.head.keep_alive = keep_alive
@@ -341,7 +348,7 @@ pub fn (mut c Ctx) begin_resumed(method Method, minor int, keep_alive bool) {
 // --- chain ---
 
 // next runs the rest of the chain. Middleware calls it; the final handler does not.
-pub fn (mut c Ctx) next() {
+pub fn (mut c Context) next() {
 	c.idx++
 	if c.idx < c.chain.len {
 		c.chain[c.idx](mut c)
@@ -357,7 +364,7 @@ pub fn (mut c Ctx) next() {
 // are dropped, so pass what cb needs in arg. Requests pipelined behind this one
 // wait their turn; over HTTP/2 only this request's stream waits. Middleware that runs after next() sees no response yet, so a
 // deferred response is not gzipped. ms <= 0 calls cb right away.
-pub fn (mut c Ctx) after(ms int, cb Resume, arg u64) {
+pub fn (mut c Context) after(ms int, cb Resume, arg u64) {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {
 			panic('viltrum: after() on a request that already has a response')
@@ -380,7 +387,7 @@ pub fn (mut c Ctx) after(ms int, cb Resume, arg u64) {
 // caller (0 is not wakeable). The request is gone when cb runs, as with after,
 // and cb may suspend again. Over HTTP/2 only the timeout applies; wake answers
 // an HTTP/1.1 request.
-pub fn (mut c Ctx) suspend(token u64, timeout_ms int, cb Resume, arg u64) {
+pub fn (mut c Context) suspend(token u64, timeout_ms int, cb Resume, arg u64) {
 	c.after(timeout_ms, cb, arg)
 	if c.deferred && token != 0 {
 		c.defer_token = token
@@ -394,7 +401,7 @@ pub fn (mut c Ctx) suspend(token u64, timeout_ms int, cb Resume, arg u64) {
 // in arg. Before the handler returns, fetch_body and fetch_header add to the request;
 // target, body and header values may be views of this request, they are copied when
 // the handler returns.
-pub fn (mut c Ctx) fetch(up Upstream, method Method, target string, cb Resume, arg u64) {
+pub fn (mut c Context) fetch(up Upstream, method Method, target string, cb Resume, arg u64) {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {
 			panic('viltrum: fetch() on a request that already has a response')
@@ -414,7 +421,7 @@ pub fn (mut c Ctx) fetch(up Upstream, method Method, target string, cb Resume, a
 }
 
 // fetch_body sets the body of the request fetch sends (Content-Length is added).
-pub fn (mut c Ctx) fetch_body(data []u8) {
+pub fn (mut c Context) fetch_body(data []u8) {
 	if c.fetching {
 		c.fetch_body = data
 	}
@@ -424,7 +431,7 @@ pub fn (mut c Ctx) fetch_body(data []u8) {
 // frames the request, so Host, Content-Length, Transfer-Encoding and the
 // connection's own fields (fetch_reserved) are dropped, as is a field that is not a
 // valid header.
-pub fn (mut c Ctx) fetch_header(name string, value string) {
+pub fn (mut c Context) fetch_header(name string, value string) {
 	if c.fetching && c.nfetch_hdrs < c.fetch_hdrs.len && valid_name(name) && valid_value(value)
 		&& !fetch_reserved(name) {
 		c.fetch_hdrs[c.nfetch_hdrs] = HeaderPair{name, value}
@@ -451,18 +458,18 @@ fn fetch_reserved(name string) bool {
 
 // fetched is the reply in a fetch callback: err, status and body. body is valid
 // until the callback returns.
-pub fn (c &Ctx) fetched() Fetched {
+pub fn (c &Context) fetched() Fetched {
 	return c.reply
 }
 
 // fetched_header is the first field of the reply named name (any case).
-pub fn (c &Ctx) fetched_header(name string) ?string {
+pub fn (c &Context) fetched_header(name string) ?string {
 	return reply_header(c.reply_head, name)
 }
 
 // fetch_valid is whether the request fetch asked for can go out: a known method and
 // a target with no space or control byte, which would split the request line.
-pub fn (c &Ctx) fetch_valid() bool {
+pub fn (c &Context) fetch_valid() bool {
 	if c.fetch_method == .other {
 		return false
 	}
@@ -476,7 +483,7 @@ pub fn (c &Ctx) fetch_valid() bool {
 
 // write_fetch appends the request fetch asked for to out: request line, Host,
 // Content-Length, the added headers, the body.
-pub fn (c &Ctx) write_fetch(mut out []u8, host string) {
+pub fn (c &Context) write_fetch(mut out []u8, host string) {
 	append_str(mut out, c.fetch_method.name())
 	out << ` `
 	append_str(mut out, if c.fetch_target.len > 0 { c.fetch_target } else { '/' })
@@ -499,14 +506,14 @@ pub fn (c &Ctx) write_fetch(mut out []u8, host string) {
 
 // close asks the engine to close the connection after this response. Call it
 // before writing the response so the Connection header says so.
-pub fn (mut c Ctx) close() {
+pub fn (mut c Context) close() {
 	c.close_after = true
 }
 
 // set_header adds a response header. At most 16; the strings must stay valid until
 // the response is written (literals and request views are fine). A header whose name
 // is not a token or whose value holds CR, LF or NUL is dropped, never written.
-pub fn (mut c Ctx) set_header(name string, value string) {
+pub fn (mut c Context) set_header(name string, value string) {
 	if !valid_name(name) || !valid_value(value) {
 		return
 	}
@@ -546,7 +553,7 @@ fn valid_value(v string) bool {
 	return true
 }
 
-pub fn (c &Ctx) has_header(name string) bool {
+pub fn (c &Context) has_header(name string) bool {
 	for k in 0 .. c.nextra {
 		if eq_fold(c.extra[k].name, name) {
 			return true
@@ -568,11 +575,11 @@ fn eq_fold(a string, b string) bool {
 	return true
 }
 
-pub fn (mut c Ctx) text(status int, s string) {
+pub fn (mut c Context) text(status int, s string) {
 	c.respond(status, ct_text, s.str, s.len)
 }
 
-pub fn (mut c Ctx) text_int(status int, n i64) {
+pub fn (mut c Context) text_int(status int, n i64) {
 	unsafe {
 		c.jbuf.len = 0
 	}
@@ -580,7 +587,7 @@ pub fn (mut c Ctx) text_int(status int, n i64) {
 	c.respond(status, ct_text, c.jbuf.data, c.jbuf.len)
 }
 
-pub fn (mut c Ctx) json[T](status int, val T) {
+pub fn (mut c Context) json[T](status int, val T) {
 	unsafe {
 		c.jbuf.len = 0
 	}
@@ -589,27 +596,27 @@ pub fn (mut c Ctx) json[T](status int, val T) {
 	_ = c.respond(status, ct_json, c.jbuf.data, c.jbuf.len)
 }
 
-pub fn (mut c Ctx) bytes(status int, content_type string, data []u8) {
+pub fn (mut c Context) bytes(status int, content_type string, data []u8) {
 	c.respond(status, content_type, data.data, data.len)
 }
 
-pub fn (mut c Ctx) no_content(status int) {
+pub fn (mut c Context) no_content(status int) {
 	c.respond(status, '', unsafe { nil }, 0)
 }
 
 // captured_body is what a handler wrote while capture was on.
-pub fn (c &Ctx) captured_body() []u8 {
+pub fn (c &Context) captured_body() []u8 {
 	return view(c.jbuf, 0, c.jbuf.len)
 }
 
 // send_captured writes the captured response with body, which may be a re-encoding
 // of captured_body (content_encoding names it, '' for none).
-pub fn (mut c Ctx) send_captured(body []u8, content_encoding string) {
+pub fn (mut c Context) send_captured(body []u8, content_encoding string) {
 	c.write_response(c.status, c.cap_type, content_encoding, body.data, body.len)
 }
 
 // respond returns false when a response was already sent, or is deferred (after, fetch).
-fn (mut c Ctx) respond(status int, content_type string, body voidptr, n int) bool {
+fn (mut c Context) respond(status int, content_type string, body voidptr, n int) bool {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {
 			panic('viltrum: second response for one request')
@@ -632,14 +639,14 @@ fn (mut c Ctx) respond(status int, content_type string, body voidptr, n int) boo
 	return true
 }
 
-fn (mut c Ctx) write_response(status int, content_type string, content_encoding string, body voidptr, n int) {
+fn (mut c Context) write_response(status int, content_type string, content_encoding string, body voidptr, n int) {
 	if !c.write_response_fast(status, content_type, content_encoding, body, n) {
 		c.write_response_slow(status, content_type, content_encoding, body, n)
 	}
 }
 
 // write_response_slow is the piece-by-piece writer, for what the fast one declines.
-fn (mut c Ctx) write_response_slow(status int, content_type string, content_encoding string, body voidptr, n int) {
+fn (mut c Context) write_response_slow(status int, content_type string, content_encoding string, body voidptr, n int) {
 	length := if body_allowed(status) { i64(n) } else { i64(-1) }
 	c.write_head(status, content_type, content_encoding, length)
 	if n > 0 && body_allowed(status) && c.head.method != .head {
@@ -648,7 +655,7 @@ fn (mut c Ctx) write_response_slow(status int, content_type string, content_enco
 }
 
 // write_head writes the status line and headers; length < 0 leaves Content-Length out.
-fn (mut c Ctx) write_head(status int, content_type string, content_encoding string, length i64) {
+fn (mut c Context) write_head(status int, content_type string, content_encoding string, length i64) {
 	write_status_line(mut c.out, status)
 	if content_type.len > 0 {
 		write_header(mut c.out, 'Content-Type', if valid_value(content_type) {
@@ -686,7 +693,7 @@ fn (mut c Ctx) write_head(status int, content_type string, content_encoding stri
 // plain copies; a push per piece was about 20 calls per response. It declines (false)
 // when out lacks room or is a slice, or the status is not three digits.
 @[direct_array_access]
-fn (mut c Ctx) write_response_fast(status int, content_type string, content_encoding string, body voidptr, n int) bool {
+fn (mut c Context) write_response_fast(status int, content_type string, content_encoding string, body voidptr, n int) bool {
 	if status < 100 || status > 999 || c.out.flags.has(.is_slice) {
 		return false
 	}

@@ -20,7 +20,7 @@ mut:
 }
 
 // stat_pbuf describes the path in pbuf in info without opening it.
-fn (mut c Ctx) stat_pbuf(info &C.viltrum_file_info) {
+fn (mut c Context) stat_pbuf(info &C.viltrum_file_info) {
 	c.pbuf << 0
 	C.viltrum_file_stat(c.pbuf.data, info)
 	unsafe {
@@ -31,7 +31,7 @@ fn (mut c Ctx) stat_pbuf(info &C.viltrum_file_info) {
 // load_pbuf is the regular file in pbuf, which stat_pbuf described in info: an fcache
 // slot holding its bytes (fd -1), or an open fd (slot -1) for one not cached. info
 // ends up describing what is served. -1, -1 when it can no longer be opened.
-fn (mut c Ctx) load_pbuf(info &C.viltrum_file_info) (int, int) {
+fn (mut c Context) load_pbuf(info &C.viltrum_file_info) (int, int) {
 	key := str_view(c.pbuf, 0, c.pbuf.len)
 	slot := c.fcache_idx[key] - 1 // slots are kept +1: `or {}` on a miss would allocate its error
 	if slot >= 0 && info.ino >= 0 && same_file(&c.fcache[slot].info, info) {
@@ -51,7 +51,7 @@ fn (mut c Ctx) load_pbuf(info &C.viltrum_file_info) (int, int) {
 
 // cache_fd reads the file at fd into slot (a new one for -1) and closes it: the slot,
 // or -1 with fd left open when the budget is spent or the read comes up short.
-fn (mut c Ctx) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
+fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 	n := int(info.size)
 	old := if slot >= 0 { c.fcache[slot].data.cap } else { 0 }
 	if n > old && c.fcache_bytes + n - old > file_cache_max {

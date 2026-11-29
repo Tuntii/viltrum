@@ -10,7 +10,7 @@ import viltrum.router
 
 pub const version = '1.18.6'
 
-pub type Ctx = http1.Ctx
+pub type Ctx = http1.Context
 pub type Handler = fn (mut Ctx)
 
 pub type Method = http1.Method

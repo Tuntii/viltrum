@@ -44,6 +44,7 @@ mut:
 	limit int
 	body  []u8      // q_items: the JSON page
 	rows  []Fortune // q_fortunes: the table's rows, as read
+	text  []u8      // q_fortunes: the rows' messages, which rows' strings view
 }
 
 @[heap]
@@ -177,7 +178,7 @@ fn pg_run(pp &Pg) {
 			i := <-p.jobs
 			if p.slots[i].kind == q_fortunes {
 				// no rows (an error, or a connection without the table) answers 503
-				ok := c.fortunes(mut wb, mut p.slots[i].rows) or {
+				ok := c.fortunes(mut wb, mut p.slots[i].rows, mut p.slots[i].text) or {
 					p.slots[i].rows.clear()
 					p.done(i)
 					break
@@ -504,7 +505,7 @@ fn (mut c PgConn) query(mut b []u8, min int, max int, limit int, mut out []u8) !
 
 // fortunes runs the prepared fortune query into rows. false when the server
 // answered with an error.
-fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
+fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune, mut text []u8) !bool {
 	b.clear()
 	mut at := msg(mut b, `B`)
 	put_cstr(mut b, '')
@@ -521,6 +522,7 @@ fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
 	seal(mut b, at)
 	c.sock.write(b)!
 	rows.clear()
+	text.clear()
 	mut ok := true
 	for {
 		t, body := c.next()!
@@ -533,7 +535,16 @@ fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
 			}
 			at2 := 6 + if n > 0 { n } else { 0 }
 			m := be32(body, at2)
-			msg_ := if m > 0 { body[at2 + 4..at2 + 4 + m].bytestr() } else { '' }
+			// the message is a view into text, which the slot reuses: no allocation per row once
+			// text has grown. A view from before text grows keeps the old block alive (GC).
+			mut msg_ := ''
+			if m > 0 {
+				start := text.len
+				unsafe {
+					text.push_many(&body[at2 + 4], m)
+					msg_ = tos(&text[start], m)
+				}
+			}
 			rows << Fortune{id, msg_}
 		} else if t == `E` {
 			ok = false

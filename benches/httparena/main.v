@@ -1,6 +1,5 @@
 module main
 
-import encoding.html
 import net
 import os
 import viltrum
@@ -241,10 +240,44 @@ fn fortunes_page(rows []Fortune) string {
 	return $tmpl('fortunes.html')
 }
 
-// esc is encoding.html's escape, named here because a template sees the function's
-// scope, not the file's imports.
+// esc escapes s as encoding.html's escape does (& < > " '), in one pass and one
+// allocation, none when nothing needs escaping. html.escape runs replace_each twice,
+// which was a quarter of a fortunes request's CPU.
 fn esc(s string) string {
-	return html.escape(s)
+	mut extra := 0
+	for b in s {
+		extra += match b {
+			`&`, `"`, `'` { 4 }
+			`<`, `>` { 3 }
+			else { 0 }
+		}
+	}
+	if extra == 0 {
+		return s
+	}
+	unsafe {
+		mut p := malloc_noscan(s.len + extra + 1)
+		mut j := 0
+		for b in s {
+			r := match b {
+				`&` { '&amp;' }
+				`<` { '&lt;' }
+				`>` { '&gt;' }
+				`"` { '&#34;' }
+				`\'` { '&#39;' }
+				else { '' }
+			}
+			if r.len == 0 {
+				p[j] = b
+				j++
+			} else {
+				vmemcpy(p + j, r.str, r.len)
+				j += r.len
+			}
+		}
+		p[j] = 0
+		return tos(p, j)
+	}
 }
 
 fn delay_done(mut c viltrum.Ctx, ms u64) {

@@ -38,7 +38,7 @@ mut:
 	body      []u8
 	recv_win  i64 // what the client may still send on it
 	length    i64 = -1 // the request's content-length, checked against its DATA
-	reserve   i64 // what it counts against the body budget while it receives
+	reserve   i64  // what it counts against the body budget while it receives
 	send_win  i64  // what we may still send on it
 	out       []u8 // response body held back, from out_off
 	out_off   int

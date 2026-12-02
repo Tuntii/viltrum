@@ -86,13 +86,13 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
-	// trailer fields (set_trailer), sent after the body on HTTP/2
-	trailers  [4]HeaderPair
-	ntrailers int
 	qbuf   []u8   // percent-decoded query values
 	cbuf   []u8   // decoded chunked bodies
 	jbuf   []u8   // JSON bodies and captured bodies
 	ws_acc [28]u8 // Sec-WebSocket-Accept until the 101 is written
+	// trailer fields (set_trailer), sent after the body on HTTP/2
+	trailers  [4]HeaderPair
+	ntrailers int
 	// header values composed in place (Set-Cookie, Allow); see dx.v
 	hval      [512]u8
 	nhval     int

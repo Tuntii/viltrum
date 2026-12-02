@@ -14,15 +14,16 @@ fn test_get_sum() {
 	// the benchmark's request: SumRequest{a = 1, b = 2}
 	assert grpc_call([u8(0), 0, 0, 0, 4, 0x08, 1, 0x10, 2]) == [u8(0), 0, 0, 0, 2, 0x08, 3]
 	// multi-byte varints, fields in any order, an unknown field skipped
-	assert grpc_call([u8(0), 0, 0, 0, 9, 0x10, 0xe7, 0x07, 0x1a, 1, 0x41, 0x08, 0xac, 0x02]) == [
-		u8(0), 0, 0, 0, 3, 0x08, 0x93, 0x0a]
+	mixed := [u8(0), 0, 0, 0, 9, 0x10, 0xe7, 0x07, 0x1a, 1, 0x41, 0x08, 0xac, 0x02]
+	assert grpc_call(mixed) == [u8(0), 0, 0, 0, 3, 0x08, 0x93, 0x0a]
 	// a + b = 0 leaves the field out; a negative int32 is ten bytes
 	assert grpc_call([u8(0), 0, 0, 0, 0]) == [u8(0), 0, 0, 0, 0]
 	assert grpc_call([u8(0), 0, 0, 0, 2, 0x08, 0x7f]).len == 7
-	neg := grpc_call([u8(0), 0, 0, 0, 11, 0x08, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-		0xff, 0x01])
-	assert neg == [u8(0), 0, 0, 0, 11, 0x08, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-		0x01]
+	mut neg := [u8(0), 0, 0, 0, 11, 0x08]
+	neg << []u8{len: 9, init: 0xff}
+	neg[6] = 0xfe
+	neg << 0x01
+	assert grpc_call(neg) == neg
 	// malformed: an empty body comes back
 	for bad in [[u8(0), 0, 0, 0, 3, 0x08, 1], [u8(0), 0, 0, 0, 2, 0x08, 0x80],
 		[u8(1), 0, 0, 0, 2, 0x08, 1], [u8(0), 0, 0, 0, 2, 0x0d, 1]] {

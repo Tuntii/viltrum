@@ -97,12 +97,12 @@ fn test_server_initial() {
 		server.free()
 	}
 	head := qhex('c1000000010008f067a5502a4262b50040750001')
-	payload := qhex('02000000000600405a020000560303eefce7f7b37ba1d1632e96677825ddf73988cfc79825df566dc5430b9a045a1200130100002e00330024001d00209d3c940d89690b84d08a60993c144eca684d1081287c834d5311bcf32bb9da1a002b00020304')
+	payload := qfile('rfc9001_a3_payload.hex')
 	mut pkt := head.clone()
 	pkt << payload
 	pkt << []u8{len: 16}
 	server.seal(mut pkt, 1, head.len, 2, payload.len)
-	assert pkt == qhex('cf000000010008f067a5502a4262b5004075c0d95a482cd0991cd25b0aac406a5816b6394100f37a1c69797554780bb38cc5a99f5ede4cf73c3ec2493a1839b3dbcba3f6ea46c5b7684df3548e7ddeb9c3bf9c73cc3f3bded74b562bfb19fb84022f8ef4cdd93795d77d06edbb7aaf2f58891850abbdca3d20398c276456cbc42158407dd074ee')
+	assert pkt == qfile('rfc9001_a3_packet.hex')
 	// a client that has seen packet 0 in this space reads the 2-byte number as 1
 	got := server.open(mut pkt, pkt.len, 18, 0) or { panic('does not open') }
 	assert got.pn == 1 && got.n == payload.len && pkt[got.hdr_len..got.hdr_len + got.n] == payload

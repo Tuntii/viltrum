@@ -22,6 +22,18 @@ fn h2_big(mut c http1.Ctx) {
 	c.bytes(200, 'application/octet-stream', big_body)
 }
 
+// h2_tr answers as gRPC does: the status in a trailer field after the body
+fn h2_tr(mut c http1.Ctx) {
+	c.set_trailer('Grpc-Status', '0')
+	c.set_trailer('grpc-message', 'ok')
+	c.text(200, 'body')
+}
+
+fn h2_bigtr(mut c http1.Ctx) {
+	c.set_trailer('grpc-status', '0')
+	c.bytes(200, 'application/octet-stream', big_body)
+}
+
 fn h2_headers_back(mut c http1.Ctx) {
 	c.set_header('X-Cookie', c.header('cookie') or { '' })
 	c.set_header('Set-Cookie', 'k=v')
@@ -142,6 +154,8 @@ fn h2_router() &router.Router {
 	r.add(.get, '/baseline2', [http1.Handler(h2_sum)]) or { panic(err) }
 	r.add(.post, '/echo', [http1.Handler(h2_echo)]) or { panic(err) }
 	r.add(.get, '/big', [http1.Handler(h2_big)]) or { panic(err) }
+	r.add(.get, '/tr', [http1.Handler(h2_tr)]) or { panic(err) }
+	r.add(.get, '/bigtr', [http1.Handler(h2_bigtr)]) or { panic(err) }
 	r.add(.get, '/headers', [http1.Handler(h2_headers_back)]) or { panic(err) }
 	r.add(.get, '/file', [http1.Handler(h2_file)]) or { panic(err) }
 	r.add(.get, '/defer', [http1.Handler(h2_defer)]) or { panic(err) }
@@ -797,6 +811,45 @@ fn test_flow_control_holds_and_releases() {
 	assert c.h2.open == 0 && c.h2.sending == 0
 }
 
+// Trailer fields end the stream in a HEADERS frame after the body, also when flow
+// control held the body back.
+fn test_trailers_follow_the_body() {
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [[u32(http2.settings_initial_window_size), 1000]])
+	mut cl := Client{}
+	feed(mut w, mut c, cl.get(1, '/tr'))
+	mut fs := parse(take(mut w, mut c))
+	assert fs.map(it.typ) == [http2.frame_headers, http2.frame_data, http2.frame_headers]
+	assert fs.map(it.flags & http2.flag_end_stream) == [u8(0), 0, http2.flag_end_stream]
+	mut r := cl.responses(fs)
+	assert r[1].body == 'body'.bytes() && r[1].ended
+	assert r[1].headers['grpc-status'] == '0' && r[1].headers['grpc-message'] == 'ok'
+	// held back: the trailers wait for the last DATA
+	feed(mut w, mut c, cl.get(3, '/bigtr'))
+	r = cl.responses(parse(take(mut w, mut c)))
+	assert r[3].body.len == 1000 && !r[3].ended && 'grpc-status' !in r[3].headers
+	mut got := r[3].body.clone()
+	feed(mut w, mut c, window_update(3, 200000))
+	r = cl.responses(parse(take(mut w, mut c)))
+	assert !r[3].ended && 'grpc-status' !in r[3].headers // the connection window holds it
+	got << r[3].body
+	feed(mut w, mut c, window_update(0, 200000))
+	fs = parse(take(mut w, mut c))
+	r = cl.responses(fs)
+	got << r[3].body
+	assert got == big_body && r[3].ended && r[3].headers['grpc-status'] == '0'
+	assert fs.last().typ == http2.frame_headers
+	assert c.h2.open == 0 && c.h2.sending == 0
+	// the next response on the stream's slot carries none
+	feed(mut w, mut c, cl.get(5, '/big'))
+	mut all := take(mut w, mut c)
+	feed(mut w, mut c, window_update(5, 200000))
+	all << take(mut w, mut c)
+	fs = parse(all)
+	assert cl.responses(fs)[5].ended
+	assert fs.filter(it.stream == 5 && it.typ == http2.frame_headers).len == 1
+}
+
 fn test_file_answer_streams() {
 	data := []u8{len: 150000, init: u8(index * 13)}
 	os.write_file_array(h2_file_path, data) or { panic(err) }
@@ -1119,8 +1172,8 @@ fn requests(mut cl Client, path string, id u32, n int, window bool) [][]u8 {
 // on an open connection allocates nothing, including one whose response flow
 // control holds back on its stream.
 fn test_h2_allocates_nothing() {
-	for path in ['/baseline2?a=1&b=2', '/big'] {
-		big := path == '/big'
+	for path in ['/baseline2?a=1&b=2', '/big', '/tr', '/bigtr'] {
+		big := path.starts_with('/big')
 		mut w := new_worker(h2_router(), Options{}, 0)
 		mut c := open(mut w, [])
 		mut cl := Client{}

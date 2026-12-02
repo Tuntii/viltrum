@@ -126,6 +126,7 @@ fn main() {
 		c.set_header('Allow', 'GET, HEAD, POST, OPTIONS')
 		c.text(200, '')
 	})
+	app.post('/benchmark.BenchmarkService/GetSum', grpc_get_sum)
 	app.get('/spec/headers', spec_headers)
 	app.post('/spec/headers', spec_headers)
 	// echo-ws: each message comes back as it came, text or binary, from the worker
@@ -154,8 +155,10 @@ fn main() {
 			}
 		}
 	} else {
+		// HTTP/1.1, and HTTP/2 with prior knowledge for unary-grpc
 		listeners << viltrum.Listener{
-			addr: '0.0.0.0:8080'
+			addr:  '0.0.0.0:8080'
+			http2: true
 		}
 		// baseline-h2c and json-h2c: HTTP/2 with prior knowledge (and HTTP/1.1) on 8082
 		listeners << viltrum.Listener{

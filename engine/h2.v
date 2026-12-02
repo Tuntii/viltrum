@@ -44,6 +44,7 @@ mut:
 	file_fd   int = -1 // a file answer, sent after out
 	file_off  i64
 	file_left i64
+	trailer   []u8 // trailer fields as lines, sent after out
 	// a deferred response (Ctx.after): its timer is on the worker
 	waiting bool
 	cb      http1.Resume = unsafe { nil }
@@ -200,6 +201,7 @@ fn (mut w Worker) h2_buffers() {
 	w.h2req = []u8{cap: 4096}
 	w.h2out = []u8{cap: write_buf_size}
 	w.h2blk = []u8{cap: 1024}
+	w.h2tr = []u8{cap: 256}
 }
 
 fn h2_setting(mut out []u8, id int, v u32) {
@@ -391,6 +393,7 @@ fn (mut h H2Conn) take(id u32, send_win i64) int {
 		s.head.len = 0
 		s.body.len = 0
 		s.out.len = 0
+		s.trailer.len = 0
 	}
 	s.recv_win = h.stream_win
 	s.length = -1
@@ -1037,7 +1040,13 @@ fn (mut w Worker) h2_finish(mut c Conn, id u32, idx int, send_win i64) {
 	w.h2out = x.out
 	file_fd := x.file_fd
 	x.file_fd = -1
+	if file_fd < 0 {
+		x.write_trailers(mut w.h2tr)
+	}
 	w.h2_respond(mut c, id, file_fd, x.file_off, x.file_left, send_win, false)
+	unsafe {
+		w.h2tr.len = 0
+	}
 	if w.h2out.cap > shrink_wbuf_above {
 		w.h2out = []u8{cap: write_buf_size} // cold: a large response
 	}
@@ -1202,20 +1211,32 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	}
 	p = hend + 4 // past the last field's CRLF and the empty line
 	body_len := out.len - p
-	h2_headers_frames(mut c.wbuf, id, w.h2blk, body_len == 0 && !has_file && !open)
+	// trailers (set by h2_finish in w.h2tr) end the stream instead of the body
+	tr := !open && w.h2tr.len > 0
+	h2_headers_frames(mut c.wbuf, id, w.h2blk, body_len == 0 && !has_file && !open && !tr)
 	if body_len == 0 && !has_file {
+		if tr {
+			w.h2_trailers(mut c, id, w.h2tr)
+		}
 		return true
 	}
 	k := h.sendable(body_len, send_win)
-	h2_data_frames(mut c.wbuf, id, unsafe { &u8(out.data) + p }, k, k == body_len && !has_file)
+	done := k == body_len && !has_file
+	h2_data_frames(mut c.wbuf, id, unsafe { &u8(out.data) + p }, k, done && !tr)
 	h.send_win -= k
-	if k == body_len && !has_file {
+	if done {
+		if tr {
+			w.h2_trailers(mut c, id, w.h2tr)
+		}
 		return true
 	}
 	// held back: the rest waits on a stream, sent by h2_pump
 	i := h.take(id, send_win - k)
 	mut s := &h.streams[i]
 	unsafe { s.out.push_many(&u8(out.data) + p + k, body_len - k) }
+	if tr {
+		unsafe { s.trailer.push_many(w.h2tr.data, w.h2tr.len) } // encoded when sent: HPACK goes in order
+	}
 	h.held += body_len - k
 	if has_file {
 		s.file_fd = file_fd
@@ -1227,6 +1248,33 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	h.sending++
 	h.sent++ // the stall timeout starts now (see Loop.h2_deadline)
 	return true
+}
+
+// h2_trailers ends stream id with a HEADERS frame of the trailer fields in lines
+// ("name: value\r\n", names in lower case). They stay out of the tables: they are
+// encoded when sent, but say nothing a later response repeats.
+fn (mut w Worker) h2_trailers(mut c Conn, id u32, lines []u8) {
+	mut h := c.h2
+	unsafe {
+		w.h2blk.len = 0
+	}
+	mut p := 0
+	for p < lines.len {
+		ns := p
+		for lines[p] != `:` {
+			p++
+		}
+		name := http1.str_view(lines, ns, p - ns)
+		p += 2 // ": "
+		vs := p
+		for lines[p] != `\r` {
+			p++
+		}
+		value := http1.str_view(lines, vs, p - vs)
+		p += 2
+		h.enc.field(mut w.h2blk, name, value, .without)
+	}
+	h2_headers_frames(mut c.wbuf, id, w.h2blk, true)
 }
 
 // h2_index is how a response field enters the compression tables. Values that
@@ -1395,13 +1443,17 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
 		}
 		// a stream still being written keeps its slot once what it wrote is out
 		end := k == n && s.file_left == 0 && isnil(s.st)
-		h2_data_frames(mut c.wbuf, s.id, unsafe { &u8(s.out.data) + s.out_off }, k, end)
+		h2_data_frames(mut c.wbuf, s.id, unsafe { &u8(s.out.data) + s.out_off }, k, end
+			&& s.trailer.len == 0)
 		s.out_off += k
 		s.send_win -= k
 		h.send_win -= k
 		h.held -= k
 		h.sent += u64(k)
 		if end {
+			if s.trailer.len > 0 {
+				w.h2_trailers(mut c, s.id, s.trailer)
+			}
 			h.release(i)
 		} else if k == n && !isnil(s.st) {
 			s.sending = false

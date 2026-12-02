@@ -86,6 +86,9 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
+	// trailer fields (set_trailer), sent after the body on HTTP/2
+	trailers  [4]HeaderPair
+	ntrailers int
 	qbuf   []u8   // percent-decoded query values
 	cbuf   []u8   // decoded chunked bodies
 	jbuf   []u8   // JSON bodies and captured bodies
@@ -136,6 +139,7 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.close_after = !c.head.keep_alive
 	c.idx = 0
 	c.nextra = 0
+	c.ntrailers = 0
 	unsafe {
 		c.qbuf.len = 0
 		c.jbuf.len = 0
@@ -529,6 +533,41 @@ pub fn (mut c Context) set_header(name string, value string) {
 		value: value
 	}
 	c.nextra++
+}
+
+// set_trailer adds a trailer field, sent after the response body (gRPC puts its
+// grpc-status there). At most 4, held to the rules of set_header. Only HTTP/2 carries
+// them: an HTTP/1.1 response, a file answer's and a stream's go without.
+pub fn (mut c Context) set_trailer(name string, value string) {
+	if !valid_name(name) || !valid_value(value) {
+		return
+	}
+	if c.ntrailers == c.trailers.len {
+		$if viltrum_debug ? {
+			panic('viltrum: more than 4 trailer fields')
+		}
+		return
+	}
+	c.trailers[c.ntrailers] = HeaderPair{
+		name:  name
+		value: value
+	}
+	c.ntrailers++
+}
+
+// write_trailers appends the trailer fields as "name: value\r\n" lines, names in
+// lower case; the engine reads them.
+pub fn (c &Context) write_trailers(mut out []u8) {
+	for k in 0 .. c.ntrailers {
+		name := c.trailers[k].name
+		for i in 0 .. name.len {
+			b := name[i]
+			out << if b >= `A` && b <= `Z` { b + 32 } else { b }
+		}
+		append_str(mut out, ': ')
+		append_str(mut out, c.trailers[k].value)
+		append_str(mut out, '\r\n')
+	}
 }
 
 fn valid_name(name string) bool {

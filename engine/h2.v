@@ -38,6 +38,7 @@ mut:
 	body      []u8
 	recv_win  i64 // what the client may still send on it
 	length    i64 = -1 // the request's content-length, checked against its DATA
+	reserve   i64 // what it counts against the body budget while it receives
 	send_win  i64  // what we may still send on it
 	out       []u8 // response body held back, from out_off
 	out_off   int
@@ -76,6 +77,7 @@ mut:
 	// request bodies are bounded per stream, not per connection (see h2_credit)
 	stream_win i64  // the receive window each stream starts with
 	bodies     int  // streams whose request body is still coming
+	reserved   i64  // what they may send at most before a window update: their reserves
 	buffered   i64  // body bytes held by them
 	budget     i64  // past this, only the oldest such stream's window grows
 	withheld   bool // some stream's window waits for buffered to fall
@@ -163,6 +165,7 @@ fn (mut w Worker) h2_open(mut c Conn) {
 	h.recv_win = h.recv_max
 	h.owed = 0
 	h.bodies = 0
+	h.reserved = 0
 	h.buffered = 0
 	h.withheld = false
 	unsafe {
@@ -419,6 +422,7 @@ fn (mut h H2Conn) release(i int) {
 	if s.receiving {
 		h.buffered -= s.body.len
 		h.bodies--
+		h.reserved -= s.reserve
 		s.receiving = false
 	}
 	if s.waiting {
@@ -571,6 +575,10 @@ fn (mut w Worker) h2_on_data(mut c Conn, fh http2.FrameHeader, payload []u8) {
 	}
 	if data.len == 0 && fh.flags & http2.flag_end_stream == 0 {
 		h.flood++ // empty DATA frames do nothing but cost
+	}
+	if s.length >= 0 && s.body.len + data.len > s.length {
+		w.h2_reset(mut c, fh.stream, http2.err_protocol) // more DATA than content-length (RFC 9113 8.1.1)
+		return
 	}
 	if s.body.len + data.len > w.opts.limits.max_body_bytes {
 		send_win := s.send_win
@@ -747,13 +755,6 @@ fn (mut w Worker) h2_block(mut c Conn, id u32) {
 		w.h2_reset(mut c, id, http2.err_refused_stream)
 		return
 	}
-	// a body more while the windows the streams already receiving were opened with
-	// add up to the budget: each may fill its window before h2_credit withholds, so
-	// without this a connection could hold 128 of them, far more than max_body_bytes
-	if !end && i64(h.bodies + 1) * h.stream_win > h.budget {
-		w.h2_reset(mut c, id, http2.err_refused_stream)
-		return
-	}
 	if r == http2.hpack_too_large {
 		w.h2_error(mut c, id, 431, 'request header fields too large', h.peer_window)
 		if !end {
@@ -798,10 +799,22 @@ fn (mut w Worker) h2_block(mut c Conn, id u32) {
 		w.h2_serve(mut c, id, http1.view(w.h2req, 0, 0), h.peer_window, memo)
 		return
 	}
+	// a body more while what the streams already receiving may send before h2_credit
+	// withholds adds up to the budget: without this a connection could hold 128 windows,
+	// far more than max_body_bytes. A stream may send its window, or its content-length
+	// when that is less (h2_on_data resets it past that), so small bodies (gRPC's) do not
+	// take a whole window each.
+	reserve := if length >= 0 && length < h.stream_win { length } else { h.stream_win }
+	if h.reserved + reserve > h.budget {
+		w.h2_reset(mut c, id, http2.err_refused_stream)
+		return
+	}
 	i := h.take(id, h.peer_window)
 	mut s := &h.streams[i]
 	s.receiving = true
 	h.bodies++
+	s.reserve = reserve
+	h.reserved += reserve
 	s.length = length
 	unsafe { s.head.push_many(w.h2req.data, w.h2req.len) }
 }

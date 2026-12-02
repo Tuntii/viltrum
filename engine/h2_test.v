@@ -1607,6 +1607,48 @@ fn test_bodies_at_once_are_bounded() {
 	assert take(mut w, mut c).len == 0 && c.h2.bodies == fit
 }
 
+// A body with a content-length below the window reserves only that much of the
+// budget: a gRPC client opens 100 streams, each with its 9-byte message to come, and
+// every one is served. DATA past the content-length resets the stream when it comes.
+fn test_small_bodies_at_once_are_served() {
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	n := 100
+	mut b := []u8{}
+	for i in 0 .. n {
+		b << frame(http2.frame_headers, http2.flag_end_headers, u32(2 * i + 1), cl.block([
+			':method: POST',
+			':scheme: http',
+			':path: /echo',
+			':authority: x',
+			'content-length: 9',
+		]))
+	}
+	for i in 0 .. n {
+		b << frame(http2.frame_data, http2.flag_end_stream, u32(2 * i + 1), 'ninebytes'.bytes())
+	}
+	feed(mut w, mut c, b)
+	r := cl.responses(parse(take(mut w, mut c)))
+	assert r.len == n
+	for _, x in r {
+		assert x.status == '200' && x.body == 'ninebytes'.bytes() && x.ended
+	}
+	assert c.h2.bodies == 0 && c.h2.reserved == 0 && c.h2.open == 0
+	// more than it said: reset at the frame that goes past, not at the end
+	mut d := frame(http2.frame_headers, http2.flag_end_headers, u32(2 * n + 1), cl.block([
+		':method: POST',
+		':scheme: http',
+		':path: /echo',
+		':authority: x',
+		'content-length: 4',
+	]))
+	d << frame(http2.frame_data, 0, u32(2 * n + 1), 'abcde'.bytes())
+	feed(mut w, mut c, d)
+	assert cl.responses(parse(take(mut w, mut c)))[u32(2 * n + 1)].reset == http2.err_protocol
+	assert c.h2.bodies == 0 && c.h2.reserved == 0
+}
+
 // Frames that answer nothing count toward the flood limit whichever kind they are:
 // PING ACKs, SETTINGS ACKs, GOAWAYs and WINDOW_UPDATEs on closed streams included.
 fn test_flood_counts_every_idle_frame() {

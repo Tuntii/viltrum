@@ -600,9 +600,12 @@ pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index)
 		}
 		break
 	}
-	vh := fnv(value, false)
+	// a field sent without indexing is one whose values do not repeat (an etag): the
+	// table is not searched for it, which costs at most a shorter encoding
+	vh := if idx == .incremental { fnv(value, false) } else { u32(0) }
+	searched := if idx == .incremental { e.t.count } else { 0 }
 	mut s := e.t.slot(1)
-	for i in 1 .. e.t.count + 1 {
+	for i in 1 .. searched + 1 {
 		// names repeat across entries (a content-length per file): check one only when
 		// its value may match too, or for the first name index
 		if e.nhash[s] == nh && (e.vhash[s] == vh || name_idx == 0)

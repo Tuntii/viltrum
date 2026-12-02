@@ -195,7 +195,8 @@ fn (t &Table) ring_eq(off int, n int, s string, fold bool) bool {
 		if b >= `A` && b <= `Z` {
 			b += 32
 		}
-		if t.bytes[if k < first { off + k } else { k - first }] != b {
+		at := if k < first { off + k } else { k - first }
+		if t.bytes[at] != b {
 			return false
 		}
 	}
@@ -602,7 +603,10 @@ pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index)
 	vh := fnv(value, false)
 	mut s := e.t.slot(1)
 	for i in 1 .. e.t.count + 1 {
-		if e.nhash[s] == nh && e.t.ring_eq(int(e.t.off[s]), int(e.t.nlen[s]), name, true) {
+		// names repeat across entries (a content-length per file): check one only when
+		// its value may match too, or for the first name index
+		if e.nhash[s] == nh && (e.vhash[s] == vh || name_idx == 0)
+			&& e.t.ring_eq(int(e.t.off[s]), int(e.t.nlen[s]), name, true) {
 			if e.vhash[s] == vh && e.t.ring_eq(e.t.value_off(s), int(e.t.vlen[s]), value, false) {
 				write_int(mut out, 0x80, 7, static_len + i)
 				return

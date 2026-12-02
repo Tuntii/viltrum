@@ -182,12 +182,20 @@ fn (t &Table) ring_eq(off int, n int, s string, fold bool) bool {
 	if n != s.len {
 		return false
 	}
+	// the ring's bytes are at most two runs: off to the end, then from 0
+	first := if off + n <= default_table_size { n } else { default_table_size - off }
+	if !fold {
+		return unsafe {
+			vmemcmp(&t.bytes[off], s.str, first) == 0
+				&& vmemcmp(&t.bytes[0], s.str + first, n - first) == 0
+		}
+	}
 	for k in 0 .. n {
 		mut b := s[k]
-		if fold && b >= `A` && b <= `Z` {
+		if b >= `A` && b <= `Z` {
 			b += 32
 		}
-		if t.bytes[(off + k) % default_table_size] != b {
+		if t.bytes[if k < first { off + k } else { k - first }] != b {
 			return false
 		}
 	}

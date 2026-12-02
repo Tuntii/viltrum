@@ -14,8 +14,8 @@ fn grpc_get_sum(mut c viltrum.Ctx) {
 		grpc_fail(mut c, if b.len >= 5 { '12' } else { '13' })
 		return
 	}
-	n := (int(b[1]) << 24) | (int(b[2]) << 16) | (int(b[3]) << 8) | int(b[4])
-	if n != b.len - 5 {
+	n := (u32(b[1]) << 24) | (u32(b[2]) << 16) | (u32(b[3]) << 8) | u32(b[4])
+	if n != u32(b.len - 5) {
 		grpc_fail(mut c, '13')
 		return
 	}

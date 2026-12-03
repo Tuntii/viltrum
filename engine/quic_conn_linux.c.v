@@ -433,10 +433,11 @@ fn (mut q Quic) take_buf(mut st QStream, n int) {
 	for k < 3 && quic_buf_classes[k] < n {
 		k++
 	}
+	size := if n > quic_buf_classes[k] { n } else { quic_buf_classes[k] }
 	mut b := if q.bufs[k].len > 0 && quic_buf_classes[k] >= n {
 		unsafe { q.bufs[k].pop().vbytes(quic_buf_classes[k]) }
 	} else {
-		[]u8{cap: if n > quic_buf_classes[k] { n } else { quic_buf_classes[k] }} // cold: until the pool holds as many as are in flight
+		[]u8{cap: size} // cold: until the pool holds as many as are in flight
 	}
 	unsafe {
 		vmemcpy(b.data, st.tx.data, st.tx.len)

@@ -22,6 +22,20 @@ pub type Listener = engine.Listener
 pub type FileOptions = http1.FileOptions
 pub type StaticOptions = http1.StaticOptions
 
+// Template is a page parsed once and rendered per request with Ctx.render
+// (docs/templates.md).
+pub type Template = http1.Template
+
+// template loads and parses the template file at path.
+pub fn template(path string) !&Template {
+	return http1.load_template(path)
+}
+
+// parse_template parses a template's text, such as a $embed_file's.
+pub fn parse_template(text string) !&Template {
+	return http1.parse_template(text)
+}
+
 // FormPart is one part of a multipart/form-data body (Ctx.form_file, Ctx.form_parts).
 pub type FormPart = http1.FormPart
 

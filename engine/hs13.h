@@ -41,8 +41,11 @@ typedef struct {
 	uint8_t session_id[32];
 	size_t session_id_len;
 	uint8_t share[32]; // the client's X25519 public key
-	int alpn;          // what ALPN chose: 0 none offered, 1 http/1.1, 2 h2
+	int alpn;          // what ALPN chose: 0 none offered, 1 http/1.1, 2 h2, 3 h3
 	int h2;            // set by the caller: the listener speaks h2, so h2 is chosen when offered
+	int quic;          // set by the caller: the hello came in QUIC CRYPTO frames (RFC 9001)
+	const uint8_t *tp; // QUIC: the client's quic_transport_parameters, inside the hello
+	size_t tp_len;
 } viltrum_hs13_hello;
 
 // What the rest of the handshake needs once the server flight is out.
@@ -54,6 +57,8 @@ typedef struct {
 	uint8_t s_ap[32];
 	uint8_t s_iv[12];  // the server handshake IV and the next record's sequence number under
 	uint64_t s_seq;    // it (the key stays in tx): for an alert before the switch
+	uint8_t c_hs[32];  // QUIC only: the handshake traffic secrets, whose packet keys
+	uint8_t s_hs[32];  // protect the Handshake packets
 } viltrum_hs13_keys;
 
 static void viltrum_hs13_wipe(void *p, size_t n) {
@@ -115,9 +120,10 @@ static viltrum_hs13_rd viltrum_hs13_sub(viltrum_hs13_rd *r, size_t n) {
 // hs13 serves, or malformed before it said TLS 1.3); -1: a TLS 1.3 hello that breaks
 // the rules, refuse the connection.
 static int viltrum_hs13_parse(const uint8_t *msg, size_t len, viltrum_hs13_hello *h) {
-	int h2_ok = h->h2; // the caller's, kept across the reset
+	int h2_ok = h->h2, quic = h->quic; // the caller's, kept across the reset
 	memset(h, 0, sizeof(*h));
 	h->h2 = h2_ok;
+	h->quic = quic;
 	int v13 = 0; // the hello offers TLS 1.3: from here on its faults are ours to refuse
 	viltrum_hs13_rd r = viltrum_hs13_rd_new(msg, len);
 	if (viltrum_hs13_u8(&r) != 1 || viltrum_hs13_u24(&r) != len - 4 || !r.ok) {
@@ -147,7 +153,9 @@ static int viltrum_hs13_parse(const uint8_t *msg, size_t len, viltrum_hs13_hello
 	int comp_null_only = comp.n == 1 && viltrum_hs13_u8(&comp) == 0;
 	uint32_t seen[VILTRUM_HS13_MAX_EXT];
 	int nseen = 0;
-	int x25519_group = 0, share = 0, pss = 0, alpn = 0, alpn_h11 = 0, alpn_h2 = 0, defer = 0;
+	int x25519_group = 0, share = 0, pss = 0, alpn = 0, alpn_h11 = 0, alpn_h2 = 0, alpn_h3 = 0, defer = 0;
+	const uint8_t *tp = NULL;
+	size_t tp_len = 0;
 	while (exts.n > 0) {
 		uint32_t type = viltrum_hs13_u16(&exts);
 		viltrum_hs13_rd ext = viltrum_hs13_sub(&exts, viltrum_hs13_u16(&exts));
@@ -230,15 +238,22 @@ static int viltrum_hs13_parse(const uint8_t *msg, size_t len, viltrum_hs13_hello
 				}
 				alpn_h11 |= plen == 8 && memcmp(proto, "http/1.1", 8) == 0;
 				alpn_h2 |= plen == 2 && memcmp(proto, "h2", 2) == 0;
+				alpn_h3 |= plen == 2 && memcmp(proto, "h3", 2) == 0;
 			}
 			break;
 		}
+		case 57: // quic_transport_parameters (RFC 9001 8.2)
+			tp = ext.p;
+			tp_len = ext.n;
+			break;
 		case 41: // pre_shared_key: must be the last extension (RFC 8446 4.2.11)
 			if (exts.n != 0) {
 				goto malformed;
 			}
 			break;
 		case 42: // early_data: never accepted here, and the 0-RTT records would follow
+			defer |= !quic; // over QUIC, 0-RTT is refused by leaving it out of EncryptedExtensions
+			break;
 		case 44: // cookie: only answers a HelloRetryRequest, which hs13 never sends
 			defer = 1;
 			break;
@@ -254,11 +269,16 @@ static int viltrum_hs13_parse(const uint8_t *msg, size_t len, viltrum_hs13_hello
 		goto malformed;
 	}
 	// ALPN takes h2 when both sides speak it, else http/1.1; a client offering neither
-	// is mbedtls' to answer
-	int chosen = (h->h2 && alpn_h2) ? 2 : alpn_h11 ? 1 : 0;
+	// is mbedtls' to answer. QUIC carries h3 alone, and its transport parameters.
+	int chosen = h->quic ? (alpn_h3 ? 3 : 0) : (h->h2 && alpn_h2) ? 2 : alpn_h11 ? 1 : 0;
+	if (h->quic && (!chosen || tp == NULL)) {
+		return -1; // no_application_protocol or missing_extension: QUIC has no fallback
+	}
 	if (defer || !suite || !x25519_group || !share || !pss || (alpn && !chosen)) {
 		return 0;
 	}
+	h->tp = tp;
+	h->tp_len = tp_len;
 	memcpy(h->random, random, 32);
 	memcpy(h->session_id, sid, sid_len);
 	h->session_id_len = sid_len;
@@ -461,6 +481,21 @@ static int viltrum_hs13_app(const uint8_t master[32], const uint8_t th[32], uint
 		: 0;
 }
 
+// viltrum_hs13_put appends a handshake message to out: sealed in records under tx
+// (TLS), or as it is when tx is NULL (QUIC, whose packets protect it).
+static int viltrum_hs13_put(viltrum_gcm *tx, const uint8_t iv[12], uint64_t *seq, const uint8_t *msg, size_t len,
+		uint8_t *out, size_t cap, size_t *n) {
+	if (tx != NULL) {
+		return viltrum_hs13_seal(tx, iv, seq, msg, len, out, cap, n);
+	}
+	if (*n + len > cap) {
+		return -1;
+	}
+	memcpy(out + *n, msg, len);
+	*n += len;
+	return 0;
+}
+
 // viltrum_hs13_flight_with answers a ClientHello hs13 accepted (ch: the message, h:
 // what viltrum_hs13_parse read from it): the ServerHello, a change_cipher_spec when
 // the client is in middlebox compatibility mode (a session ID, RFC 8446 D.4), and
@@ -469,19 +504,26 @@ static int viltrum_hs13_app(const uint8_t master[32], const uint8_t th[32], uint
 // and the PSS salt. cert is the Certificate message (viltrum_hs13_cert_msg), tx a GCM
 // state to seal with. The flight goes to out (*out_len bytes); keys gets what the
 // client's Finished and the record layer need. 0 on success.
-static int viltrum_hs13_flight_with(const uint8_t rnd[96], const uint8_t *ch, size_t ch_len,
+//
+// viltrum_hs13_server_flight is that flight for TLS (tx set) or QUIC (tx NULL). Over
+// QUIC there are no records: the ServerHello goes to sh (128 bytes of room, for the
+// Initial packets), the rest to out as plain messages (for the Handshake packets),
+// EncryptedExtensions carries tp as quic_transport_parameters, and keys gets the
+// handshake traffic secrets.
+static int viltrum_hs13_server_flight(const uint8_t rnd[96], const uint8_t *ch, size_t ch_len,
 		const viltrum_hs13_hello *h, const uint8_t *cert, size_t cert_len, viltrum_rsa *key, viltrum_gcm *tx,
-		uint8_t *out, size_t cap, size_t *out_len, viltrum_hs13_keys *keys) {
+		const uint8_t *tp, size_t tp_len, uint8_t *sh, size_t *sh_out, uint8_t *out, size_t cap,
+		size_t *out_len, viltrum_hs13_keys *keys) {
 	int ret = -1;
 	size_t sig_len = (size_t)key->limbs * 8;
 	uint8_t pub[32], shared[32], th[32], c_hs[32], s_hs[32], master[32], s_key[16], s_iv[12];
-	uint8_t msg[4 + 4 + 512]; // CertificateVerify, the largest message besides Certificate
+	uint8_t msg[4 + 4 + 512]; // CertificateVerify, the largest message besides Certificate (and EE)
 	size_t n = 0, m = 0;
 	uint64_t seq = 0;
 	mbedtls_sha256_context th_run;
 	mbedtls_sha256_init(&th_run);
 	*out_len = 0;
-	if (!key->ok || sig_len > 512 || cap < 5 + 128 + 6) {
+	if (!key->ok || sig_len > 512 || cap < 5 + 128 + 6 || tp_len > 256) {
 		goto done;
 	}
 	viltrum_x25519_base(pub, rnd + 32);
@@ -493,43 +535,64 @@ static int viltrum_hs13_flight_with(const uint8_t rnd[96], const uint8_t *ch, si
 	if (acc == 0) {
 		goto done; // a small-order point: RFC 8446 7.4.2
 	}
-	// the ServerHello in a plaintext record
-	size_t sh_len = viltrum_hs13_server_hello(out + 5, h, rnd, pub);
-	out[0] = 22;
-	out[1] = 3;
-	out[2] = 3;
-	out[3] = (uint8_t)(sh_len >> 8);
-	out[4] = (uint8_t)sh_len;
-	n = 5 + sh_len;
+	// the ServerHello: in a plaintext record, or alone for QUIC's Initial packets
+	uint8_t *shp = tx != NULL ? out + 5 : sh;
+	size_t sh_len = viltrum_hs13_server_hello(shp, h, rnd, pub);
+	if (tx != NULL) {
+		out[0] = 22;
+		out[1] = 3;
+		out[2] = 3;
+		out[3] = (uint8_t)(sh_len >> 8);
+		out[4] = (uint8_t)sh_len;
+		n = 5 + sh_len;
+	} else {
+		*sh_out = sh_len;
+	}
 	if (mbedtls_sha256_starts(&th_run, 0) || mbedtls_sha256_update(&th_run, ch, ch_len)
-		|| mbedtls_sha256_update(&th_run, out + 5, sh_len) || viltrum_hs13_hash_now(&th_run, th)) {
+		|| mbedtls_sha256_update(&th_run, shp, sh_len) || viltrum_hs13_hash_now(&th_run, th)) {
 		goto done;
 	}
-	if (h->session_id_len > 0) {
+	if (tx != NULL && h->session_id_len > 0) {
 		static const uint8_t ccs[6] = {20, 3, 3, 0, 1, 1};
 		memcpy(out + n, ccs, 6);
 		n += 6;
 	}
 	if (viltrum_hs13_schedule(shared, th, c_hs, s_hs, master) || viltrum_hs13_traffic(s_hs, s_key, s_iv)
-		|| viltrum_hs13_traffic(c_hs, keys->c_key, keys->c_iv) || viltrum_gcm_init(tx, s_key, 16) != 0) {
+		|| viltrum_hs13_traffic(c_hs, keys->c_key, keys->c_iv) || (tx != NULL && viltrum_gcm_init(tx, s_key, 16) != 0)) {
 		goto done;
 	}
-	// EncryptedExtensions: ALPN when the client asked, with the protocol chosen
+	if (tx == NULL) {
+		memcpy(keys->c_hs, c_hs, 32);
+		memcpy(keys->s_hs, s_hs, 32);
+	}
+	// EncryptedExtensions: ALPN when the client asked, with the protocol chosen, and
+	// over QUIC our transport parameters
 	static const uint8_t alpn_h11[15] = {0, 16, 0, 11, 0, 9, 8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
 	static const uint8_t alpn_h2[9] = {0, 16, 0, 5, 0, 3, 2, 'h', '2'};
-	const uint8_t *alpn_ext = h->alpn == 2 ? alpn_h2 : alpn_h11;
-	size_t alpn_len = h->alpn == 2 ? sizeof(alpn_h2) : h->alpn == 1 ? sizeof(alpn_h11) : 0;
+	static const uint8_t alpn_h3[9] = {0, 16, 0, 5, 0, 3, 2, 'h', '3'};
+	const uint8_t *alpn_ext = h->alpn == 3 ? alpn_h3 : h->alpn == 2 ? alpn_h2 : alpn_h11;
+	size_t alpn_len = h->alpn >= 2 ? sizeof(alpn_h2) : h->alpn == 1 ? sizeof(alpn_h11) : 0;
+	size_t tp_ext = tx == NULL ? 4 + tp_len : 0;
+	size_t ee_len = 2 + alpn_len + tp_ext;
 	msg[m++] = 8;
 	msg[m++] = 0;
-	msg[m++] = 0;
-	msg[m++] = (uint8_t)(2 + alpn_len);
-	msg[m++] = 0;
-	msg[m++] = (uint8_t)alpn_len;
+	msg[m++] = (uint8_t)(ee_len >> 8);
+	msg[m++] = (uint8_t)ee_len;
+	msg[m++] = (uint8_t)((alpn_len + tp_ext) >> 8);
+	msg[m++] = (uint8_t)(alpn_len + tp_ext);
 	memcpy(msg + m, alpn_ext, alpn_len);
 	m += alpn_len;
+	if (tx == NULL) {
+		msg[m++] = 0;
+		msg[m++] = 57;
+		msg[m++] = (uint8_t)(tp_len >> 8);
+		msg[m++] = (uint8_t)tp_len;
+		memcpy(msg + m, tp, tp_len);
+		m += tp_len;
+	}
 	if (mbedtls_sha256_update(&th_run, msg, m) || mbedtls_sha256_update(&th_run, cert, cert_len)
-		|| viltrum_hs13_seal(tx, s_iv, &seq, msg, m, out, cap, &n)
-		|| viltrum_hs13_seal(tx, s_iv, &seq, cert, cert_len, out, cap, &n)
+		|| viltrum_hs13_put(tx, s_iv, &seq, msg, m, out, cap, &n)
+		|| viltrum_hs13_put(tx, s_iv, &seq, cert, cert_len, out, cap, &n)
 		|| viltrum_hs13_hash_now(&th_run, th)) {
 		goto done;
 	}
@@ -557,7 +620,7 @@ static int viltrum_hs13_flight_with(const uint8_t rnd[96], const uint8_t *ch, si
 		}
 		m += sig_len;
 	}
-	if (mbedtls_sha256_update(&th_run, msg, m) || viltrum_hs13_seal(tx, s_iv, &seq, msg, m, out, cap, &n)
+	if (mbedtls_sha256_update(&th_run, msg, m) || viltrum_hs13_put(tx, s_iv, &seq, msg, m, out, cap, &n)
 		|| viltrum_hs13_hash_now(&th_run, th)) {
 		goto done;
 	}
@@ -571,7 +634,7 @@ static int viltrum_hs13_flight_with(const uint8_t rnd[96], const uint8_t *ch, si
 		goto done;
 	}
 	m += 32;
-	if (mbedtls_sha256_update(&th_run, msg, m) || viltrum_hs13_seal(tx, s_iv, &seq, msg, m, out, cap, &n)
+	if (mbedtls_sha256_update(&th_run, msg, m) || viltrum_hs13_put(tx, s_iv, &seq, msg, m, out, cap, &n)
 		|| viltrum_hs13_hash_now(&th_run, th)) {
 		goto done;
 	}
@@ -596,6 +659,13 @@ done:
 		viltrum_hs13_wipe(keys, sizeof(*keys));
 	}
 	return ret;
+}
+
+static int viltrum_hs13_flight_with(const uint8_t rnd[96], const uint8_t *ch, size_t ch_len,
+		const viltrum_hs13_hello *h, const uint8_t *cert, size_t cert_len, viltrum_rsa *key, viltrum_gcm *tx,
+		uint8_t *out, size_t cap, size_t *out_len, viltrum_hs13_keys *keys) {
+	return viltrum_hs13_server_flight(rnd, ch, ch_len, h, cert, cert_len, key, tx, NULL, 0, NULL, NULL, out, cap,
+		out_len, keys);
 }
 
 // viltrum_hs13_flight is viltrum_hs13_flight_with on fresh random bytes from drbg.

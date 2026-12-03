@@ -44,6 +44,7 @@ mut:
 	limit int
 	body  []u8      // q_items: the JSON page
 	rows  []Fortune // q_fortunes: the table's rows, as read
+	text  []u8      // q_fortunes: the rows' messages, which rows' strings view
 }
 
 @[heap]
@@ -163,43 +164,78 @@ fn (mut p Pg) done(i int) {
 	p.app.wake(token)
 }
 
+const pg_batch = 16 // queries one connection sends at once
+
 // pg_run owns one server connection: it reconnects when the connection breaks and
-// answers a failed query empty.
+// answers a failed query empty. It takes one queued query, waiting for it, and the
+// ones queued behind it, up to pg_batch, and pipelines them: one write for all, the
+// results read back in order. Under load that is one round trip and a few syscalls
+// for many queries.
 fn pg_run(pp &Pg) {
 	mut p := unsafe { pp }
-	mut wb := []u8{cap: 256}
+	mut wb := []u8{cap: 4096}
+	mut batch := [pg_batch]int{}
 	for {
 		mut c := pg_connect(p) or {
 			time.sleep(100 * time.millisecond)
 			continue
 		}
 		for {
-			i := <-p.jobs
-			if p.slots[i].kind == q_fortunes {
-				// no rows (an error, or a connection without the table) answers 503
-				ok := c.fortunes(mut wb, mut p.slots[i].rows) or {
-					p.slots[i].rows.clear()
-					p.done(i)
+			batch[0] = <-p.jobs
+			mut n := 1
+			for n < pg_batch {
+				mut j := 0
+				if p.jobs.try_pop(mut j) != .success {
 					break
 				}
-				if !ok {
-					p.slots[i].rows.clear()
+				batch[n] = j
+				n++
+			}
+			wb.clear()
+			for k in 0 .. n {
+				i := batch[k]
+				if p.slots[i].kind == q_fortunes {
+					put_fortunes(mut wb)
+				} else {
+					put_query(mut wb, p.slots[i].min, p.slots[i].max, p.slots[i].limit)
+				}
+			}
+			mut k := 0
+			c.sock.write(wb) or {
+				k = -1
+				0
+			}
+			for k >= 0 && k < n {
+				i := batch[k]
+				if p.slots[i].kind == q_fortunes {
+					// no rows (an error, or a connection without the table) answers 503
+					ok := c.read_fortunes(mut p.slots[i].rows, mut p.slots[i].text) or { break }
+					if !ok {
+						p.slots[i].rows.clear()
+					}
+				} else {
+					ok := c.read_items(mut p.slots[i].body) or { break }
+					if !ok {
+						p.slots[i].body.clear()
+						p.slots[i].body << db_empty
+					}
 				}
 				p.done(i)
+				k++
+			}
+			if k == n {
 				continue
 			}
-			ok := c.query(mut wb, p.slots[i].min, p.slots[i].max, p.slots[i].limit, mut
-				p.slots[i].body) or {
+			// the connection broke: what it did not answer is answered empty
+			from := if k < 0 { 0 } else { k }
+			for m in from .. n {
+				i := batch[m]
+				p.slots[i].rows.clear()
 				p.slots[i].body.clear()
 				p.slots[i].body << db_empty
 				p.done(i)
-				break
 			}
-			if !ok {
-				p.slots[i].body.clear()
-				p.slots[i].body << db_empty
-			}
-			p.done(i)
+			break
 		}
 		c.sock.close() or {}
 	}
@@ -454,10 +490,8 @@ fn (mut c PgConn) login(pass string) ! {
 	}
 }
 
-// query runs the prepared statement and writes the JSON page to out. false when
-// the server answered with an error; the connection is still usable then.
-fn (mut c PgConn) query(mut b []u8, min int, max int, limit int, mut out []u8) !bool {
-	b.clear()
+// put_query appends the prepared items query (Bind, Execute, Sync) to b.
+fn put_query(mut b []u8, min int, max int, limit int) {
 	mut at := msg(mut b, `B`)
 	put_cstr(mut b, '') // unnamed portal
 	put_cstr(mut b, 'adb')
@@ -477,7 +511,11 @@ fn (mut c PgConn) query(mut b []u8, min int, max int, limit int, mut out []u8) !
 	seal(mut b, at)
 	at = msg(mut b, `S`)
 	seal(mut b, at)
-	c.sock.write(b)!
+}
+
+// read_items reads one items query's result as the JSON page into out. false when
+// the server answered with an error; the connection is still usable then.
+fn (mut c PgConn) read_items(mut out []u8) !bool {
 	out.clear()
 	add(mut out, '{"items":[')
 	mut rows := 0
@@ -502,10 +540,8 @@ fn (mut c PgConn) query(mut b []u8, min int, max int, limit int, mut out []u8) !
 	return ok
 }
 
-// fortunes runs the prepared fortune query into rows. false when the server
-// answered with an error.
-fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
-	b.clear()
+// put_fortunes appends the prepared fortune query to b.
+fn put_fortunes(mut b []u8) {
 	mut at := msg(mut b, `B`)
 	put_cstr(mut b, '')
 	put_cstr(mut b, 'fts')
@@ -519,8 +555,13 @@ fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
 	seal(mut b, at)
 	at = msg(mut b, `S`)
 	seal(mut b, at)
-	c.sock.write(b)!
+}
+
+// read_fortunes reads one fortune query's rows. false when the server answered with
+// an error.
+fn (mut c PgConn) read_fortunes(mut rows []Fortune, mut text []u8) !bool {
 	rows.clear()
+	text.clear()
 	mut ok := true
 	for {
 		t, body := c.next()!
@@ -533,7 +574,16 @@ fn (mut c PgConn) fortunes(mut b []u8, mut rows []Fortune) !bool {
 			}
 			at2 := 6 + if n > 0 { n } else { 0 }
 			m := be32(body, at2)
-			msg_ := if m > 0 { body[at2 + 4..at2 + 4 + m].bytestr() } else { '' }
+			// the message is a view into text, which the slot reuses: no allocation per row once
+			// text has grown. A view from before text grows keeps the old block alive (GC).
+			mut msg_ := ''
+			if m > 0 {
+				start := text.len
+				unsafe {
+					text.push_many(&body[at2 + 4], m)
+					msg_ = tos(&text[start], m)
+				}
+			}
 			rows << Fortune{id, msg_}
 		} else if t == `E` {
 			ok = false

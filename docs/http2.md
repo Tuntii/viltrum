@@ -69,6 +69,9 @@ The same `Ctx` as over HTTP/1.1. Specifically:
 - Response headers go out lowercase. `Connection`, `Keep-Alive`, `Transfer-Encoding` and `Upgrade` are
   dropped (they have no meaning in HTTP/2). `c.close()` does not close an HTTP/2 connection.
 - Files (`c.file`, `app.static_files`) stream from disk as the client's flow-control windows allow.
+- Trailer fields (`c.set_trailer(name, value)`, up to 4, gRPC's `grpc-status` for one) end the stream in a
+  HEADERS frame after the last DATA. A file answer and a streaming response go without them, and so does
+  every HTTP/1.1 response.
 
 - Deferred responses (`c.after`) hold only their own stream: the connection's other streams are answered
   meanwhile, and the response goes out on the window the client gave the stream while it waited. A stream

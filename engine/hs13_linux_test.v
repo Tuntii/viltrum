@@ -321,6 +321,33 @@ fn test_hs13_alpn_choice() {
 	assert alpn_chosen(hello(alpn: ['h3', 'spdy/3']), true) == -1
 }
 
+// quic_parse is what hs13 decides for m arriving in QUIC CRYPTO frames, and the
+// transport parameters' length it found.
+fn quic_parse(m []u8) (int, int, int) {
+	mut h := C.viltrum_hs13_hello{}
+	h.quic = 1
+	r := C.viltrum_hs13_parse(m.data, u64(m.len), &h)
+	return r, h.alpn, int(h.tp_len)
+}
+
+// Over QUIC there is no mbedtls to fall back on: h3 and the transport parameters are
+// required, and 0-RTT is refused by leaving it out rather than deferred.
+fn test_hs13_quic_mode() {
+	tp := ext(57, [u8(0x04), 0x04, 0x80, 0x10, 0x00, 0x00])
+	r, alpn, tpl := quic_parse(hello(sid_len: 0, alpn: ['h3'], extra: [tp]))
+	assert r == 1 && alpn == 3 && tpl == 6
+	r2, _, _ := quic_parse(hello(sid_len: 0, alpn: ['h2', 'h3'], extra: [tp, ext(42, []u8{})]))
+	assert r2 == 1
+	r3, _, _ := quic_parse(hello(sid_len: 0, alpn: ['h3']))
+	assert r3 == -1 // no transport parameters
+	r4, _, _ := quic_parse(hello(sid_len: 0, alpn: ['h2'], extra: [tp]))
+	assert r4 == -1 // no h3
+	r5, _, _ := quic_parse(hello(sid_len: 0, extra: [tp]))
+	assert r5 == -1 // no ALPN at all
+	// over TCP, h3 alone is not ours to serve and the parameters change nothing
+	assert alpn_chosen(hello(alpn: ['h3'], extra: [tp]), true) == -1
+}
+
 // Which ClientHellos hs13 serves (1), leaves to mbedtls (0) or refuses (-1).
 // The parser is plain C: it runs in every build, tcc's included.
 fn test_hs13_parse_decisions() {

@@ -1,6 +1,5 @@
 module main
 
-import encoding.html
 import net
 import os
 import viltrum
@@ -126,6 +125,7 @@ fn main() {
 		c.set_header('Allow', 'GET, HEAD, POST, OPTIONS')
 		c.text(200, '')
 	})
+	app.post('/benchmark.BenchmarkService/GetSum', grpc_get_sum)
 	app.get('/spec/headers', spec_headers)
 	app.post('/spec/headers', spec_headers)
 	// echo-ws: each message comes back as it came, text or binary, from the worker
@@ -154,8 +154,10 @@ fn main() {
 			}
 		}
 	} else {
+		// HTTP/1.1, and HTTP/2 with prior knowledge for unary-grpc
 		listeners << viltrum.Listener{
-			addr: '0.0.0.0:8080'
+			addr:  '0.0.0.0:8080'
+			http2: true
 		}
 		// baseline-h2c and json-h2c: HTTP/2 with prior knowledge (and HTTP/1.1) on 8082
 		listeners << viltrum.Listener{
@@ -174,6 +176,7 @@ fn main() {
 				listeners << viltrum.Listener{
 					addr:  '0.0.0.0:${l.port}'
 					http2: l.http2
+					http3: l.port == 8443 // baseline-h3 and static-h3: QUIC on the same port
 					tls:   viltrum.TlsOptions{
 						cert_file: '${l.dir}/server.crt'
 						key_file:  '${l.dir}/server.key'
@@ -222,6 +225,16 @@ fn first(a []Item, n int) []Item {
 	return v
 }
 
+// fortunes_tpl is fortunes.html, parsed once; viltrum's template engine escapes
+// {{message}} and renders straight into the response buffer.
+const fortunes_tpl = viltrum.parse_template($embed_file('fortunes.html').to_string()) or {
+	panic(err)
+}
+
+struct FortunesPage {
+	rows []Fortune
+}
+
 // fortunes_answer adds the request-time row, sorts by message in byte order and
 // renders fortunes.html. rows are the slot's, owned by this request until release.
 fn fortunes_answer(mut c viltrum.Ctx, mut rows []Fortune) {
@@ -231,20 +244,7 @@ fn fortunes_answer(mut c viltrum.Ctx, mut rows []Fortune) {
 	}
 	rows << Fortune{0, 'Additional fortune added at request time.'}
 	rows.sort(a.message < b.message)
-	c.html(200, fortunes_page(rows))
-}
-
-// fortunes_page runs the compile-time template. V's $tmpl does not escape on its own
-// (only $veb.html does, and that writes to a veb.Context), so the template escapes
-// the message itself with esc.
-fn fortunes_page(rows []Fortune) string {
-	return $tmpl('fortunes.html')
-}
-
-// esc is encoding.html's escape, named here because a template sees the function's
-// scope, not the file's imports.
-fn esc(s string) string {
-	return html.escape(s)
+	c.render(200, fortunes_tpl, FortunesPage{ rows: rows })
 }
 
 fn delay_done(mut c viltrum.Ctx, ms u64) {

@@ -13,10 +13,10 @@ ARG VILTRUM_REF=v1.18.6
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app
-COPY main.v pg.v fortunes.html ./
+COPY main.v pg.v grpc.v fortunes.html ./
 RUN v -cc gcc -prod -o server .
 
 FROM debian:bookworm-slim
 COPY --from=build /app/server /server
-EXPOSE 8080 8081 8082 8443 9000
+EXPOSE 8080 8081 8082 8443 8443/udp 9000
 CMD ["/server"]

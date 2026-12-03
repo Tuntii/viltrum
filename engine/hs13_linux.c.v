@@ -16,6 +16,9 @@ struct C.viltrum_hs13_hello {
 	session_id_len u64
 	alpn           int
 	h2             int
+	quic           int
+	tp             &u8
+	tp_len         u64
 }
 
 @[typedef]
@@ -26,6 +29,9 @@ struct C.viltrum_hs13_keys {
 	s_ap  [32]u8
 	s_iv  [12]u8
 	s_seq u64
+	c_hs  [32]u8
+	s_hs  [32]u8
+	c_fin [32]u8
 }
 
 @[typedef]

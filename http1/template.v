@@ -136,20 +136,15 @@ fn put_value[V](mut out []u8, v V, esc bool) bool {
 
 // escape_html appends s with & < > " ' written as entities, the runs between them
 // copied whole.
+@[direct_array_access]
 fn escape_html(mut out []u8, s string) bool {
 	mut run := 0
 	for k in 0 .. s.len {
-		r := match s[k] {
-			`&` { '&amp;' }
-			`<` { '&lt;' }
-			`>` { '&gt;' }
-			`"` { '&#34;' }
-			`'` { '&#39;' }
-			else { '' }
-		}
-		if r.len == 0 {
+		e := html_esc[s[k]]
+		if e == 0 {
 			continue
 		}
+		r := html_entities[e]
 		unsafe {
 			out.push_many(s.str + run, k - run)
 			out.push_many(r.str, r.len)
@@ -158,4 +153,19 @@ fn escape_html(mut out []u8, s string) bool {
 	}
 	unsafe { out.push_many(s.str + run, s.len - run) }
 	return true
+}
+
+const html_entities = ['', '&amp;', '&lt;', '&gt;', '&#34;', '&#39;']!
+
+// html_esc maps a byte to its entity in html_entities, 0 for none.
+const html_esc = make_html_esc()
+
+fn make_html_esc() [256]u8 {
+	mut t := [256]u8{}
+	t[`&`] = 1
+	t[`<`] = 2
+	t[`>`] = 3
+	t[`"`] = 4
+	t[`'`] = 5
+	return t
 }

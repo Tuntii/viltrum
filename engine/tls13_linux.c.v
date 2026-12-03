@@ -74,17 +74,18 @@ mut:
 // or a CPU without AES-NI and PCLMUL, stays on mbedtls.
 fn (mut t TlsConn) go_fast() {
 	t.fast = false
-	if !aesgcm_supported || C.viltrum_tls_is13(&t.ssl) == 0 {
+	mut h := t.hs
+	if !aesgcm_supported || C.viltrum_tls_is13(&h.ssl) == 0 {
 		return
 	}
-	suite := C.mbedtls_ssl_get_ciphersuite_id_from_ssl(&t.ssl)
+	suite := C.mbedtls_ssl_get_ciphersuite_id_from_ssl(&h.ssl)
 	if suite != tls13_aes128 && suite != tls13_aes256 {
 		return
 	}
 	sha384 := suite == tls13_aes256
 	want := if sha384 { 48 } else { 32 }
 	// mbedtls has handed nothing on yet; anything it held would be lost
-	if t.secrets.have != 3 || int(t.secrets.len) != want || C.mbedtls_ssl_check_pending(&t.ssl) != 0 {
+	if h.secrets.have != 3 || int(h.secrets.len) != want || C.mbedtls_ssl_check_pending(&h.ssl) != 0 {
 		return
 	}
 	mut r := &t.r13
@@ -94,10 +95,10 @@ fn (mut t TlsConn) go_fast() {
 	r.sha384 = sha384
 	r.sec_len = want
 	unsafe {
-		vmemcpy(&r.rx_sec[0], &t.secrets.client[0], want)
-		vmemcpy(&r.tx_sec[0], &t.secrets.server[0], want)
+		vmemcpy(&r.rx_sec[0], &h.secrets.client[0], want)
+		vmemcpy(&r.tx_sec[0], &h.secrets.server[0], want)
 	}
-	C.viltrum_tls_wipe(&t.secrets, sizeof(C.viltrum_tls_secrets))
+	C.viltrum_tls_wipe(&h.secrets, sizeof(C.viltrum_tls_secrets))
 	if !r.derive(true) || !r.derive(false) {
 		return
 	}

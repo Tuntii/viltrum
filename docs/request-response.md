@@ -22,7 +22,8 @@ as garbage in tests.
 
 `c.text(status, s)`, `c.text_int(status, n)`, `c.json(status, value)`, `c.html(status, s)`,
 `c.bytes(status, content_type, data)`, `c.no_content(status)`, `c.redirect(status, location)`, `c.file(path)`
-(see [files.md](./files.md)). Add headers first with `c.set_header(name, value)` (up to 16) and call `c.close()` first
+(see [files.md](./files.md)). Add headers first with `c.set_header(name, value)` (up to 16), trailer fields with
+`c.set_trailer(name, value)` (up to 4; sent over HTTP/2 only, see [http2.md](./http2.md)), and call `c.close()` first
 to close the connection after the response. One response per request; a second call is ignored (it panics in
 `-d viltrum_debug` builds).
 

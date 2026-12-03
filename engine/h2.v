@@ -38,12 +38,14 @@ mut:
 	body      []u8
 	recv_win  i64 // what the client may still send on it
 	length    i64 = -1 // the request's content-length, checked against its DATA
+	reserve   i64  // what it counts against the body budget while it receives
 	send_win  i64  // what we may still send on it
 	out       []u8 // response body held back, from out_off
 	out_off   int
 	file_fd   int = -1 // a file answer, sent after out
 	file_off  i64
 	file_left i64
+	trailer   []u8 // trailer fields as lines, sent after out
 	// a deferred response (Ctx.after): its timer is on the worker
 	waiting bool
 	cb      http1.Resume = unsafe { nil }
@@ -75,6 +77,7 @@ mut:
 	// request bodies are bounded per stream, not per connection (see h2_credit)
 	stream_win i64  // the receive window each stream starts with
 	bodies     int  // streams whose request body is still coming
+	reserved   i64  // what they may send at most before a window update: their reserves
 	buffered   i64  // body bytes held by them
 	budget     i64  // past this, only the oldest such stream's window grows
 	withheld   bool // some stream's window waits for buffered to fall
@@ -162,6 +165,7 @@ fn (mut w Worker) h2_open(mut c Conn) {
 	h.recv_win = h.recv_max
 	h.owed = 0
 	h.bodies = 0
+	h.reserved = 0
 	h.buffered = 0
 	h.withheld = false
 	unsafe {
@@ -200,6 +204,7 @@ fn (mut w Worker) h2_buffers() {
 	w.h2req = []u8{cap: 4096}
 	w.h2out = []u8{cap: write_buf_size}
 	w.h2blk = []u8{cap: 1024}
+	w.h2tr = []u8{cap: 256}
 }
 
 fn h2_setting(mut out []u8, id int, v u32) {
@@ -391,6 +396,7 @@ fn (mut h H2Conn) take(id u32, send_win i64) int {
 		s.head.len = 0
 		s.body.len = 0
 		s.out.len = 0
+		s.trailer.len = 0
 	}
 	s.recv_win = h.stream_win
 	s.length = -1
@@ -416,6 +422,7 @@ fn (mut h H2Conn) release(i int) {
 	if s.receiving {
 		h.buffered -= s.body.len
 		h.bodies--
+		h.reserved -= s.reserve
 		s.receiving = false
 	}
 	if s.waiting {
@@ -568,6 +575,10 @@ fn (mut w Worker) h2_on_data(mut c Conn, fh http2.FrameHeader, payload []u8) {
 	}
 	if data.len == 0 && fh.flags & http2.flag_end_stream == 0 {
 		h.flood++ // empty DATA frames do nothing but cost
+	}
+	if s.length >= 0 && s.body.len + data.len > s.length {
+		w.h2_reset(mut c, fh.stream, http2.err_protocol) // more DATA than content-length (RFC 9113 8.1.1)
+		return
 	}
 	if s.body.len + data.len > w.opts.limits.max_body_bytes {
 		send_win := s.send_win
@@ -744,13 +755,6 @@ fn (mut w Worker) h2_block(mut c Conn, id u32) {
 		w.h2_reset(mut c, id, http2.err_refused_stream)
 		return
 	}
-	// a body more while the windows the streams already receiving were opened with
-	// add up to the budget: each may fill its window before h2_credit withholds, so
-	// without this a connection could hold 128 of them, far more than max_body_bytes
-	if !end && i64(h.bodies + 1) * h.stream_win > h.budget {
-		w.h2_reset(mut c, id, http2.err_refused_stream)
-		return
-	}
 	if r == http2.hpack_too_large {
 		w.h2_error(mut c, id, 431, 'request header fields too large', h.peer_window)
 		if !end {
@@ -795,10 +799,22 @@ fn (mut w Worker) h2_block(mut c Conn, id u32) {
 		w.h2_serve(mut c, id, http1.view(w.h2req, 0, 0), h.peer_window, memo)
 		return
 	}
+	// a body more while what the streams already receiving may send before h2_credit
+	// withholds adds up to the budget: without this a connection could hold 128 windows,
+	// far more than max_body_bytes. A stream may send its window, or its content-length
+	// when that is less (h2_on_data resets it past that), so small bodies (gRPC's) do not
+	// take a whole window each.
+	reserve := if length >= 0 && length < h.stream_win { length } else { h.stream_win }
+	if h.reserved + reserve > h.budget {
+		w.h2_reset(mut c, id, http2.err_refused_stream)
+		return
+	}
 	i := h.take(id, h.peer_window)
 	mut s := &h.streams[i]
 	s.receiving = true
 	h.bodies++
+	s.reserve = reserve
+	h.reserved += reserve
 	s.length = length
 	unsafe { s.head.push_many(w.h2req.data, w.h2req.len) }
 }
@@ -1037,7 +1053,13 @@ fn (mut w Worker) h2_finish(mut c Conn, id u32, idx int, send_win i64) {
 	w.h2out = x.out
 	file_fd := x.file_fd
 	x.file_fd = -1
+	if file_fd < 0 {
+		x.write_trailers(mut w.h2tr)
+	}
 	w.h2_respond(mut c, id, file_fd, x.file_off, x.file_left, send_win, false)
+	unsafe {
+		w.h2tr.len = 0
+	}
 	if w.h2out.cap > shrink_wbuf_above {
 		w.h2out = []u8{cap: write_buf_size} // cold: a large response
 	}
@@ -1202,20 +1224,32 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	}
 	p = hend + 4 // past the last field's CRLF and the empty line
 	body_len := out.len - p
-	h2_headers_frames(mut c.wbuf, id, w.h2blk, body_len == 0 && !has_file && !open)
+	// trailers (set by h2_finish in w.h2tr) end the stream instead of the body
+	tr := !open && w.h2tr.len > 0
+	h2_headers_frames(mut c.wbuf, id, w.h2blk, body_len == 0 && !has_file && !open && !tr)
 	if body_len == 0 && !has_file {
+		if tr {
+			w.h2_trailers(mut c, id, w.h2tr)
+		}
 		return true
 	}
 	k := h.sendable(body_len, send_win)
-	h2_data_frames(mut c.wbuf, id, unsafe { &u8(out.data) + p }, k, k == body_len && !has_file)
+	done := k == body_len && !has_file
+	h2_data_frames(mut c.wbuf, id, unsafe { &u8(out.data) + p }, k, done && !tr)
 	h.send_win -= k
-	if k == body_len && !has_file {
+	if done {
+		if tr {
+			w.h2_trailers(mut c, id, w.h2tr)
+		}
 		return true
 	}
 	// held back: the rest waits on a stream, sent by h2_pump
 	i := h.take(id, send_win - k)
 	mut s := &h.streams[i]
 	unsafe { s.out.push_many(&u8(out.data) + p + k, body_len - k) }
+	if tr {
+		unsafe { s.trailer.push_many(w.h2tr.data, w.h2tr.len) } // encoded when sent: HPACK goes in order
+	}
 	h.held += body_len - k
 	if has_file {
 		s.file_fd = file_fd
@@ -1227,6 +1261,33 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	h.sending++
 	h.sent++ // the stall timeout starts now (see Loop.h2_deadline)
 	return true
+}
+
+// h2_trailers ends stream id with a HEADERS frame of the trailer fields in lines
+// ("name: value\r\n", names in lower case). They stay out of the tables: they are
+// encoded when sent, but say nothing a later response repeats.
+fn (mut w Worker) h2_trailers(mut c Conn, id u32, lines []u8) {
+	mut h := c.h2
+	unsafe {
+		w.h2blk.len = 0
+	}
+	mut p := 0
+	for p < lines.len {
+		ns := p
+		for lines[p] != `:` {
+			p++
+		}
+		name := http1.str_view(lines, ns, p - ns)
+		p += 2 // ": "
+		vs := p
+		for lines[p] != `\r` {
+			p++
+		}
+		value := http1.str_view(lines, vs, p - vs)
+		p += 2
+		h.enc.field(mut w.h2blk, name, value, .without)
+	}
+	h2_headers_frames(mut c.wbuf, id, w.h2blk, true)
 }
 
 // h2_index is how a response field enters the compression tables. Values that
@@ -1395,13 +1456,17 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
 		}
 		// a stream still being written keeps its slot once what it wrote is out
 		end := k == n && s.file_left == 0 && isnil(s.st)
-		h2_data_frames(mut c.wbuf, s.id, unsafe { &u8(s.out.data) + s.out_off }, k, end)
+		h2_data_frames(mut c.wbuf, s.id, unsafe { &u8(s.out.data) + s.out_off }, k, end
+			&& s.trailer.len == 0)
 		s.out_off += k
 		s.send_win -= k
 		h.send_win -= k
 		h.held -= k
 		h.sent += u64(k)
 		if end {
+			if s.trailer.len > 0 {
+				w.h2_trailers(mut c, s.id, s.trailer)
+			}
 			h.release(i)
 		} else if k == n && !isnil(s.st) {
 			s.sending = false

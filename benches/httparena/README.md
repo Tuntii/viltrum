@@ -20,8 +20,11 @@ This entry runs viltrum with its default configuration (standard mode).
 | fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
 | baseline-h2 | `GET /baseline2` on 8443 | HTTP/2 over TLS, chosen by ALPN; the same handler and `Ctx` as HTTP/1.1 |
 | static-h2 | `GET /static/*` on 8443 | `app.static_files` with `precompressed: true`: the `.br` or `.gz` copy on disk to a client that accepts it, from the handler's per-worker cache, which stats the file on each request |
+| baseline-h3 | `GET /baseline2` on 8443 (UDP) | HTTP/3 over viltrum's own QUIC on the same port number as h2; the same handler and `Ctx` |
+| static-h3 | `GET /static/*` on 8443 (UDP) | the static-h2 handler over HTTP/3; files read into the stream as the client takes them |
 | baseline-h2c | `GET /baseline2` on 8082 | HTTP/2 with prior knowledge; the listener serves HTTP/1.1 too |
 | json-h2c | `GET /json/:count?m=` on 8082 | the json-comp handler over h2c |
+| unary-grpc, unary-grpc-tls | `POST /benchmark.BenchmarkService/GetSum` on 8080 (h2c) and 8443 | `grpc.v`: the gRPC message read and the reply written by hand (V has no gRPC or protobuf library; three varints), `grpc-status` through `c.set_trailer`. 8080 takes HTTP/2 with prior knowledge beside HTTP/1.1 |
 | spec (h1, h2, ws) | `/spec`, `/spec/headers` on 8080, 8443, 8082; `/ws` | the compliance route: GET/HEAD text, OPTIONS with `Allow`, POST echo through `c.body()`, the parsed header fields back one per line |
 
 TLS is viltrum's own listener (`app.serve` with a `TlsOptions` listener), on the same epoll workers as

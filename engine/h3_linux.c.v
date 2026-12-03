@@ -123,6 +123,9 @@ fn (mut q Quic) h3_request(mut c QuicConn, mut st QStream) {
 		}
 		body = http1.view(w.h2body, 0, w.h2body.len)
 	}
+	unsafe {
+		w.h2dec.len = 0 // the decoder appends: each request starts it empty, as h2_block does
+	}
 	r := http2.qpack_decode(http1.view(st.rx, hs, hl), mut w.h2dec, mut w.h2fs,
 		w.opts.limits.max_header_bytes)
 	if r == http2.qpack_bad {

@@ -1733,9 +1733,16 @@ fn (mut st QStream) ack(off u64, n u64, fin bool) {
 	if fin {
 		st.fin_ack = true
 	}
+	// acked before, through a copy sent again: a range left below tx_base would sit at
+	// the front and stop it from moving (the stream never done, MAX_STREAMS stuck)
+	if off + n <= st.tx_base {
+		return
+	}
 	range_add(mut st.acked, off, off + n)
-	if st.acked.len > 0 && st.acked[0].lo <= st.tx_base && st.acked[0].hi > st.tx_base {
-		st.tx_base = st.acked[0].hi // the bytes stay until pull_file needs the room
+	for st.acked.len > 0 && st.acked[0].lo <= st.tx_base {
+		if st.acked[0].hi > st.tx_base {
+			st.tx_base = st.acked[0].hi // the bytes stay until pull_file needs the room
+		}
 		drop_front(mut st.acked, 1)
 	}
 }

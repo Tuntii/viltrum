@@ -35,6 +35,39 @@ const static_values = ['', '', 'GET', 'POST', '/', '/index.html', 'http', 'https
 	'', '', '', '', '', '', '', '', '', '', '', '', '']!
 const static_len = 61
 
+// static_at finds a static name by its hash: slot hash & 127 onward holds the first
+// static index of each name, 0 where none is.
+const static_at = build_static_at()
+
+fn build_static_at() [128]u8 {
+	mut at := [128]u8{}
+	for i in 1 .. static_len + 1 {
+		if static_names[i] == static_names[i - 1] {
+			continue
+		}
+		mut k := int(fnv(static_names[i], false) & 127)
+		for at[k] != 0 {
+			k = (k + 1) & 127
+		}
+		at[k] = u8(i)
+	}
+	return at
+}
+
+// fnv is the FNV-1a hash of s, ASCII-lowercased when fold is set.
+@[direct_array_access]
+fn fnv(s string, fold bool) u32 {
+	mut h := u32(2166136261)
+	for k in 0 .. s.len {
+		mut b := s[k]
+		if fold && b >= `A` && b <= `Z` {
+			b += 32
+		}
+		h = (h ^ b) * 16777619
+	}
+	return h
+}
+
 // HField is one decoded field: where its name and value are in the decoder's output.
 pub struct HField {
 pub:
@@ -149,12 +182,21 @@ fn (t &Table) ring_eq(off int, n int, s string, fold bool) bool {
 	if n != s.len {
 		return false
 	}
+	// the ring's bytes are at most two runs: off to the end, then from 0
+	first := if off + n <= default_table_size { n } else { default_table_size - off }
+	if !fold {
+		return unsafe {
+			vmemcmp(&t.bytes[off], s.str, first) == 0
+				&& vmemcmp(&t.bytes[0], s.str + first, n - first) == 0
+		}
+	}
 	for k in 0 .. n {
 		mut b := s[k]
-		if fold && b >= `A` && b <= `Z` {
+		if b >= `A` && b <= `Z` {
 			b += 32
 		}
-		if t.bytes[(off + k) % default_table_size] != b {
+		at := if k < first { off + k } else { k - first }
+		if t.bytes[at] != b {
 			return false
 		}
 	}
@@ -451,6 +493,10 @@ mut:
 	memo_gen   u32
 	memo_clean bool // the block being encoded started without a size update
 	memo_gen0  u32  // the table's gen when it started
+	// the hashes (fnv) of each dynamic entry's name and value, by ring slot: entries are
+	// compared byte by byte only when both match
+	nhash [max_entries]u32
+	vhash [max_entries]u32
 }
 
 const memo_cap = 256 // longer header texts are not remembered
@@ -538,30 +584,41 @@ pub fn (mut e Encoder) begin(mut out []u8) {
 // field appends one field. name may be in any case; HTTP/2 sends it lowercase.
 pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index) {
 	// a whole match in either table is one index
+	nh := fnv(name, true)
 	mut name_idx := 0
-	for i in 1 .. static_len + 1 {
-		if eq_lower(name, static_names[i]) {
-			if name_idx == 0 {
-				name_idx = i
-			}
+	for k := int(nh & 127); static_at[k] != 0; k = (k + 1) & 127 {
+		first := int(static_at[k])
+		if !eq_lower(name, static_names[first]) {
+			continue
+		}
+		name_idx = first
+		for i := first; i <= static_len && static_names[i] == static_names[first]; i++ {
 			if static_values[i] == value && value.len > 0 {
 				write_int(mut out, 0x80, 7, i)
 				return
 			}
 		}
+		break
 	}
-	for i in 1 .. e.t.count + 1 {
-		s := e.t.slot(i)
-		if !e.t.ring_eq(int(e.t.off[s]), int(e.t.nlen[s]), name, true) {
-			continue
+	// a field sent without indexing is one whose values do not repeat (an etag): the
+	// table is not searched for it, which costs at most a shorter encoding
+	vh := if idx == .incremental { fnv(value, false) } else { u32(0) }
+	searched := if idx == .incremental { e.t.count } else { 0 }
+	mut s := e.t.slot(1)
+	for i in 1 .. searched + 1 {
+		// names repeat across entries (a content-length per file): check one only when
+		// its value may match too, or for the first name index
+		if e.nhash[s] == nh && (e.vhash[s] == vh || name_idx == 0)
+			&& e.t.ring_eq(int(e.t.off[s]), int(e.t.nlen[s]), name, true) {
+			if e.vhash[s] == vh && e.t.ring_eq(e.t.value_off(s), int(e.t.vlen[s]), value, false) {
+				write_int(mut out, 0x80, 7, static_len + i)
+				return
+			}
+			if name_idx == 0 {
+				name_idx = static_len + i
+			}
 		}
-		if e.t.ring_eq(e.t.value_off(s), int(e.t.vlen[s]), value, false) {
-			write_int(mut out, 0x80, 7, static_len + i)
-			return
-		}
-		if name_idx == 0 {
-			name_idx = static_len + i
-		}
+		s = if s == 0 { max_entries - 1 } else { s - 1 }
 	}
 	match idx {
 		.incremental { write_int(mut out, 0x40, 6, name_idx) }
@@ -575,6 +632,11 @@ pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index)
 	write_str(mut out, value, false)
 	if idx == .incremental {
 		e.t.add(name.str, name.len, value.str, value.len, true)
+		if e.t.count > 0 {
+			n := e.t.slot(1)
+			e.nhash[n] = nh
+			e.vhash[n] = vh
+		}
 	}
 }
 

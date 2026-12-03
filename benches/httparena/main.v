@@ -174,6 +174,7 @@ fn main() {
 				listeners << viltrum.Listener{
 					addr:  '0.0.0.0:${l.port}'
 					http2: l.http2
+					http3: l.port == 8443 // baseline-h3 and static-h3: QUIC on the same port
 					tls:   viltrum.TlsOptions{
 						cert_file: '${l.dir}/server.crt'
 						key_file:  '${l.dir}/server.key'

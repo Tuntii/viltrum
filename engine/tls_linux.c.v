@@ -95,6 +95,7 @@ mut:
 	h2        bool     // ALPN offers h2 before http/1.1
 	flight    []u8     // hs13 builds each server flight here; it goes out from here (hs13_step)
 	hs_free   []&TlsHs // handshake states given back (hs_take)
+	gcm       GcmCache // tls13 sessions' expanded keys
 }
 
 // new_tls_server sets up a worker's TLS state and loads the pair. cold: startup.
@@ -286,6 +287,7 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	}
 	mut t := c.tls_keep
 	t.srv = srv
+	t.r13.cache = unsafe { &srv.gcm }
 	if isnil(t.hs) {
 		mut s := t.srv
 		t.hs = s.hs_take()
@@ -496,12 +498,9 @@ fn (mut t TlsConn) close() {
 	if t.hs13 != hs13_off {
 		// a handshake hs13 did not finish: its keys are still in the record state
 		C.viltrum_hs13_wipe(&t.hs.keys, sizeof(C.viltrum_hs13_keys))
-		if !isnil(t.r13.rx) {
-			C.viltrum_gcm_wipe(t.r13.rx)
-			C.viltrum_gcm_wipe(t.r13.tx)
-		}
 		C.viltrum_tls_wipe(&t.r13.tx_iv[0], 12)
 		t.hs13 = hs13_off
 	}
+	t.r13.drop() // raw keys and the expanded pair, whichever way the session ends
 	t.hs_give() // mbedtls' context, if any, is freed here
 }

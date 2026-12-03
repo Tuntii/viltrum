@@ -46,11 +46,18 @@ const ct_alert = u8(21)
 const ct_handshake = u8(22)
 const ct_app = u8(23)
 
+// Expanded key pairs a worker keeps for each TLS listener (GcmCache). A worker with
+// fewer sessions than this keeps every session's keys expanded.
+const gcm_cache_max = 1024
+
 // Tls13 is the state of a session whose records tls13 does.
 struct Tls13 {
 mut:
-	rx      &C.viltrum_gcm = unsafe { nil } // the client's write key: we open with it
-	tx      &C.viltrum_gcm = unsafe { nil }
+	cache   &GcmCache = unsafe { nil } // the worker's expanded keys (TlsServer.gcm)
+	keys    &GcmKeys  = unsafe { nil } // the pair last held: this session's while keys.kid == kid
+	kid     u64
+	rx_key  [32]u8 // the client's write key, which we open with, and ours: kept raw to expand
+	tx_key  [32]u8 // again once a busier session has taken the pair (GcmCache.take)
 	rx_iv   [12]u8
 	tx_iv   [12]u8
 	rx_seq  u64
@@ -68,6 +75,132 @@ mut:
 	drained bool // the last recv came back short: the socket is empty until epoll says
 	ku_owed bool // the peer asked for a KeyUpdate; ours goes before the next record
 	ku_seen int  // KeyUpdates the peer sent: each costs a key schedule, so capped
+}
+
+// GcmKeys is a session's AES-GCM keys, expanded for both directions: AES round keys
+// and GHASH powers, a kilobyte in all. Expanding a pair costs about what sealing a
+// small record does, so instead of one pair per open connection (a gigabyte at a
+// million held connections) a worker keeps up to gcm_cache_max and lends them.
+@[heap]
+struct GcmKeys {
+mut:
+	rx     &C.viltrum_gcm = unsafe { nil }
+	tx     &C.viltrum_gcm = unsafe { nil }
+	kid    u64  // the session holding the pair (Tls13.kid); 0 when it is free
+	pinned bool // holds a handshake's keys, which no raw copy can bring back
+}
+
+// GcmCache lends a worker's expanded key pairs to its sessions.
+@[heap]
+struct GcmCache {
+mut:
+	all  []&GcmKeys
+	free []&GcmKeys // given back by closed sessions
+	hand int        // next pair to take from a session when none is free
+	next u64        // the last session id handed out
+}
+
+// take is a pair for a session: a free one, a new one while there are fewer than
+// gcm_cache_max, else the next unpinned one in turn, whose session expands its keys
+// again when it next needs them.
+fn (mut c GcmCache) take() &GcmKeys {
+	if c.free.len > 0 {
+		return c.free.pop()
+	}
+	if c.all.len < gcm_cache_max {
+		return c.grow()
+	}
+	for _ in 0 .. c.all.len {
+		k := c.all[c.hand]
+		c.hand++
+		if c.hand == c.all.len {
+			c.hand = 0
+		}
+		if !k.pinned {
+			return k
+		}
+	}
+	return c.grow() // every pair holds a handshake in flight
+}
+
+fn (mut c GcmCache) grow() &GcmKeys {
+	k := &GcmKeys{ // cold: up to gcm_cache_max per worker and listener
+		rx: C.viltrum_gcm_new()
+		tx: C.viltrum_gcm_new()
+	}
+	c.all << k // cold: as above
+	return k
+}
+
+// gcm makes r's expanded keys ready in r.keys: the pair it holds, or a pair taken
+// now and expanded from the raw keys.
+@[inline]
+fn (mut r Tls13) gcm() bool {
+	if !isnil(r.keys) && r.keys.kid == r.kid {
+		return true
+	}
+	return r.gcm_load()
+}
+
+fn (mut r Tls13) gcm_load() bool {
+	if !r.hold() {
+		return false
+	}
+	klen := if r.sha384 { 32 } else { 16 }
+	return C.viltrum_gcm_init(r.keys.rx, &r.rx_key[0], klen) == 0
+		&& C.viltrum_gcm_init(r.keys.tx, &r.tx_key[0], klen) == 0
+}
+
+// hold takes a pair for r, its contents not yet r's keys.
+fn (mut r Tls13) hold() bool {
+	mut c := r.cache
+	if isnil(c) {
+		return false
+	}
+	mut k := c.take()
+	if isnil(k.rx) || isnil(k.tx) {
+		return false
+	}
+	c.next++
+	r.kid = c.next
+	k.kid = r.kid
+	r.keys = k
+	return true
+}
+
+// pin holds a pair for a handshake, whose keys hs13 expands into it directly: it stays
+// with r until the application keys replace them (unpin).
+fn (mut r Tls13) pin() bool {
+	if !r.hold() {
+		return false
+	}
+	mut k := r.keys
+	k.pinned = true
+	return true
+}
+
+fn (mut r Tls13) unpin() {
+	if !isnil(r.keys) && r.keys.kid == r.kid {
+		mut k := r.keys
+		k.pinned = false
+	}
+}
+
+// drop wipes r's keys and gives its pair back, if it still holds it.
+fn (mut r Tls13) drop() {
+	if !isnil(r.keys) && r.keys.kid == r.kid {
+		mut k := r.keys
+		C.viltrum_gcm_wipe(k.rx)
+		C.viltrum_gcm_wipe(k.tx)
+		k.kid = 0
+		k.pinned = false
+		mut c := r.cache
+		c.free << k // cold: grows once, to the pairs the worker has
+	}
+	r.keys = unsafe { nil }
+	r.kid = 0
+	C.viltrum_tls_wipe(&r.rx_key[0], 32)
+	C.viltrum_tls_wipe(&r.tx_key[0], 32)
 }
 
 // go_fast moves a finished TLS 1.3 AES-GCM handshake's records here; anything else,
@@ -116,14 +249,10 @@ fn (mut t TlsConn) go_fast() {
 	t.mbed_end() // the records are tls13's from here
 }
 
-// alloc sets up the key states, once per pooled TlsConn. The buffers are the worker's,
-// lent while the connection uses them (Worker.tls_lend).
-fn (mut r Tls13) alloc() bool {
-	if isnil(r.rx) {
-		r.rx = C.viltrum_gcm_new() // cold: once per pooled TlsConn
-		r.tx = C.viltrum_gcm_new() // cold: once per pooled TlsConn
-	}
-	return !isnil(r.rx) && !isnil(r.tx) && r.inb.cap > 0 && r.out.cap > 0
+// alloc reports whether r can take records: its keys come from the worker's cache and
+// its buffers are the worker's, lent while the connection uses them (Worker.tls_lend).
+fn (r &Tls13) alloc() bool {
+	return !isnil(r.cache) && r.inb.cap > 0 && r.out.cap > 0
 }
 
 // tls_lend lends t's record buffers, as Worker.lend does rbuf and wbuf: one for the
@@ -199,17 +328,18 @@ fn (mut r Tls13) start() {
 	r.ku_seen = 0
 }
 
-// derive sets the key and IV of one direction from its traffic secret.
+// derive sets the key and IV of one direction from its traffic secret. The key is
+// expanded now if r holds a pair, else when r next needs it (gcm).
 fn (mut r Tls13) derive(rx bool) bool {
-	mut tkey := [32]u8{} // not `key`: ws_test.v has a const of that name
 	klen := if r.sha384 { 32 } else { 16 }
 	sec := if rx { &r.rx_sec[0] } else { &r.tx_sec[0] }
 	iv := if rx { &r.rx_iv[0] } else { &r.tx_iv[0] }
-	mut ok := C.viltrum_tls13_expand(int(r.sha384), sec, u64(r.sec_len), c'key', &tkey[0],
-		u64(klen)) == 0
+	tkey := if rx { &r.rx_key[0] } else { &r.tx_key[0] } // not `key`: ws_test.v has a const of that name
+	mut ok := C.viltrum_tls13_expand(int(r.sha384), sec, u64(r.sec_len), c'key', tkey, u64(klen)) == 0
 	ok = ok && C.viltrum_tls13_expand(int(r.sha384), sec, u64(r.sec_len), c'iv', iv, 12) == 0
-	ok = ok && C.viltrum_gcm_init(if rx { r.rx } else { r.tx }, &tkey[0], klen) == 0
-	C.viltrum_tls_wipe(&tkey[0], 32)
+	if ok && !isnil(r.keys) && r.keys.kid == r.kid {
+		ok = C.viltrum_gcm_init(if rx { r.keys.rx } else { r.keys.tx }, tkey, klen) == 0
+	}
 	return ok
 }
 
@@ -320,11 +450,14 @@ fn (mut r Tls13) open_next() int {
 	if avail < 5 + length {
 		return 0
 	}
+	if !r.gcm() {
+		return -2
+	}
 	mut iv := [12]u8{}
 	nonce(&r.rx_iv[0], r.rx_seq, mut iv)
 	body := unsafe { p + 5 }
 	clen := length - 16
-	if C.viltrum_gcm_open(r.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
+	if C.viltrum_gcm_open(r.keys.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
 		return -2 // bad_record_mac
 	}
 	r.rx_seq++
@@ -399,6 +532,9 @@ fn (mut t TlsConn) write13(fd int, buf &u8, n int) int {
 			return s
 		}
 	}
+	if !r.gcm() {
+		return -2
+	}
 	mut k := 0
 	for {
 		if r.ku_owed || r.tx_seq >= tls13_rekey_at {
@@ -429,8 +565,12 @@ fn (mut t TlsConn) write13(fd int, buf &u8, n int) int {
 	return k
 }
 
-// seal appends to out one record of n content bytes of type typ.
+// seal appends to out one record of n content bytes of type typ. Callers that must
+// know it was sealed check gcm first (write13); it fails only when no memory is left.
 fn (mut r Tls13) seal(src &u8, n int, typ u8) {
+	if !r.gcm() {
+		return
+	}
 	length := n + 1 + 16
 	unsafe {
 		mut p := &u8(r.out.data) + r.out.len
@@ -441,7 +581,7 @@ fn (mut r Tls13) seal(src &u8, n int, typ u8) {
 		p[4] = u8(length)
 		mut iv := [12]u8{}
 		nonce(&r.tx_iv[0], r.tx_seq, mut iv)
-		C.viltrum_gcm_seal_record(r.tx, &iv[0], p, 5, src, u64(n), typ, p + 5, p + 5 + n + 1)
+		C.viltrum_gcm_seal_record(r.keys.tx, &iv[0], p, 5, src, u64(n), typ, p + 5, p + 5 + n + 1)
 		r.out.len += 5 + length
 	}
 	r.tx_seq++
@@ -472,13 +612,12 @@ fn (mut r Tls13) send(fd int) int {
 // wipes the keys.
 fn (mut t TlsConn) close13(fd int) {
 	mut r := &t.r13
-	if r.out_off >= r.out.len {
+	if r.out_off >= r.out.len && r.gcm() {
 		alert := [u8(1), 0]! // warning, close_notify
 		r.seal(&alert[0], 2, ct_alert)
 		_ = r.send(fd)
 	}
-	C.viltrum_gcm_wipe(r.rx)
-	C.viltrum_gcm_wipe(r.tx)
+	r.drop()
 	C.viltrum_tls_wipe(&r.rx_sec[0], 48)
 	C.viltrum_tls_wipe(&r.tx_sec[0], 48)
 	C.viltrum_tls_wipe(&r.rx_iv[0], 12)

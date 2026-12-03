@@ -450,6 +450,7 @@ fn hs13_conn(srv &TlsServer, fd &int) &TlsConn {
 		inbuf: []u8{len: tls_read_ahead}
 		hs:    s.hs_take()
 	}
+	t.r13.cache = unsafe { &s.gcm }
 	t.handshaking = true
 	t.r13.inb = []u8{cap: tls13_in_cap}
 	t.r13.out = []u8{cap: tls13_out_cap}

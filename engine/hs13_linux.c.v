@@ -181,7 +181,7 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 		return hs_failed
 	}
 	mut p := t.srv.pair
-	if ok == 0 || !p.own || !t.r13.alloc() {
+	if ok == 0 || !p.own || !t.r13.alloc() || !t.r13.pin() {
 		return hs13_defer
 	}
 	// the flight: the certificate chain and about a kilobyte, in records of 16 KB
@@ -192,7 +192,7 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 	}
 	mut out_len := u64(0)
 	if C.viltrum_hs13_flight(msg, u64(msg_len), &t.hs.hello, p.cert_msg.data, u64(p.cert_msg.len),
-		&p.rsa, &s.drbg, t.r13.tx, s.flight.data, u64(s.flight.cap), &out_len, &t.hs.keys) != 0 {
+		&p.rsa, &s.drbg, t.r13.keys.tx, s.flight.data, u64(s.flight.cap), &out_len, &t.hs.keys) != 0 {
 		t.hs13_alert(alert_internal_error)
 		return hs_failed
 	}
@@ -218,7 +218,7 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 	// until the switch to the application keys, tx seals under the server handshake key
 	unsafe { vmemcpy(&r.tx_iv[0], &t.hs.keys.s_iv[0], 12) }
 	r.tx_seq = t.hs.keys.s_seq
-	if C.viltrum_gcm_init(r.rx, &t.hs.keys.c_key[0], 16) != 0 {
+	if C.viltrum_gcm_init(r.keys.rx, &t.hs.keys.c_key[0], 16) != 0 {
 		return hs_failed
 	}
 	t.hs13 = hs13_flight
@@ -299,7 +299,7 @@ fn (mut t TlsConn) hs13_open_finished(p &u8, length int) int {
 	nonce(&t.hs.keys.c_iv[0], 0, mut iv)
 	body := unsafe { p + 5 }
 	clen := length - 16
-	if C.viltrum_gcm_open(r.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
+	if C.viltrum_gcm_open(r.keys.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
 		t.hs13_sealed_alert(alert_bad_record_mac)
 		return hs_failed
 	}
@@ -327,6 +327,7 @@ fn (mut t TlsConn) hs13_open_finished(p &u8, length int) int {
 	if !r.derive(true) || !r.derive(false) {
 		return hs_failed
 	}
+	r.unpin() // the application keys can be expanded again from r's raw copy
 	r.rx_seq = 0
 	r.tx_seq = 0
 	t.fast = true
@@ -348,7 +349,8 @@ fn (mut t TlsConn) hs13_alert(desc u8) {
 // the client has the flight, so it reads records under that key.
 fn (mut t TlsConn) hs13_sealed_alert(desc u8) {
 	mut r := &t.r13
-	if r.out_off < r.out.len {
+	// the handshake key is only in the pinned pair
+	if r.out_off < r.out.len || isnil(r.keys) || r.keys.kid != r.kid {
 		return
 	}
 	alert := [u8(2), desc]!

@@ -183,6 +183,17 @@ Sharkbench.
       warm pool ([docs/client.md](docs/client.md))
 - [ ] 9b: `https://` upstreams: mbedtls in client mode, SNI, certificates checked against the system CA bundle
 
+## Phase 10 — Database clients on the workers
+
+Decided on 2026-12-04, from [#135](https://github.com/Tuntii/viltrum/issues/135): a handler queries a database
+without holding its worker, as `c.fetch` does HTTP. Design: [docs/design/2.x-postgres.md](docs/design/2.x-postgres.md).
+A query builder or ORM stays out (see Non-goals); it can be a module on top.
+
+- [ ] 10a: Postgres: `app.postgres`, `db.prepare`, bound parameters, rows read in place or decoded into a struct,
+      queries pipelined on per-worker pooled connections, SCRAM-SHA-256. The HttpArena entry moves to it
+- [ ] 10b: Redis: RESP on the same pool and pipelining
+- [ ] 10c: TLS to the database, with 9b
+
 ## Feature backlog
 
 Candidates for the phases after 7, in no order; each needs its own decision before it starts.

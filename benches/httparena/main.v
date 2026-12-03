@@ -221,6 +221,16 @@ fn first(a []Item, n int) []Item {
 	return v
 }
 
+// fortunes_tpl is fortunes.html, parsed once; viltrum's template engine escapes
+// {{message}} and renders straight into the response buffer.
+const fortunes_tpl = viltrum.parse_template($embed_file('fortunes.html').to_string()) or {
+	panic(err)
+}
+
+struct FortunesPage {
+	rows []Fortune
+}
+
 // fortunes_answer adds the request-time row, sorts by message in byte order and
 // renders fortunes.html. rows are the slot's, owned by this request until release.
 fn fortunes_answer(mut c viltrum.Ctx, mut rows []Fortune) {
@@ -230,54 +240,7 @@ fn fortunes_answer(mut c viltrum.Ctx, mut rows []Fortune) {
 	}
 	rows << Fortune{0, 'Additional fortune added at request time.'}
 	rows.sort(a.message < b.message)
-	c.html(200, fortunes_page(rows))
-}
-
-// fortunes_page runs the compile-time template. V's $tmpl does not escape on its own
-// (only $veb.html does, and that writes to a veb.Context), so the template escapes
-// the message itself with esc.
-fn fortunes_page(rows []Fortune) string {
-	return $tmpl('fortunes.html')
-}
-
-// esc escapes s as encoding.html's escape does (& < > " '), in one pass and one
-// allocation, none when nothing needs escaping. html.escape runs replace_each twice,
-// which was a quarter of a fortunes request's CPU.
-fn esc(s string) string {
-	mut extra := 0
-	for b in s {
-		extra += match b {
-			`&`, `"`, `'` { 4 }
-			`<`, `>` { 3 }
-			else { 0 }
-		}
-	}
-	if extra == 0 {
-		return s
-	}
-	unsafe {
-		mut p := malloc_noscan(s.len + extra + 1)
-		mut j := 0
-		for b in s {
-			r := match b {
-				`&` { '&amp;' }
-				`<` { '&lt;' }
-				`>` { '&gt;' }
-				`"` { '&#34;' }
-				`'` { '&#39;' }
-				else { '' }
-			}
-			if r.len == 0 {
-				p[j] = b
-				j++
-			} else {
-				vmemcpy(p + j, r.str, r.len)
-				j += r.len
-			}
-		}
-		p[j] = 0
-		return tos(p, j)
-	}
+	c.render(200, fortunes_tpl, FortunesPage{ rows: rows })
 }
 
 fn delay_done(mut c viltrum.Ctx, ms u64) {

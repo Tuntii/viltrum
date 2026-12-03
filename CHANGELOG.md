@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.1](https://github.com/Tuntii/viltrum/compare/v2.0.0...v2.0.1) (2026-12-03)
+
+### Performance Improvements
+
+* **tls:** 4.2 KB -> 1.75 KB per held TLS connection ([#157](https://github.com/Tuntii/viltrum/issues/157)) ([9f6d6b5](https://github.com/Tuntii/viltrum/commit/9f6d6b59748f7a4bfbe3c3ba36324822ca6235f8))
+
 ## [2.0.0](https://github.com/Tuntii/viltrum/compare/v1.18.7...v2.0.0) (2026-12-03)
 
 ### ⚠ BREAKING CHANGES

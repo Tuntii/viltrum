@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.0.0](https://github.com/Tuntii/viltrum/compare/v1.18.7...v2.0.0) (2026-12-03)
+
+### ⚠ BREAKING CHANGES
+
+* Listener has a new http3 field, so a positional Listener{...} literal no longer compiles; name the fields (Listener{ addr: ..., http2: true }).
+
+### Features
+
+* **h2:** trailer fields (gRPC unary); small request bodies no longer refused past 16 streams ([#150](https://github.com/Tuntii/viltrum/issues/150)) ([5c530df](https://github.com/Tuntii/viltrum/commit/5c530df5333da8715de54907e371155ce204a298))
+* **http1:** template engine; faster fortunes and async-db ([#154](https://github.com/Tuntii/viltrum/issues/154)) ([5ed0329](https://github.com/Tuntii/viltrum/commit/5ed0329774f7c5ea5fd92ec3de0eb5e30a577c63))
+* **http3:** QUIC transport, QPACK and HTTP/3 on the workers ([#152](https://github.com/Tuntii/viltrum/issues/152)) ([6b0bcc5](https://github.com/Tuntii/viltrum/commit/6b0bcc5711d0f1ec4b05ac19414bc1250f1f5831))
+* **quic:** QUIC v1 packet protection (RFC 9001), first phase of HTTP/3 ([#151](https://github.com/Tuntii/viltrum/issues/151)) ([5fee4e5](https://github.com/Tuntii/viltrum/commit/5fee4e5f7e1373c6a1d46cc5d94c7bd42b88de6f))
+* viltrum 2.0: HTTP/3, gRPC unary, templates ([#155](https://github.com/Tuntii/viltrum/issues/155)) ([52cd944](https://github.com/Tuntii/viltrum/commit/52cd9446494ea9b4ddedccb487fe89aaf7367256))
+
+### Performance Improvements
+
+* **http2:** HPACK encoder finds fields by hash ([#153](https://github.com/Tuntii/viltrum/issues/153)) ([da66e86](https://github.com/Tuntii/viltrum/commit/da66e8651ea497948976d540bf79bbddaaf18f1a))
+
 ## [1.18.7](https://github.com/Tuntii/viltrum/compare/v1.18.6...v1.18.7) (2026-11-29)
 
 ### Bug Fixes

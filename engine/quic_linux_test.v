@@ -116,3 +116,31 @@ fn test_packet_number_decoding() {
 	assert C.viltrum_quic_decode_pn(0x101, 0xff, 1) == 0xff // just behind
 	assert C.viltrum_quic_decode_pn(10, 5, 4) == 5 // an old packet
 }
+
+// A stream's acked bytes move tx_base however the ACKs arrive: out of order, twice,
+// and late for a copy sent again after tx_base passed it (which once left a range below
+// tx_base at the front, so the stream never finished and MAX_STREAMS stopped).
+fn test_stream_ack_moves_base() {
+	mut st := QStream{}
+	st.ack(1000, 500, false)
+	assert st.tx_base == 0
+	st.ack(0, 1000, false)
+	assert st.tx_base == 1500 && st.acked.len == 0
+	st.ack(200, 300, false) // a late ACK for a copy: below tx_base
+	assert st.tx_base == 1500 && st.acked.len == 0
+	st.ack(2000, 100, false)
+	st.ack(1400, 200, false) // overlaps tx_base
+	assert st.tx_base == 1600 && st.acked.len == 1
+	st.ack(1600, 400, true)
+	assert st.tx_base == 2100 && st.acked.len == 0 && st.fin_ack
+}
+
+fn test_range_add_merges() {
+	mut a := []QRange{}
+	range_add(mut a, 10, 20)
+	range_add(mut a, 30, 40)
+	range_add(mut a, 0, 5)
+	assert a.len == 3 && a[0].lo == 0 && a[2].hi == 40
+	range_add(mut a, 5, 30) // fills both gaps
+	assert a.len == 1 && a[0].lo == 0 && a[0].hi == 40
+}

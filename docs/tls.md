@@ -72,7 +72,7 @@ enable.
 | Versions | TLS 1.3 preferred, TLS 1.2 minimum (mbedtls 3 has no SSLv3, TLS 1.0 or 1.1) |
 | Suites | AEAD only: AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305, with ECDHE in TLS 1.2 |
 | Groups | x25519, secp256r1, secp384r1 |
-| ALPN | `http/1.1`; `h2` first on a listener with `http2` set ([http2.md](./http2.md)) |
+| ALPN | `http/1.1`; `h2` first on a listener with `http2` set ([http2.md](./http2.md)); `h3` alone over QUIC with `http3` set ([http3.md](./http3.md)) |
 | SNI | not required; the listener's certificate is served either way |
 | Session resumption | off: no tickets, every connection does a full handshake |
 | Key update | the server rekeys after 2^24 records under one key (RFC 8446 5.5), and when the client asks; a client that asks more than 1024 times on one connection is cut off |

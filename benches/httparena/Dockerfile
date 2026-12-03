@@ -18,5 +18,5 @@ RUN v -cc gcc -prod -o server .
 
 FROM debian:bookworm-slim
 COPY --from=build /app/server /server
-EXPOSE 8080 8081 8082 8443 9000
+EXPOSE 8080 8081 8082 8443 8443/udp 9000
 CMD ["/server"]

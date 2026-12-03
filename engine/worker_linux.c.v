@@ -68,6 +68,7 @@ mut:
 	hs_head    int
 	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
 	made       int     // Conns this worker allocated (conn_for)
+	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 }
 
 fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opts Options, hub &Hub, mut stop Stop, mut count ConnCount) {
@@ -104,6 +105,17 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		}
 		ok = ok && l.ctl(C.EPOLL_CTL_ADD, lfds[i], u32(C.EPOLLIN))
 	}
+	for ln in listeners {
+		if ln.http3 && ok {
+			mut q := new_quic(l.w)
+			ok = q.open(listeners, l.srvs)
+			for fd in q.fds {
+				ok = ok && l.ctl(C.EPOLL_CTL_ADD, fd, u32(C.EPOLLIN))
+			}
+			l.quic = q
+			break
+		}
+	}
 	if !ok {
 		// serve returns an error once the workers stop
 		eprintln('[viltrum] worker ${index}: epoll setup failed') // cold: startup failure
@@ -131,6 +143,13 @@ fn (mut l Loop) run() {
 				l.drain_inbox()
 				continue
 			}
+			if !isnil(l.quic) {
+				qi := l.quic.fd_index(fd)
+				if qi >= 0 {
+					l.quic.read(qi)
+					continue
+				}
+			}
 			li := l.listener_index(fd)
 			if li >= 0 {
 				l.accept_all(li)
@@ -140,6 +159,9 @@ fn (mut l Loop) run() {
 			}
 		}
 		l.fire()
+		if !isnil(l.quic) {
+			l.quic.tick()
+		}
 		if l.w.ready.len > 0 || l.w.fails.len > 0 {
 			l.kick() // only with fetches to start: the call alone cost 32 Ir a turn
 		}
@@ -156,16 +178,27 @@ fn (mut l Loop) run() {
 		}
 	}
 	l.close_peers()
+	if !isnil(l.quic) {
+		for fd in l.quic.fds {
+			C.close(fd)
+		}
+	}
 	C.close(l.epfd)
 }
 
 // wait_ns is the epoll timeout: until the next deferred response is due, and at most
 // a second so stop and sweep are noticed.
 fn (l &Loop) wait_ns() i64 {
-	if l.w.timers.a.len == 0 {
+	mut due := u64(max_i64)
+	if l.w.timers.a.len > 0 {
+		due = l.w.timers.due_at()
+	}
+	if !isnil(l.quic) && u64(l.quic.next_ns) < due {
+		due = u64(l.quic.next_ns)
+	}
+	if due == u64(max_i64) {
 		return max_wait_ns
 	}
-	due := l.w.timers.due_at()
 	now := time.sys_mono_now()
 	if due <= now {
 		return 0

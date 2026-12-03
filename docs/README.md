@@ -14,6 +14,7 @@ Questions the docs do not answer: ask on [Discord](https://discord.gg/mY7JBbGhp)
 | [request-response.md](./request-response.md) | `Ctx` request and response calls, middleware |
 | [connection.md](./connection.md) | Workers, buffers, limits, timeouts |
 | [files.md](./files.md) | Static files: directories, `c.file`, caching validators, ranges |
+| [templates.md](./templates.md) | HTML pages from Mustache templates (`c.render`), escaped by default |
 | [forms.md](./forms.md) | Urlencoded forms, multipart uploads, upload limits |
 | [tls.md](./tls.md) | HTTPS listeners, certificate reload, TLS policy |
 | [http2.md](./http2.md) | HTTP/2 cleartext (h2c) beside HTTP/1.1, what handlers see, limits |

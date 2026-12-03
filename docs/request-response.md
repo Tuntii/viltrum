@@ -57,7 +57,7 @@ app.post('/logout', fn (mut c viltrum.Ctx) {
 })
 ```
 
-- `c.html(status, s)` answers `text/html; charset=utf-8`.
+- `c.html(status, s)` answers `text/html; charset=utf-8`. For pages built from a template, `c.render(status, t, value)` ([templates.md](templates.md)).
 - `c.redirect(status, location)` answers 301, 302, 303, 307 or 308 with `Location` and an empty body. A location
   holding CR or LF is dropped, like any header value.
 - `c.set_cookie(viltrum.Cookie{...})` adds a `Set-Cookie`. The defaults are the safe ones for a session:

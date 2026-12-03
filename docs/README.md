@@ -1,6 +1,6 @@
 # Documentation
 
-Viltrum 1.x is a small HTTP framework (HTTP/1.1, HTTP/2, WebSocket) for [V](https://vlang.io) on a zero-allocation core: one
+Viltrum 2.x is a small HTTP framework (HTTP/1.1, HTTP/2, HTTP/3, WebSocket) for [V](https://vlang.io) on a zero-allocation core: one
 `SO_REUSEPORT` epoll worker per CPU, a compile-time JSON encoder, Linux only. HTTPS runs in-process on the same
 workers, or TLS terminates at a reverse proxy (Caddy, nginx).
 
@@ -19,15 +19,17 @@ Questions the docs do not answer: ask on [Discord](https://discord.gg/mY7JBbGhp)
 | [tls.md](./tls.md) | HTTPS listeners, certificate reload, TLS policy |
 | [http2.md](./http2.md) | HTTP/2 cleartext (h2c) beside HTTP/1.1, what handlers see, limits |
 | [http3.md](./http3.md) | HTTP/3 over QUIC on a TLS listener's port, what it does not serve yet, limits |
+| [grpc.md](./grpc.md) | gRPC unary calls over HTTP/2: routes, trailers, what is not served |
 | [ws.md](./ws.md) | WebSocket routes, callbacks, closing, limits |
 | [streaming.md](./streaming.md) | Streaming responses and Server-Sent Events: timers, sends from any thread, generated bodies |
 | [client.md](./client.md) | Calling other HTTP services from a handler (`c.fetch`): upstreams, pooling, errors, timeouts |
 | [deploy.md](./deploy.md) | Caddy/nginx, Host, timeouts, supervisor |
+| [upgrading.md](./upgrading.md) | Moving from 1.x to 2.0 |
 | [releasing.md](./releasing.md) | Semantic-release and commit conventions |
 
 Also: [../CHANGELOG.md](../CHANGELOG.md), [../benches/RESULTS.md](../benches/RESULTS.md), examples in
 [../examples/README.md](../examples/README.md) (`hello`, `rest`, `features`, `https`, `ws_chat`, `sse`).
 
-## Not on the 1.x core yet
+## Not in 2.x yet
 
 Generic upgrade and hijack, `https://` upstreams for the HTTP client, non-Linux platforms.

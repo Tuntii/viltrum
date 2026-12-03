@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>A web framework for V that owns the wire.</strong><br>
-  Its own HTTP/1.1, HTTP/2, WebSocket and TLS 1.3 engine. One epoll worker per CPU. No allocation per request.
+  Its own HTTP/1.1, HTTP/2, HTTP/3, WebSocket and TLS 1.3 engine. One epoll worker per CPU. No allocation per request.
 </p>
 
 <p align="center">
@@ -90,8 +90,8 @@ v run examples/hello
 
 ## Why Viltrum
 
-**The engine is the framework.** The accept loop, the HTTP/1.1 parser, HTTP/2 with HPACK, WebSocket framing, the
-TLS 1.3 record layer and the common TLS 1.3 handshake (X25519, RSA-PSS) are written here, not wrapped. The rest of
+**The engine is the framework.** The accept loop, the HTTP/1.1 parser, HTTP/2 with HPACK, HTTP/3 with QUIC and
+QPACK, WebSocket framing, the TLS 1.3 record layer and the common TLS 1.3 handshake (X25519, RSA-PSS) are written here, not wrapped. The rest of
 the crypto comes from mbedtls, which ships with V. `v.mod` lists no dependencies.
 
 **No allocation per request, enforced.** Tests run each request shape 10,000 times and fail if the GC heap grows by
@@ -99,7 +99,7 @@ one byte, on HTTP/1.1, HTTP/2, TLS, WebSocket, streaming, static files and defer
 views into the connection's buffer; `.clone()` what you keep past the handler.
 
 **One model for every protocol.** The same router, middleware chain and `Ctx` answer HTTP/1.1, HTTP/2 over TLS and
-cleartext h2c on the same port. WebSocket upgrades go through the same middleware. Streaming and Server-Sent Events
+cleartext h2c on the same port, and HTTP/3 over UDP on the same port number. WebSocket upgrades go through the same middleware. Streaming and Server-Sent Events
 work over HTTP/1.1 and HTTP/2.
 
 **Held to the specs.** The network parsers are fuzzed in CI, 500,000 mutations each: HTTP/1.1, HPACK, HTTP/2
@@ -117,6 +117,9 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 | JSON | `c.json(200, value)`: encoder generated per type at compile time, no reflection |
 | TLS | `app.listen_tls`, or `app.serve` for cleartext and TLS listeners together: TLS 1.3, certificates reloaded from disk without a restart ([TLS](docs/tls.md)) |
 | HTTP/2 | `Listener{ addr, http2: true }`: over TLS (ALPN) and cleartext h2c, beside HTTP/1.1 on the same port; flow control and the RFC 9113 limits ([HTTP/2](docs/http2.md)) |
+| HTTP/3 | `Listener{ addr, http3: true, tls: ... }`: QUIC over UDP on the TLS listener's port number, on the same workers; loss recovery, QPACK, UDP GSO ([HTTP/3](docs/http3.md)) |
+| gRPC (unary) | trailer fields over HTTP/2 (`c.set_trailer`), so a route can answer a gRPC call ([gRPC](docs/grpc.md)) |
+| Templates | `c.render(status, tpl, value)`: Mustache syntax, parsed once at startup, HTML-escaped by default, no allocation per page ([Templates](docs/templates.md)) |
 | WebSocket | `app.ws(pattern, handler)`: RFC 6455, `ws://` and `wss://`, topics with `subscribe` / `publish` across workers ([WebSocket](docs/ws.md)) |
 | Streaming and SSE | `c.stream`, `c.sse`: bodies written from timers, from any thread, or as the client reads them (`on_drain`); many streams per HTTP/2 connection ([Streaming](docs/streaming.md)) |
 | Static files | `app.static_files`, `c.file`: ETag, Last-Modified, 304, byte ranges, precompressed `.br`/`.gz`, `sendfile` ([Static files](docs/files.md)) |
@@ -189,14 +192,17 @@ The guides live in [`docs/`](docs/README.md) and are mirrored to the [wiki](http
 | Your first hour | [Getting started](docs/getting-started.md) |
 | Writing handlers and middleware | [Request and response](docs/request-response.md) |
 | Tuning workers, limits and timeouts | [Connections](docs/connection.md) |
-| Serving HTTPS or HTTP/2 | [TLS](docs/tls.md), [HTTP/2](docs/http2.md) |
+| Serving HTTPS, HTTP/2 or HTTP/3 | [TLS](docs/tls.md), [HTTP/2](docs/http2.md), [HTTP/3](docs/http3.md) |
+| Rendering HTML pages | [Templates](docs/templates.md) |
 | Real-time features | [WebSocket](docs/ws.md), [Streaming and SSE](docs/streaming.md) |
-| Calling other services | [Client](docs/client.md) |
+| Calling other services, serving gRPC | [Client](docs/client.md), [gRPC](docs/grpc.md) |
 | Going to production | [Deploy](docs/deploy.md) |
+| Coming from 1.x | [Upgrading](docs/upgrading.md) |
 
 Design notes for the larger pieces: [TLS](docs/design/1.x-tls.md),
 [the TLS 1.3 handshake](docs/design/1.x-tls-handshake.md), [HTTP/2](docs/design/1.x-http2.md),
-[streaming](docs/design/1.x-streaming.md), [the HTTP client](docs/design/1.x-client.md).
+[streaming](docs/design/1.x-streaming.md), [the HTTP client](docs/design/1.x-client.md),
+[HTTP/3](docs/design/1.x-http3.md).
 
 ## Roadmap
 

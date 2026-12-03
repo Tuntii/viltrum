@@ -1,6 +1,6 @@
 # Viltrum Roadmap
 
-Last updated: 2026-11-09 · current release: **v1.15.4**
+Last updated: 2026-12-03 · current release: **v2.0.0**
 
 Viltrum is a small HTTP framework for [V](https://vlang.io) with its **own** HTTP/1.1 engine: one `SO_REUSEPORT`
 epoll worker per CPU, pipelining, and no allocation per request inside the framework. Not a thin wrapper.
@@ -41,7 +41,7 @@ Success looks like:
 
 ---
 
-## Where 1.x stands
+## Where 2.x stands
 
 | Area | Status |
 |------|--------|
@@ -60,6 +60,9 @@ Success looks like:
 | Forms and uploads (`form_value`, `form_file`, `form_parts`) | done (Phase 4) |
 | Streaming responses and Server-Sent Events (`c.stream`, `c.sse`), HTTP/1.1 and HTTP/2 | done (Phase 7) |
 | HTTP client: `app.upstream`, `c.fetch`, cleartext HTTP/1.1 upstreams | done (Phase 9a); `https://` upstreams open (9b) |
+| HTTP/2 trailer fields (`c.set_trailer`), gRPC unary | done (2.0.0) |
+| HTTP/3: own QUIC v1 (RFC 9000/9001/9002) and QPACK on the same workers ([design](docs/design/1.x-http3.md)) | done (2.0.0); key update, `Alt-Svc`, deferred and streamed responses over HTTP/3 open |
+| Templates (`c.render`, Mustache syntax) | done (2.0.0) |
 | Generic upgrade | **not on the 1.0 core yet** (it existed on 0.x) |
 
 Independent results: the [HttpArena](https://www.http-arena.com) entry lives in
@@ -206,7 +209,7 @@ None are smuggling or correctness bugs on valid traffic; pull when touched or as
 Unless this file is explicitly revised:
 
 - Competing as edge TLS terminator / multi-tenant gateway (no ACME inside viltrum)
-- Application platform: sessions, auth providers, template engine, ORM
+- Application platform: sessions, auth providers, ORM (templates shipped in 2.0 because HttpArena's fortunes needs them)
 - Wrapping another language’s framework
 - Implementing full RFC surface “for completeness”
 

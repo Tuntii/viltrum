@@ -442,13 +442,15 @@ fn C.socketpair(domain int, typ int, protocol int, sv &i32) int
 
 // hs13_conn is a TlsConn at its ClientHello on fd, as tls_start makes one.
 fn hs13_conn(srv &TlsServer, fd &int) &TlsConn {
+	mut s := unsafe { srv }
 	mut t := &TlsConn{
-		srv:   unsafe { srv }
+		srv:   s
 		fd:    unsafe { fd }
 		hs13:  hs13_hello
 		inbuf: []u8{len: tls_read_ahead}
+		hs:    s.hs_take()
 	}
-	C.mbedtls_ssl_init(&t.ssl)
+	t.r13.cache = unsafe { &s.gcm }
 	t.handshaking = true
 	t.r13.inb = []u8{cap: tls13_in_cap}
 	t.r13.out = []u8{cap: tls13_out_cap}

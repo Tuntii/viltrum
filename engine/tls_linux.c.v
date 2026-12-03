@@ -91,9 +91,11 @@ mut:
 	key_id    C.viltrum_file_id
 	bad_cert  C.viltrum_file_id // the last pair that failed to load, not retried until a file changes
 	bad_key   C.viltrum_file_id
-	logs      bool // one worker reports reload failures, not all of them
-	h2        bool // ALPN offers h2 before http/1.1
-	flight    []u8 // hs13 builds each server flight here; it goes out from here (hs13_step)
+	logs      bool     // one worker reports reload failures, not all of them
+	h2        bool     // ALPN offers h2 before http/1.1
+	flight    []u8     // hs13 builds each server flight here; it goes out from here (hs13_step)
+	hs_free   []&TlsHs // handshake states given back (hs_take)
+	gcm       GcmCache // tls13 sessions' expanded keys
 }
 
 // new_tls_server sets up a worker's TLS state and loads the pair. cold: startup.
@@ -200,13 +202,13 @@ fn (mut s TlsServer) reload() {
 
 // TlsConn is the TLS session of one Conn. It is created the first time a pooled
 // Conn serves TLS and kept with it. Its buffers are the worker's, lent while it uses
-// them, and mbedtls' context is set up only for a session mbedtls has (mbed_start):
-// hs13 serves most handshakes and tls13 their records, without it.
+// them, and so is its handshake state (TlsHs), mbedtls' context included: hs13 serves
+// most handshakes and tls13 their records, so an open session usually holds neither.
 @[heap]
 struct TlsConn {
 mut:
-	ssl         C.mbedtls_ssl_context
-	mbed        bool // ssl is set up, with the buffers that takes
+	hs          &TlsHs = unsafe { nil } // lent from srv while the handshake or an mbedtls session needs it
+	mbed        bool // hs.ssl is set up, with the buffers that takes
 	bio         C.viltrum_bio
 	inbuf       []u8 // bio read-ahead, lent for the handshake (and an mbedtls session)
 	srv         &TlsServer = unsafe { nil }
@@ -214,15 +216,49 @@ mut:
 	handshaking bool
 	wlen        int // length of a record mbedtls holds half written; the retry must pass it again
 	fd          &int = unsafe { nil } // the Conn's fd
-	secrets     C.viltrum_tls_secrets // TLS 1.3 traffic secrets, as the handshake exports them
-	fast        bool                  // records are done by tls13 (TLS 1.3 with AES-GCM), not mbedtls
+	fast        bool // records are done by tls13 (TLS 1.3 with AES-GCM), not mbedtls
 	r13         Tls13
-	hs13        int // hs13_hello, hs13_flight, hs13_finished, or hs13_off once mbedtls has it
-	hello       C.viltrum_hs13_hello
-	keys        C.viltrum_hs13_keys
+	hs13        int  // hs13_hello, hs13_flight, hs13_finished, or hs13_off once mbedtls has it
 	hs_out      []u8 // hs13's server flight: TlsServer.flight, or what a slow client left of it
 	hs_off      int  // bytes of it sent
 	h2          bool // ALPN chose h2: the connection speaks HTTP/2 once the handshake is done
+}
+
+// TlsHs is what a session needs only while it shakes hands, or while mbedtls has it.
+// Kept out of TlsConn, which every open connection holds: with it inside, a TlsConn
+// took a 2 KiB GC block instead of about 450 bytes.
+@[heap]
+struct TlsHs {
+mut:
+	ssl     C.mbedtls_ssl_context
+	secrets C.viltrum_tls_secrets // TLS 1.3 traffic secrets, as mbedtls' handshake exports them
+	hello   C.viltrum_hs13_hello
+	keys    C.viltrum_hs13_keys
+}
+
+// hs_take lends a handshake state; hs_give takes it back. Each worker keeps the ones
+// it gets back, about as many as it has handshakes in flight at once.
+fn (mut s TlsServer) hs_take() &TlsHs {
+	if s.hs_free.len > 0 {
+		return s.hs_free.pop()
+	}
+	mut h := &TlsHs{} // cold: grows to the handshakes in flight at once
+	C.mbedtls_ssl_init(&h.ssl)
+	return h
+}
+
+// hs_give returns t's handshake state, mbedtls' context freed, once the session no
+// longer needs it: hs13 has finished, tls13 has the records, or it is closing.
+fn (mut t TlsConn) hs_give() {
+	if isnil(t.hs) {
+		return
+	}
+	t.mbed_end()
+	mut h := t.hs
+	C.viltrum_tls_wipe(&h.secrets, sizeof(C.viltrum_tls_secrets)) // a session go_fast did not take
+	mut s := t.srv
+	s.hs_free << h
+	t.hs = unsafe { nil }
 }
 
 // tls_pick_cert is mbedtls' certificate callback, run on every handshake: the
@@ -247,12 +283,15 @@ fn (mut t TlsConn) release() {
 // read-ahead from w (Worker.tls_settle takes it back).
 fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	if isnil(c.tls_keep) {
-		mut nt := &TlsConn{} // cold: once per pooled Conn
-		C.mbedtls_ssl_init(&nt.ssl)
-		c.tls_keep = nt
+		c.tls_keep = &TlsConn{} // cold: once per pooled Conn
 	}
 	mut t := c.tls_keep
 	t.srv = srv
+	t.r13.cache = unsafe { &srv.gcm }
+	if isnil(t.hs) {
+		mut s := t.srv
+		t.hs = s.hs_take()
+	}
 	if t.inbuf.cap == 0 {
 		t.inbuf = w.tls_inbuf()
 	}
@@ -262,7 +301,7 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	t.fd = &c.fd
 	t.fast = false
 	t.h2 = false
-	t.hello.h2 = if srv.h2 { 1 } else { 0 }
+	t.hs.hello.h2 = if srv.h2 { 1 } else { 0 }
 	t.handshaking = true
 	t.wlen = 0
 	t.hs13 = if hs13_supported { hs13_hello } else { hs13_off }
@@ -272,6 +311,7 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	}
 	// without hs13, mbedtls has the session from the start
 	if t.hs13 == hs13_off && !t.mbed_start() {
+		t.hs_give()
 		return false
 	}
 	c.tls = t
@@ -282,27 +322,29 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 // buffers and handshake state that takes, and freed once the session no longer needs
 // it (mbed_end). The bio keeps what it has read ahead.
 fn (mut t TlsConn) mbed_start() bool {
-	ret := C.mbedtls_ssl_setup(&t.ssl, &t.srv.conf)
+	mut h := t.hs
+	ret := C.mbedtls_ssl_setup(&h.ssl, &t.srv.conf)
 	if ret != 0 {
 		$if viltrum_debug ? {
 			eprintln('[viltrum] TLS setup failed: -0x${-ret:04x}') // cold: debug builds only
 		}
-		C.mbedtls_ssl_free(&t.ssl)
-		C.mbedtls_ssl_init(&t.ssl)
+		C.mbedtls_ssl_free(&h.ssl)
+		C.mbedtls_ssl_init(&h.ssl)
 		return false
 	}
 	t.mbed = true
-	C.mbedtls_ssl_set_user_data_p(&t.ssl, t)
-	C.viltrum_tls_bind_bio(&t.ssl, &t.bio)
-	C.viltrum_tls_set_export(&t.ssl, &t.secrets)
+	C.mbedtls_ssl_set_user_data_p(&h.ssl, t)
+	C.viltrum_tls_bind_bio(&h.ssl, &t.bio)
+	C.viltrum_tls_set_export(&h.ssl, &h.secrets)
 	return true
 }
 
 // mbed_end frees mbedtls' context, if it has one.
 fn (mut t TlsConn) mbed_end() {
 	if t.mbed {
-		C.mbedtls_ssl_free(&t.ssl)
-		C.mbedtls_ssl_init(&t.ssl)
+		mut h := t.hs
+		C.mbedtls_ssl_free(&h.ssl)
+		C.mbedtls_ssl_init(&h.ssl)
 		t.mbed = false
 	}
 }
@@ -334,13 +376,16 @@ fn (mut t TlsConn) handshake() int {
 			return hs_failed
 		}
 	}
-	ret := C.mbedtls_ssl_handshake(&t.ssl)
+	ret := C.mbedtls_ssl_handshake(&t.hs.ssl)
 	if ret == 0 {
 		t.handshaking = false
-		p := &u8(C.mbedtls_ssl_get_alpn_protocol(&t.ssl))
+		p := &u8(C.mbedtls_ssl_get_alpn_protocol(&t.hs.ssl))
 		t.h2 = !isnil(p) && unsafe { p[0] == `h` && p[1] == `2` && p[2] == 0 }
 		t.release()
 		t.go_fast()
+		if t.fast {
+			t.hs_give() // tls13 has the records; a session left on mbedtls keeps its context
+		}
 		return hs_done
 	}
 	if ret == C.MBEDTLS_ERR_SSL_WANT_READ {
@@ -362,7 +407,7 @@ fn (mut t TlsConn) read(buf &u8, n int) int {
 	if t.fast {
 		return t.read13(*t.fd, buf, n)
 	}
-	ret := int(C.mbedtls_ssl_read(&t.ssl, buf, u64(n)))
+	ret := int(C.mbedtls_ssl_read(&t.hs.ssl, buf, u64(n)))
 	if ret > 0 {
 		return ret
 	}
@@ -389,7 +434,7 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 	} else {
 		n
 	}
-	ret := int(C.mbedtls_ssl_write(&t.ssl, buf, u64(len)))
+	ret := int(C.mbedtls_ssl_write(&t.hs.ssl, buf, u64(len)))
 	if ret > 0 {
 		t.wlen = 0
 		return ret
@@ -411,7 +456,7 @@ fn (t &TlsConn) fresh() bool {
 	if !t.mbed {
 		return true // hs13 has not read the hello yet
 	}
-	return C.viltrum_tls_fresh(&t.ssl) != 0
+	return C.viltrum_tls_fresh(&t.hs.ssl) != 0
 }
 
 // out_pending is whether records a fast session sealed, and counted as taken, still
@@ -431,7 +476,7 @@ fn (t &TlsConn) pending() bool {
 	if t.fast {
 		return t.pending13()
 	}
-	return t.bio.off < t.bio.len || (t.mbed && C.mbedtls_ssl_check_pending(&t.ssl) != 0)
+	return t.bio.off < t.bio.len || (t.mbed && C.mbedtls_ssl_check_pending(&t.hs.ssl) != 0)
 }
 
 // readable notes that epoll reported the socket readable, so the read-ahead may
@@ -446,19 +491,16 @@ fn (mut t TlsConn) close() {
 	if t.fast {
 		t.close13(*t.fd)
 	} else if !t.handshaking && t.mbed {
-		C.mbedtls_ssl_close_notify(&t.ssl)
+		C.mbedtls_ssl_close_notify(&t.hs.ssl)
 	}
-	t.mbed_end()
 	t.release()
 	t.handshaking = false
 	if t.hs13 != hs13_off {
 		// a handshake hs13 did not finish: its keys are still in the record state
-		C.viltrum_hs13_wipe(&t.keys, sizeof(C.viltrum_hs13_keys))
-		if !isnil(t.r13.rx) {
-			C.viltrum_gcm_wipe(t.r13.rx)
-			C.viltrum_gcm_wipe(t.r13.tx)
-		}
+		C.viltrum_hs13_wipe(&t.hs.keys, sizeof(C.viltrum_hs13_keys))
 		C.viltrum_tls_wipe(&t.r13.tx_iv[0], 12)
 		t.hs13 = hs13_off
 	}
+	t.r13.drop() // raw keys and the expanded pair, whichever way the session ends
+	t.hs_give() // mbedtls' context, if any, is freed here
 }

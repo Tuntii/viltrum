@@ -167,6 +167,9 @@ Decided on 2026-10-26, after HttpArena's memory-efficiency view put viltrum seco
 - [x] `static_files` keeps small files in memory per worker, revalidated by one `stat` per request: 6.4 syscalls a
       static-h2 request down to 2.1, 45% less system time over h2c (static-h2 spent 163 us CPU a request against
       39-66 for the leaders)
+- [x] TLS sessions held open (HttpArena CON-1M-TLS, 8.6 GiB against 5.1 for the leader): the handshake state
+      lent for the handshake only, and the expanded AES-GCM keys from a per-worker cache. 4.2 KB of server
+      memory per held TLS connection down to 1.75 KB (cleartext: 0.6 KB)
 
 ## Phase 9 — HTTP client
 

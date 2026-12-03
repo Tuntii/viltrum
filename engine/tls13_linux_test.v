@@ -8,8 +8,7 @@ import net.mbedtls
 
 fn new_tls13(sha384 bool, n int) &Tls13 {
 	return &Tls13{
-		rx:      C.viltrum_gcm_new()
-		tx:      C.viltrum_gcm_new()
+		cache:   &GcmCache{}
 		inb:     []u8{cap: tls13_in_cap}
 		out:     []u8{cap: tls13_out_cap}
 		sha384:  sha384
@@ -62,6 +61,49 @@ fn test_records_round_trip_both_suites() {
 	}
 }
 
+// A worker lends at most gcm_cache_max expanded key pairs. A session whose pair went
+// to another expands its keys again from its raw copy and goes on where it was; a
+// handshake's pinned pair is never taken.
+fn test_gcm_pairs_are_lent() {
+	if !aesgcm_supported {
+		return
+	}
+	mut a, mut b := pair(false)
+	mut c := a.cache
+	b.cache = c
+	mut hs := &Tls13{
+		cache: c
+	}
+	assert hs.pin()
+	pinned := hs.keys
+	a.seal(c'first', 5, ct_app)
+	pass(mut a, mut b)
+	assert b.open_next() == 1 && content(b) == 'first'
+	b.pt_off = b.pt_end
+	mut others := []&Tls13{}
+	for _ in 0 .. 2 * gcm_cache_max {
+		mut o := &Tls13{
+			cache: c
+		}
+		assert o.hold()
+		assert voidptr(o.keys) != voidptr(pinned)
+		others << o
+	}
+	assert a.keys.kid != a.kid && b.keys.kid != b.kid && hs.keys.kid == hs.kid
+	assert c.all.len == gcm_cache_max
+	a.seal(c'second', 6, ct_app)
+	pass(mut a, mut b)
+	assert b.open_next() == 1 && content(b) == 'second'
+	// a closed session's pair is taken before anyone else's
+	held := a.keys
+	a.drop()
+	assert a.kid == 0 && held.kid == 0
+	mut o := &Tls13{
+		cache: c
+	}
+	assert o.hold() && voidptr(o.keys) == voidptr(held)
+}
+
 fn test_record_split_across_reads() {
 	if !aesgcm_supported {
 		return
@@ -95,7 +137,8 @@ fn seal_raw(mut a Tls13, outer u8, inner []u8) {
 	mut iv := [12]u8{}
 	nonce(&a.tx_iv[0], a.tx_seq, mut iv)
 	p := unsafe { &u8(a.out.data) }
-	C.viltrum_gcm_seal(a.tx, &iv[0], p, 5, unsafe { p + 5 }, unsafe { p + 5 }, u64(inner.len), unsafe {
+	assert a.gcm()
+	C.viltrum_gcm_seal(a.keys.tx, &iv[0], p, 5, unsafe { p + 5 }, unsafe { p + 5 }, u64(inner.len), unsafe {
 		p + 5 + inner.len
 	})
 	a.tx_seq++

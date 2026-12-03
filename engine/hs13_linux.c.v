@@ -175,13 +175,13 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 	if msg_len != rec_len {
 		return hs13_defer
 	}
-	ok := C.viltrum_hs13_parse(msg, u64(msg_len), &t.hello)
+	ok := C.viltrum_hs13_parse(msg, u64(msg_len), &t.hs.hello)
 	if ok < 0 {
 		t.hs13_alert(alert_illegal_parameter)
 		return hs_failed
 	}
 	mut p := t.srv.pair
-	if ok == 0 || !p.own || !t.r13.alloc() {
+	if ok == 0 || !p.own || !t.r13.alloc() || !t.r13.pin() {
 		return hs13_defer
 	}
 	// the flight: the certificate chain and about a kilobyte, in records of 16 KB
@@ -191,8 +191,8 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 		s.flight = []u8{cap: need} // cold: grows to the largest certificate chain
 	}
 	mut out_len := u64(0)
-	if C.viltrum_hs13_flight(msg, u64(msg_len), &t.hello, p.cert_msg.data, u64(p.cert_msg.len),
-		&p.rsa, &s.drbg, t.r13.tx, s.flight.data, u64(s.flight.cap), &out_len, &t.keys) != 0 {
+	if C.viltrum_hs13_flight(msg, u64(msg_len), &t.hs.hello, p.cert_msg.data, u64(p.cert_msg.len),
+		&p.rsa, &s.drbg, t.r13.keys.tx, s.flight.data, u64(s.flight.cap), &out_len, &t.hs.keys) != 0 {
 		t.hs13_alert(alert_internal_error)
 		return hs_failed
 	}
@@ -216,9 +216,9 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 	}
 	t.bio.off = t.bio.len
 	// until the switch to the application keys, tx seals under the server handshake key
-	unsafe { vmemcpy(&r.tx_iv[0], &t.keys.s_iv[0], 12) }
-	r.tx_seq = t.keys.s_seq
-	if C.viltrum_gcm_init(r.rx, &t.keys.c_key[0], 16) != 0 {
+	unsafe { vmemcpy(&r.tx_iv[0], &t.hs.keys.s_iv[0], 12) }
+	r.tx_seq = t.hs.keys.s_seq
+	if C.viltrum_gcm_init(r.keys.rx, &t.hs.keys.c_key[0], 16) != 0 {
 		return hs_failed
 	}
 	t.hs13 = hs13_flight
@@ -296,10 +296,10 @@ fn (mut t TlsConn) hs13_finished() int {
 fn (mut t TlsConn) hs13_open_finished(p &u8, length int) int {
 	mut r := &t.r13
 	mut iv := [12]u8{}
-	nonce(&t.keys.c_iv[0], 0, mut iv)
+	nonce(&t.hs.keys.c_iv[0], 0, mut iv)
 	body := unsafe { p + 5 }
 	clen := length - 16
-	if C.viltrum_gcm_open(r.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
+	if C.viltrum_gcm_open(r.keys.rx, &iv[0], p, 5, body, body, u64(clen), unsafe { body + clen }) != 0 {
 		t.hs13_sealed_alert(alert_bad_record_mac)
 		return hs_failed
 	}
@@ -309,7 +309,7 @@ fn (mut t TlsConn) hs13_open_finished(p &u8, length int) int {
 	}
 	// one handshake message, the Finished, and nothing else in the record
 	if e == 0 || unsafe { body[e - 1] } != ct_handshake
-		|| C.viltrum_hs13_finished_ok(body, u64(e - 1), &t.keys) == 0 {
+		|| C.viltrum_hs13_finished_ok(body, u64(e - 1), &t.hs.keys) == 0 {
 		// a Finished split over two records lands here too: no client known does that
 		t.hs13_sealed_alert(alert_decrypt_error)
 		return hs_failed
@@ -320,19 +320,21 @@ fn (mut t TlsConn) hs13_open_finished(p &u8, length int) int {
 	r.sha384 = false
 	r.sec_len = 32
 	unsafe {
-		vmemcpy(&r.rx_sec[0], &t.keys.c_ap[0], 32)
-		vmemcpy(&r.tx_sec[0], &t.keys.s_ap[0], 32)
+		vmemcpy(&r.rx_sec[0], &t.hs.keys.c_ap[0], 32)
+		vmemcpy(&r.tx_sec[0], &t.hs.keys.s_ap[0], 32)
 	}
-	C.viltrum_hs13_wipe(&t.keys, sizeof(C.viltrum_hs13_keys))
+	C.viltrum_hs13_wipe(&t.hs.keys, sizeof(C.viltrum_hs13_keys))
 	if !r.derive(true) || !r.derive(false) {
 		return hs_failed
 	}
+	r.unpin() // the application keys can be expanded again from r's raw copy
 	r.rx_seq = 0
 	r.tx_seq = 0
 	t.fast = true
 	t.handshaking = false
-	t.h2 = t.hello.alpn == 2
+	t.h2 = t.hs.hello.alpn == 2
 	t.hs13 = hs13_off
+	t.hs_give()
 	return hs_done
 }
 
@@ -347,7 +349,8 @@ fn (mut t TlsConn) hs13_alert(desc u8) {
 // the client has the flight, so it reads records under that key.
 fn (mut t TlsConn) hs13_sealed_alert(desc u8) {
 	mut r := &t.r13
-	if r.out_off < r.out.len {
+	// the handshake key is only in the pinned pair
+	if r.out_off < r.out.len || isnil(r.keys) || r.keys.kid != r.kid {
 		return
 	}
 	alert := [u8(2), desc]!

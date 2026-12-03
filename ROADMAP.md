@@ -1,6 +1,6 @@
 # Viltrum Roadmap
 
-Last updated: 2026-11-09 · current release: **v1.15.4**
+Last updated: 2026-12-03 · current release: **v2.0.0**
 
 Viltrum is a small HTTP framework for [V](https://vlang.io) with its **own** HTTP/1.1 engine: one `SO_REUSEPORT`
 epoll worker per CPU, pipelining, and no allocation per request inside the framework. Not a thin wrapper.

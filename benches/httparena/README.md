@@ -17,7 +17,7 @@ This entry runs viltrum with its default configuration (standard mode).
 | 8gbit | `POST /echo` on 8081 | `c.body()` (Content-Length or chunked) back through `c.bytes` |
 | static-tls | `GET /static/*` on 8081 | the static-h2 handler (below) over HTTP/1.1 and TLS 1.3 |
 | async-db | `GET /async-db?min=&max=&limit=` | our own Postgres client (wire protocol, SCRAM-SHA-256), one thread per connection, sized from `DATABASE_MAX_CONN`; the worker parks with `c.suspend` until `app.wake` |
-| fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker with V's compile-time template (`fortunes.html`) |
+| fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
 | baseline-h2 | `GET /baseline2` on 8443 | HTTP/2 over TLS, chosen by ALPN; the same handler and `Ctx` as HTTP/1.1 |
 | static-h2 | `GET /static/*` on 8443 | `app.static_files` with `precompressed: true`: the `.br` or `.gz` copy on disk to a client that accepts it, from the handler's per-worker cache, which stats the file on each request |
 | baseline-h3 | `GET /baseline2` on 8443 (UDP) | HTTP/3 over viltrum's own QUIC on the same port number as h2; the same handler and `Ctx` |
@@ -58,10 +58,12 @@ when the query's thread has the rows. With no `DATABASE_URL`, or when Postgres i
 answers `{"items":[],"count":0}` and `fortunes` answers 503.
 
 `fortunes` appends the request-time row, sorts by message in byte order, and renders `fortunes.html`
-with `$tmpl`, V's compile-time template engine (documented syntax, `@for`, interpolation, a separate
-file, run per request). One caveat: `$tmpl` escapes HTML only inside veb's `$veb.html()`, which writes
-to a veb context, so `fortunes.html` calls `html.escape` (V's `encoding.html`) on the message itself
-rather than relying on an escaping default.
+with viltrum's template engine (`c.render`, [docs/templates.md](https://github.com/Tuntii/viltrum/blob/main/docs/templates.md)):
+Mustache syntax, `{{#rows}}` loops and `{{^...}}` conditions, HTML-escaped by default, a separate file embedded at
+build time and run per request. It renders into the response buffer without allocating.
+
+The pool's connections pipeline: a connection's thread takes a queued query and the ones queued behind it (up to
+16), writes them at once and reads the results back in order.
 
 `main.v` also has the `gateway-64` server behind `benches/httparena/compose.gateway.yml` in the
 viltrum repo, but the entry does not subscribe to it.

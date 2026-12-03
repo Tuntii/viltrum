@@ -149,13 +149,14 @@ pub mut:
 	tout_pool BufPool
 	// HTTP/2 scratch (h2.v), sized on the first HTTP/2 connection: decoded fields, the
 	// request as an HTTP/1.1 head and its body, the response the handler wrote, and
-	// its header block
+	// its header block, and its trailer fields as lines
 	h2dec  []u8
 	h2fs   http2.Fields
 	h2req  []u8
 	h2body []u8
 	h2out  []u8
 	h2blk  []u8
+	h2tr   []u8
 	// the HTTP client (client.v): a pool per upstream, peers to connect or write on
 	// this turn, fetches to answer at once, and closed peers kept for reuse
 	pools     []Pool

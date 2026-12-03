@@ -13,7 +13,7 @@ ARG VILTRUM_REF=v1.18.6
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app
-COPY main.v pg.v fortunes.html ./
+COPY main.v pg.v grpc.v fortunes.html ./
 RUN v -cc gcc -prod -o server .
 
 FROM debian:bookworm-slim

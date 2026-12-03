@@ -675,10 +675,15 @@ fn (mut q Quic) accept(fi int, dcid &u8, dl int, scid &u8, sl int, addr voidptr,
 	c.dcid_len = sl
 	c.addr_len = alen
 	c.ikey = qkey(dcid)
-	cs, ss := quic_initial_keys(unsafe { dcid.vbytes(dl) }) or { return none }
-	c.sp[qs_initial].rx = cs
-	c.sp[qs_initial].tx = ss
-	c.sp[qs_initial].keys = true
+	mut secrets := [64]u8{}
+	if C.viltrum_quic_initial(dcid, u64(dl), &secrets[0], &secrets[32]) != 0 {
+		return none
+	}
+	ok := q.install(mut c, qs_initial, &secrets[0], &secrets[32])
+	C.viltrum_hs13_wipe(&secrets[0], 64)
+	if !ok {
+		return none
+	}
 	c.hello.quic = 1
 	q.conns[c.key] = c
 	q.conns[c.ikey] = c
@@ -1008,7 +1013,7 @@ fn reasm(mut buf []u8, at u64, mut ooo []QPiece, off u64, p &u8, n int) u64 {
 	for ooo.len > 0 {
 		mut moved := false
 		for k := 0; k < ooo.len; k++ {
-			pc := ooo[k]
+			pc := unsafe { &ooo[k] } // a pointer: a QPiece copy in scope would pin every call (gcpin_check)
 			if pc.off <= next {
 				pe := pc.off + u64(pc.data.len)
 				if pe > next {
@@ -1089,14 +1094,13 @@ fn (mut q Quic) client_hello(mut c QuicConn) {
 }
 
 fn (mut q Quic) install(mut c QuicConn, s int, cs &u8, ss &u8) bool {
-	rx := QuicKeys.from(unsafe { cs.vbytes(32) }) or { return false }
-	tx := QuicKeys.from(unsafe { ss.vbytes(32) }) or {
-		mut r := rx
-		r.free()
+	if !c.sp[s].rx.set(cs) {
 		return false
 	}
-	c.sp[s].rx = rx
-	c.sp[s].tx = tx
+	if !c.sp[s].tx.set(ss) {
+		c.sp[s].rx.free()
+		return false
+	}
 	c.sp[s].keys = true
 	return true
 }

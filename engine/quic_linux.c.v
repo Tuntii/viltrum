@@ -23,32 +23,44 @@ mut:
 // QuicKeys.from derives the keys of a traffic secret; none when this CPU cannot run
 // aesgcm.h.
 fn QuicKeys.from(secret []u8) ?QuicKeys {
-	if !aesgcm_supported || secret.len != 32 {
+	if secret.len != 32 {
 		return none
 	}
-	mut key := [16]u8{}
-	mut hp := [16]u8{}
-	mut k := QuicKeys{
-		aead: C.viltrum_gcm_new()
-		hp:   C.viltrum_gcm_new()
-	}
-	ok := C.viltrum_quic_keys(secret.data, &key[0], &k.iv[0], &hp[0]) == 0
-		&& C.viltrum_gcm_init(k.aead, &key[0], 16) == 0 && C.viltrum_gcm_init(k.hp, &hp[0], 16) == 0
-	C.viltrum_hs13_wipe(&key[0], 16)
-	C.viltrum_hs13_wipe(&hp[0], 16)
-	if !ok {
-		k.free()
+	mut k := QuicKeys{}
+	if !k.set(secret.data) {
 		return none
 	}
 	return k
 }
 
+// set derives k from the 32-byte traffic secret at secret, in place: a connection's
+// keys are written where they live, with no QuicKeys copy in scope to pin (gcpin_check).
+fn (mut k QuicKeys) set(secret &u8) bool {
+	if !aesgcm_supported {
+		return false
+	}
+	mut key := [16]u8{}
+	mut hp := [16]u8{}
+	k.aead = C.viltrum_gcm_new()
+	k.hp = C.viltrum_gcm_new()
+	ok := C.viltrum_quic_keys(secret, &key[0], &k.iv[0], &hp[0]) == 0
+		&& C.viltrum_gcm_init(k.aead, &key[0], 16) == 0 && C.viltrum_gcm_init(k.hp, &hp[0], 16) == 0
+	C.viltrum_hs13_wipe(&key[0], 16)
+	C.viltrum_hs13_wipe(&hp[0], 16)
+	if !ok {
+		k.free()
+	}
+	return ok
+}
+
 fn (mut k QuicKeys) free() {
-	for g in [k.aead, k.hp] {
-		if !isnil(g) {
-			C.viltrum_gcm_wipe(g)
-			unsafe { C.free(g) }
-		}
+	if !isnil(k.aead) {
+		C.viltrum_gcm_wipe(k.aead)
+		unsafe { C.free(k.aead) }
+	}
+	if !isnil(k.hp) {
+		C.viltrum_gcm_wipe(k.hp)
+		unsafe { C.free(k.hp) }
 	}
 	k.aead = unsafe { nil }
 	k.hp = unsafe { nil }

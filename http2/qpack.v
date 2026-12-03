@@ -188,11 +188,8 @@ pub fn qpack_field(mut out []u8, name string, value string) {
 fn eq_fold(a string, b string) bool {
 	for k in 0 .. a.len {
 		c := a[k]
-		if (if c >= `A` && c <= `Z` {
-			c + 32
-		} else {
-			c
-		}) != b[k] {
+		lower := if c >= `A` && c <= `Z` { c + 32 } else { c }
+		if lower != b[k] {
 			return false
 		}
 	}

@@ -37,12 +37,14 @@ pub:
 // Listener is one address to serve; with tls set it speaks HTTPS. With http2 set it
 // also serves HTTP/2: over TLS to clients ALPN agrees h2 with, in cleartext to clients
 // that start with its preface (prior knowledge, as `curl --http2-prior-knowledge` and
-// proxies speaking h2c do). Everyone else gets HTTP/1.1.
+// proxies speaking h2c do). Everyone else gets HTTP/1.1. With http3 set, a TLS
+// listener also answers HTTP/3 over QUIC on the same port number, over UDP (Linux).
 pub struct Listener {
 pub:
 	addr  string
 	tls   ?TlsOptions
 	http2 bool
+	http3 bool
 }
 
 // Stop asks a running server to shut down; workers notice within a second.

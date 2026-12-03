@@ -9,6 +9,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/udp.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include "hs13.h"
 
 // initial_salt for QUIC version 1 (RFC 9001 5.2)
@@ -143,6 +149,181 @@ static int viltrum_quic_open(const viltrum_gcm *aead, const viltrum_gcm *hp, con
 	*hdr_len = h;
 	*n = body;
 	return 0;
+}
+
+// viltrum_quic_flight is hs13's server flight for a ClientHello that came in CRYPTO
+// frames: the ServerHello to sh (for Initial packets), EncryptedExtensions with our
+// transport parameters tp through Finished to out (for Handshake packets), and the
+// secrets to keys.
+static int viltrum_quic_flight(const uint8_t *ch, size_t ch_len, const viltrum_hs13_hello *h, const uint8_t *cert,
+		size_t cert_len, viltrum_rsa *key, mbedtls_ctr_drbg_context *drbg, const uint8_t *tp, size_t tp_len,
+		uint8_t *sh, size_t *sh_len, uint8_t *out, size_t cap, size_t *out_len, viltrum_hs13_keys *keys) {
+	uint8_t rnd[96];
+	if (mbedtls_ctr_drbg_random(drbg, rnd, sizeof rnd) != 0) {
+		return -1;
+	}
+	int ret = viltrum_hs13_server_flight(rnd, ch, ch_len, h, cert, cert_len, key, NULL, tp, tp_len, sh, sh_len, out,
+		cap, out_len, keys);
+	viltrum_hs13_wipe(rnd, sizeof rnd);
+	return ret;
+}
+
+// viltrum_quic_random fills p with n bytes from drbg (connection IDs).
+static int viltrum_quic_random(mbedtls_ctr_drbg_context *drbg, uint8_t *p, size_t n) {
+	return mbedtls_ctr_drbg_random(drbg, p, n);
+}
+
+// UDP in batches: recvmmsg and sendmmsg over VILTRUM_UDP_BATCH datagrams at a time.
+#define VILTRUM_UDP_BATCH 64
+
+#ifndef UDP_SEGMENT
+#define UDP_SEGMENT 103
+#endif
+
+typedef struct {
+	struct mmsghdr m[VILTRUM_UDP_BATCH];
+	struct iovec iov[VILTRUM_UDP_BATCH];
+	struct sockaddr_storage addr[VILTRUM_UDP_BATCH];
+	uint32_t alen[VILTRUM_UDP_BATCH];
+	char ctl[VILTRUM_UDP_BATCH][CMSG_SPACE(sizeof(uint16_t))];
+} viltrum_udp_batch;
+
+// viltrum_udp_gso is whether the kernel takes UDP_SEGMENT (Linux 4.18+) on fd.
+static int viltrum_udp_gso(int fd) {
+	int seg = 1200;
+	if (setsockopt(fd, SOL_UDP, UDP_SEGMENT, &seg, sizeof seg) != 0) {
+		return 0;
+	}
+	seg = 0;
+	setsockopt(fd, SOL_UDP, UDP_SEGMENT, &seg, sizeof seg);
+	return 1;
+}
+
+static viltrum_udp_batch *viltrum_udp_batch_new(void) {
+	return (viltrum_udp_batch *)calloc(1, sizeof(viltrum_udp_batch));
+}
+
+// viltrum_udp_open binds a non-blocking UDP socket with SO_REUSEPORT to host:port
+// (an IPv4 or IPv6 literal; empty for any IPv4 address); -1 on failure.
+static int viltrum_udp_open(const char *host, int port) {
+	struct sockaddr_storage ss;
+	memset(&ss, 0, sizeof ss);
+	socklen_t len;
+	int family;
+	struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+	struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+	if (host[0] == 0 || inet_pton(AF_INET, host, &a4->sin_addr) == 1) {
+		family = AF_INET;
+		a4->sin_family = AF_INET;
+		a4->sin_port = htons((uint16_t)port);
+		len = sizeof *a4;
+	} else if (inet_pton(AF_INET6, host, &a6->sin6_addr) == 1) {
+		family = AF_INET6;
+		a6->sin6_family = AF_INET6;
+		a6->sin6_port = htons((uint16_t)port);
+		len = sizeof *a6;
+	} else {
+		return -1;
+	}
+	int fd = socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		return -1;
+	}
+	int one = 1;
+	// the receive buffer is the queue under load: as large as the host allows
+	int buf = 8 << 20;
+	if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) != 0 || bind(fd, (struct sockaddr *)&ss, len) != 0) {
+		close(fd);
+		return -1;
+	}
+	if (setsockopt(fd, SOL_SOCKET, SO_RCVBUFFORCE, &buf, sizeof buf) != 0) {
+		setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf, sizeof buf);
+	}
+	if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, &buf, sizeof buf) != 0) {
+		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buf, sizeof buf);
+	}
+	return fd;
+}
+
+// viltrum_udp_recv reads up to VILTRUM_UDP_BATCH datagrams into bufs, each bytes apart;
+// their lengths and senders are then in b. The count, or -1 (errno) when none.
+static int viltrum_udp_recv(int fd, viltrum_udp_batch *b, uint8_t *bufs, size_t each) {
+	for (int i = 0; i < VILTRUM_UDP_BATCH; i++) {
+		b->iov[i].iov_base = bufs + (size_t)i * each;
+		b->iov[i].iov_len = each;
+		memset(&b->m[i].msg_hdr, 0, sizeof(struct msghdr));
+		b->m[i].msg_hdr.msg_name = &b->addr[i];
+		b->m[i].msg_hdr.msg_namelen = sizeof(struct sockaddr_storage);
+		b->m[i].msg_hdr.msg_iov = &b->iov[i];
+		b->m[i].msg_hdr.msg_iovlen = 1;
+	}
+	return recvmmsg(fd, b->m, VILTRUM_UDP_BATCH, MSG_DONTWAIT, NULL);
+}
+
+static uint32_t viltrum_udp_len(const viltrum_udp_batch *b, int i) {
+	return b->m[i].msg_len;
+}
+
+static void *viltrum_udp_addr(viltrum_udp_batch *b, int i) {
+	return &b->addr[i];
+}
+
+static uint32_t viltrum_udp_addrlen(const viltrum_udp_batch *b, int i) {
+	return b->m[i].msg_hdr.msg_namelen;
+}
+
+// viltrum_udp_set puts datagram i of a send batch: len bytes at p, to addr.
+static void viltrum_udp_set(viltrum_udp_batch *b, int i, uint8_t *p, size_t len, const void *addr, uint32_t alen) {
+	b->iov[i].iov_base = p;
+	b->iov[i].iov_len = len;
+	memcpy(&b->addr[i], addr, alen);
+	b->alen[i] = alen;
+}
+
+// viltrum_udp_send sends the first n datagrams of b. With gso, a run of datagrams to
+// one address, all of one size but the last (which may be shorter), goes as a single
+// message the kernel cuts with UDP_SEGMENT: one trip through the stack, and on the
+// receiving side one buffer, for up to 64 KB. Datagrams the socket refuses (its buffer
+// full) are dropped, as the network may: loss recovery sends them again.
+static int viltrum_udp_send(int fd, viltrum_udp_batch *b, int n, int gso) {
+	int nm = 0;
+	for (int i = 0; i < n;) {
+		size_t seg = b->iov[i].iov_len, total = seg;
+		int j = i + 1;
+		while (gso && j < n && j - i < 64 && b->iov[j - 1].iov_len == seg && b->iov[j].iov_len <= seg
+			&& total + b->iov[j].iov_len <= 65000 && b->alen[j] == b->alen[i]
+			&& memcmp(&b->addr[j], &b->addr[i], b->alen[i]) == 0) {
+			total += b->iov[j].iov_len;
+			j++;
+		}
+		struct msghdr *h = &b->m[nm].msg_hdr;
+		memset(h, 0, sizeof *h);
+		h->msg_name = &b->addr[i];
+		h->msg_namelen = b->alen[i];
+		h->msg_iov = &b->iov[i];
+		h->msg_iovlen = (size_t)(j - i);
+		if (j - i > 1) {
+			h->msg_control = b->ctl[nm];
+			h->msg_controllen = CMSG_SPACE(sizeof(uint16_t));
+			struct cmsghdr *cm = CMSG_FIRSTHDR(h);
+			cm->cmsg_level = SOL_UDP;
+			cm->cmsg_type = UDP_SEGMENT;
+			cm->cmsg_len = CMSG_LEN(sizeof(uint16_t));
+			uint16_t s16 = (uint16_t)seg;
+			memcpy(CMSG_DATA(cm), &s16, sizeof s16);
+		}
+		nm++;
+		i = j;
+	}
+	int done = 0;
+	while (done < nm) {
+		int r = sendmmsg(fd, b->m + done, (unsigned)(nm - done), MSG_DONTWAIT);
+		if (r <= 0) {
+			break;
+		}
+		done += r;
+	}
+	return done;
 }
 
 #endif

@@ -877,6 +877,16 @@ fn (mut l Loop) send_batch() {
 			continue
 		}
 		c.sending = false
+		if s.sent == s.len && c.wbuf.len == 0 && !c.close_after && c.file_fd < 0 && isnil(c.st)
+			&& isnil(c.h2) {
+			// all out and nothing behind it: flush would only lend buffers and settle take them back
+			if c.rbuf.len > 0 {
+				fd := c.fd
+				l.drain(mut c)
+				l.settle(fd)
+			}
+			continue
+		}
 		if s.sent < s.len {
 			// cold: the socket did not take all of it; the rest goes before what was added since
 			l.w.lend(mut c)

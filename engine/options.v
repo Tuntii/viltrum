@@ -39,12 +39,15 @@ pub:
 // that start with its preface (prior knowledge, as `curl --http2-prior-knowledge` and
 // proxies speaking h2c do). Everyone else gets HTTP/1.1. With http3 set, a TLS
 // listener also answers HTTP/3 over QUIC on the same port number, over UDP (Linux).
+// With h2_only set as well, a cleartext listener speaks HTTP/2 alone: a client that does
+// not open with the preface gets GOAWAY(PROTOCOL_ERROR) instead of HTTP/1.1.
 pub struct Listener {
 pub:
-	addr  string
-	tls   ?TlsOptions
-	http2 bool
-	http3 bool
+	addr    string
+	tls     ?TlsOptions
+	http2   bool
+	http3   bool
+	h2_only bool
 }
 
 // Stop asks a running server to shut down; workers notice within a second.

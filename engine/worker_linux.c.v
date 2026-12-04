@@ -60,6 +60,7 @@ mut:
 	lfds       []int        // one listening socket per Listener
 	srvs       []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
 	h2c        []bool       // per Listener: HTTP/2 with prior knowledge beside HTTP/1.1
+	h2only     []bool       // per Listener: HTTP/2 with prior knowledge and no HTTP/1.1
 	conns      []&Conn      // open connections, indexed by fd
 	free       []&Conn      // closed connections, kept with their buffers for the next accept
 	opts       Options
@@ -123,6 +124,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 			_ = t
 		}
 		l.h2c << h2c
+		l.h2only << (h2c && ln.h2_only)
 		if t := ln.tls {
 			srv := new_tls_server(t, index == 0, ln.http2) or {
 				eprintln('[viltrum] worker ${index}: ${err.msg()}') // cold: startup failure
@@ -408,6 +410,7 @@ fn (mut l Loop) accept_all(li int) {
 		c.counted = counted
 		c.deadline_ms = l.now + l.opts.idle_timeout.milliseconds()
 		c.h2_ok = l.h2c[li]
+		c.h2_only = l.h2only[li]
 		if !isnil(srv) {
 			// the handshake runs under the read timeout, like a partial request
 			c.deadline_ms = l.now + l.opts.read_timeout.milliseconds()

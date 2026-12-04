@@ -159,10 +159,11 @@ fn main() {
 			addr:  '0.0.0.0:8080'
 			http2: true
 		}
-		// baseline-h2c and json-h2c: HTTP/2 with prior knowledge (and HTTP/1.1) on 8082
+		// baseline-h2c and json-h2c: HTTP/2 with prior knowledge on 8082, and nothing else
 		listeners << viltrum.Listener{
-			addr:  '0.0.0.0:8082'
-			http2: true
+			addr:    '0.0.0.0:8082'
+			http2:   true
+			h2_only: true
 		}
 	}
 	// json-tls, static-tls and 8gbit on 8081 (HTTP/1.1 only); baseline-h2 and static-h2

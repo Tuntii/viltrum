@@ -44,6 +44,7 @@ pub mut:
 	h2      &H2Conn = unsafe { nil }
 	h2_keep &H2Conn = unsafe { nil } // kept across connections, tables and buffers included
 	h2_ok   bool // HTTP/2 is allowed and the first bytes may be its preface
+	h2_only bool // with h2_ok: the first bytes must be the preface, HTTP/1.1 is refused
 	// a streaming response (Ctx.stream), from its head until it ends (stream.v)
 	st         &http1.StreamHandler = unsafe { nil }
 	st_data    voidptr
@@ -111,6 +112,7 @@ pub fn (mut c Conn) reset(fd int) {
 	c.hs_queued = false
 	c.h2 = unsafe { nil }
 	c.h2_ok = false
+	c.h2_only = false
 	c.st = unsafe { nil }
 	c.st_data = unsafe { nil }
 	c.ws = unsafe { nil }
@@ -351,6 +353,12 @@ pub fn (mut w Worker) process(mut c Conn) {
 				return
 			}
 			else {
+				if c.h2_only {
+					// not HTTP/2, on a listener that speaks nothing else (RFC 9113 3.4)
+					w.h2_open(mut c)
+					w.h2_fail(mut c, http2.err_protocol)
+					return
+				}
 				c.h2_ok = false
 			}
 		}

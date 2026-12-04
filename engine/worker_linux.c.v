@@ -11,6 +11,7 @@ import viltrum.router
 #include <netinet/tcp.h>
 #include <errno.h>
 #include "@VMODROOT/engine/wait_linux.h"
+#include "@VMODROOT/engine/ring_linux.h"
 
 fn C.epoll_create1(flags int) int
 fn C.epoll_ctl(epfd int, op int, fd int, event &C.epoll_event) int
@@ -18,6 +19,11 @@ fn C.viltrum_epoll_wait(epfd int, events &C.epoll_event, maxevents int, timeout_
 fn C.accept4(sockfd int, addr voidptr, addrlen voidptr, flags int) int
 fn C.sendfile(out_fd int, in_fd int, offset &i64, count u64) i64
 fn C.GC_expand_hp(n usize) int
+fn C.viltrum_ring_new(entries u32) voidptr
+fn C.viltrum_ring_free(r voidptr)
+fn C.viltrum_ring_send(r voidptr, fd int, buf voidptr, len u32, ud u64)
+fn C.viltrum_ring_submit(r voidptr) int
+fn C.viltrum_ring_next(r voidptr, ud &u64, res &int) int
 fn C.GC_get_heap_size() usize
 fn C.GC_get_free_bytes() usize
 
@@ -43,6 +49,10 @@ const sendfile_max = i64(1024 * 1024 * 1024) // per call; Linux moves at most ~2
 const linger_idle_ms = 5000 // a lingering client quiet this long is closed
 const linger_max_ms = 30000 // and any lingering client after this long
 const linger_rcvbuf = 16 * 1024 // the socket's receive buffer while lingering
+const ring_entries = 512 // sends a batch at most (as many as the events of one wait); past it, send()
+const send_slab = 64 * 1024 // the batch's output, copied out of the write buffers; it grows to
+const send_slab_max = 1024 * 1024 // this at most, the output of the busiest turn
+const send_copy_max = 4 * 1024 // larger output, and what does not fit, is sent at once
 const busy_msg = 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 19\r\nConnection: close\r\n\r\nservice unavailable'
 
 struct Loop {
@@ -69,6 +79,21 @@ mut:
 	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
 	made       int     // Conns this worker allocated (conn_for)
 	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
+	ring       voidptr   // io_uring for the batched sends (ring_linux.h); nil: send() at once
+	sendq      []Sending // connections whose output waits for send_batch
+	slab       []u8      // their output (send_slab), so wbuf goes back to the pool at once
+	direct     bool      // send_batch is finishing flushes: they call send()
+}
+
+// Sending is a connection in the batch, its output slab[off..off + len]; gen tells a
+// closed and reused Conn apart.
+struct Sending {
+	c   &Conn
+	gen u32
+	off int
+	len int
+mut:
+	sent int // what the kernel took
 }
 
 fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opts Options, hub &Hub, mut stop Stop, mut count ConnCount) {
@@ -83,8 +108,12 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		stop:  stop
 		count: count
 		inbox: hub.boxes[index]
+		ring:  C.viltrum_ring_new(ring_entries)
 	}
 	l.w.hub = hub
+	if !isnil(l.ring) {
+		l.slab = []u8{cap: send_slab}
+	}
 	mut ok := l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
 	for i, ln in listeners {
 		mut h2c := ln.http2
@@ -133,6 +162,9 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 fn (mut l Loop) run() {
 	mut events := [max_events]C.epoll_event{}
 	for !l.stop.requested() {
+		if l.sendq.len > 0 {
+			l.send_batch()
+		}
 		// with handshakes queued, only look for what is ready and run the next one
 		wait := if l.hs_head < l.hs.len { i64(0) } else { l.wait_ns() }
 		n := C.viltrum_epoll_wait(l.epfd, &events[0], max_events, wait)
@@ -171,11 +203,17 @@ fn (mut l Loop) run() {
 		}
 		l.next_handshake()
 	}
+	if l.sendq.len > 0 {
+		l.send_batch()
+	}
 	for i in 0 .. l.conns.len {
 		if !isnil(l.conns[i]) && l.conns[i].fd >= 0 {
 			mut c := l.conns[i]
 			l.close(mut c)
 		}
+	}
+	if !isnil(l.ring) {
+		C.viltrum_ring_free(l.ring)
 	}
 	l.close_peers()
 	if !isnil(l.quic) {
@@ -656,6 +694,10 @@ fn (mut l Loop) drain(mut c Conn) {
 }
 
 fn (mut l Loop) flush(mut c Conn) {
+	// send_batch finishes it, with what was added to wbuf meanwhile
+	if c.sending {
+		return
+	}
 	l.w.lend(mut c) // HTTP/2 output held in slots, and streams, write into wbuf here
 	if !isnil(c.h2) {
 		l.w.lend_big(mut c)
@@ -663,6 +705,10 @@ fn (mut l Loop) flush(mut c Conn) {
 	mut drained := 0 // what on_drain wrote in this flush
 	mut ended := false // and whether it ended its stream
 	mut moved := false // whether the socket took anything: write progress
+	if c.woff < c.wbuf.len && !isnil(l.ring) && !l.direct && isnil(c.tls) && !c.out_armed
+		&& l.queue_send(mut c) {
+		return
+	}
 	for {
 		for c.woff < c.wbuf.len {
 			n := l.write(mut c, unsafe { &u8(c.wbuf.data) + c.woff }, c.wbuf.len - c.woff)
@@ -760,6 +806,93 @@ fn (mut l Loop) flush(mut c Conn) {
 	}
 	if ended && c.rbuf.len > 0 {
 		l.drain(mut c) // the stream ended: requests the client pipelined behind it are next
+	}
+}
+
+// queue_send copies c's output into the batch's slab, so that wbuf, emptied, goes back
+// to the pool when the event is done, as with send(). False when the output is larger
+// than send_copy_max or the batch is full: flush sends it at once.
+fn (mut l Loop) queue_send(mut c Conn) bool {
+	n := c.wbuf.len - c.woff
+	if n > send_copy_max || l.sendq.len == ring_entries {
+		return false
+	}
+	if l.slab.len + n > l.slab.cap {
+		if l.slab.cap >= send_slab_max {
+			return false
+		}
+		unsafe { l.slab.grow_cap(l.slab.cap) } // cold: to the busiest turn; nothing is submitted yet
+	}
+	off := l.slab.len
+	unsafe {
+		vmemcpy(&u8(l.slab.data) + off, &u8(c.wbuf.data) + c.woff, n)
+		l.slab.len += n
+		c.wbuf.len = 0
+	}
+	c.woff = 0
+	l.sendq << Sending{
+		c:   c
+		gen: c.gen
+		off: off
+		len: n
+	}
+	c.sending = true
+	return true
+}
+
+// send_batch gives the kernel the turn's queued sends in one call (ring_linux.h), then
+// finishes each connection's flush as if send() had taken what the ring did: the rest
+// of its output, a file, closing, and requests pipelined behind. Every send has
+// completed when the call returns: nothing here moves a buffer the kernel still reads.
+fn (mut l Loop) send_batch() {
+	mut n := 0
+	for i in 0 .. l.sendq.len {
+		s := l.sendq[i]
+		c := s.c
+		if c.fd < 0 || c.gen != s.gen || !c.sending {
+			continue
+		}
+		C.viltrum_ring_send(l.ring, c.fd, unsafe { &u8(l.slab.data) + s.off }, u32(s.len), u64(i))
+		n++
+	}
+	broken := n > 0 && C.viltrum_ring_submit(l.ring) < 0
+	mut ud := u64(0)
+	mut res := 0
+	for C.viltrum_ring_next(l.ring, &ud, &res) == 1 {
+		// an error, or a full socket, shows again when flush calls send()
+		if res > 0 {
+			l.sendq[int(ud)].sent = res
+		}
+	}
+	if broken {
+		// cold: the ring failed; what did not go out is flushed with send()
+		C.viltrum_ring_free(l.ring)
+		l.ring = unsafe { nil }
+	}
+	l.direct = true
+	for i in 0 .. l.sendq.len {
+		s := l.sendq[i]
+		mut c := s.c
+		if c.fd < 0 || c.gen != s.gen || !c.sending {
+			continue
+		}
+		c.sending = false
+		if s.sent < s.len {
+			// cold: the socket did not take all of it; the rest goes before what was added since
+			l.w.lend(mut c)
+			c.wbuf.prepend(l.slab[s.off + s.sent..s.off + s.len]) // cold: a full socket
+		}
+		fd := c.fd
+		l.flush(mut c)
+		if c.fd >= 0 && !c.out_armed && !c.lingering && c.rbuf.len > 0 {
+			l.drain(mut c)
+		}
+		l.settle(fd)
+	}
+	l.direct = false
+	l.sendq.clear()
+	unsafe {
+		l.slab.len = 0
 	}
 }
 
@@ -919,6 +1052,7 @@ fn (mut l Loop) close(mut c Conn) {
 	}
 	c.end_file()
 	c.hs_queued = false
+	c.sending = false // not given to the kernel yet (send_batch runs before the next wait)
 	// the result does not matter: closing the fd, never dup'd, drops it from epoll too
 	l.ctl(C.EPOLL_CTL_DEL, c.fd, 0)
 	if !isnil(c.tls) {

@@ -12,6 +12,13 @@ fn h_path(mut c http1.Ctx) {
 	c.text(200, c.path())
 }
 
+// h_fill answers 4000 bytes that start with the path: a response the engine sends
+// through its batch slab (at most send_copy_max), told apart by the path.
+fn h_fill(mut c http1.Ctx) {
+	p := c.path()
+	c.text(200, p + 'x'.repeat(4000 - p.len))
+}
+
 fn h_echo(mut c http1.Ctx) {
 	c.bytes(200, 'text/plain', c.body())
 }
@@ -178,6 +185,7 @@ fn make_router() &router.Router {
 	r.add(.get, '/gen', [http1.Handler(h_gen)]) or { panic(err) }
 	r.add(.get, '/sub', [http1.Handler(h_sub)]) or { panic(err) }
 	r.add(.get, '/p/*rest', [http1.Handler(h_path)]) or { panic(err) }
+	r.add(.get, '/f/*rest', [http1.Handler(h_fill)]) or { panic(err) }
 	r.add(.get, '/ws', [http1.Handler(h_ws)]) or { panic(err) }
 	r.add(.get, '/chat', [http1.Handler(h_chat)]) or { panic(err) }
 	r.add(.post, '/echo', [http1.Handler(h_echo)]) or { panic(err) }
@@ -463,6 +471,61 @@ fn test_large_response_survives_partial_writes() {
 	_, after := r.response(mut c) or { panic(err) }
 	assert big.len == big_body.len && big == big_body
 	assert after == '/p/after'
+	c.close() or {}
+}
+
+// Small responses sent while the client reads nothing: the socket fills, so a batched
+// send (ring_linux.h) takes part of a response, or none, and the rest must go out
+// before the responses written after it. Every response arrives whole and in order.
+fn test_small_responses_into_a_full_socket_stay_in_order() {
+	addr, mut stop := start(Options{})
+	defer {
+		stop.request()
+	}
+	mut c := dial(addr)
+	n := 2000
+	for i in 0 .. n {
+		c.write('GET /f/${i} HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()) or { panic(err) }
+		time.sleep(200 * time.microsecond) // one request a read, mostly: one small response a send
+	}
+	mut r := Reader{}
+	for i in 0 .. n {
+		status, body := r.response(mut c) or { panic('response ${i}: ${err}') }
+		assert status == 200
+		assert body.len == 4000 && body.starts_with('/f/${i}x'), 'response ${i}'
+	}
+	c.close() or {}
+}
+
+fn roundtrips(mut c net.TcpConn, req string, want int, mut buf []u8, n int) {
+	for _ in 0 .. n {
+		c.write_ptr(req.str, req.len) or { panic(err) }
+		mut got := 0
+		for got < want {
+			got += c.read_ptr(unsafe { &u8(buf.data) + got }, buf.len - got) or { panic(err) }
+		}
+	}
+}
+
+// Once buffers are warm, cleartext requests allocate nothing on the GC heap, one at a
+// time or pipelined, with their sends batched (ring_linux.h) or not.
+fn test_hot_path_allocates_nothing() {
+	addr, mut stop := start(Options{})
+	defer {
+		stop.request()
+	}
+	mut c := dial(addr)
+	one := 'GET /p/zero HTTP/1.1\r\nHost: x\r\n\r\n'
+	want := 'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 7\r\n\r\n/p/zero'
+	sixteen := one.repeat(16)
+	mut buf := []u8{len: 64 * 1024}
+	roundtrips(mut c, one, want.len, mut buf, 200)
+	roundtrips(mut c, sixteen, 16 * want.len, mut buf, 200)
+	before := http1.allocated_bytes()
+	roundtrips(mut c, one, want.len, mut buf, 2000)
+	roundtrips(mut c, sixteen, 16 * want.len, mut buf, 2000)
+	assert http1.allocated_bytes() - before == 0
+	assert unsafe { tos(buf.data, want.len) } == want
 	c.close() or {}
 }
 

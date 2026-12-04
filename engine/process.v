@@ -38,6 +38,7 @@ pub mut:
 	tls         &TlsConn = unsafe { nil } // the TLS session while this connection is TLS
 	tls_keep    &TlsConn = unsafe { nil } // kept across connections so mbedtls' buffers are reused
 	hs_queued   bool // its next handshake step waits in the worker's queue (Loop.next_handshake)
+	sending     bool // wbuf waits in the worker's batch of sends; Loop.send_batch finishes the flush
 	// HTTP/2, once the connection speaks it (h2.v)
 	h2      &H2Conn = unsafe { nil }
 	h2_keep &H2Conn = unsafe { nil } // kept across connections, tables and buffers included

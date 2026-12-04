@@ -2,7 +2,7 @@
   "name": "viltrum",
   "private": true,
   "description": "Release tooling only (V module lives in v.mod)",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",

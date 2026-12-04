@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.0](https://github.com/Tuntii/viltrum/compare/v2.0.3...v2.1.0) (2026-12-04)
+
+### Features
+
+* **grpc:** protobuf messages as V structs, c.grpc_read and c.grpc_reply ([#171](https://github.com/Tuntii/viltrum/issues/171)) ([86bfae6](https://github.com/Tuntii/viltrum/commit/86bfae65e3b643eaae29a2adb0844f63c39c6f86))
+
 ## [2.0.3](https://github.com/Tuntii/viltrum/compare/v2.0.2...v2.0.3) (2026-12-04)
 
 ### Performance Improvements

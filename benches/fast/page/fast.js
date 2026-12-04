@@ -103,10 +103,13 @@ export function render(doc, data) {
 	const charts = doc.getElementById('charts')
 	for (const [key, label, what] of scen) charts.append(chart(doc, commits, key, label, what))
 	const head = doc.getElementById('head')
+	const body = doc.getElementById('rows')
+	// results.py publish wrote a plain table into the page for readers without scripts
+	for (const th of [...head.querySelectorAll('th.num')]) th.remove()
+	body.replaceChildren()
 	for (const [, label] of scen) head.append(el(doc, 'th', { class: 'num' }, label))
 	head.append(el(doc, 'th', { class: 'num' }, 'rps ≈ (' + scen.map(([, l]) => l).join(' / ') + ')'))
 
-	const body = doc.getElementById('rows')
 	commits.forEach((c, i) => {
 		const tr = el(doc, 'tr', c.status === 'ok' ? {} : { class: 'failed' })
 		const h = el(doc, 'td', { class: 'hash' })

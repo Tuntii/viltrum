@@ -99,6 +99,23 @@ class ResultsTest(unittest.TestCase):
         have = results.add([], {"hash": "a", "setup": "1", "status": "build_failed"})
         self.assertEqual(results.pending(commits, have, "1"), [])
 
+    def test_render_page_writes_the_table_for_readers_without_scripts(self):
+        template = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page", "index.html"), encoding="utf-8").read()
+        page = {"setup": "2", "commits": [
+            {"hash": "b" * 40, "date": "2026-12-04T10:00:00+03:00", "subject": "perf: <fast>", "version": "v2.0.3",
+             "status": "ok", "ir": {"baseline": 4227, "json": 392181}, "rps": {}},
+            {"hash": "a" * 40, "date": "2026-12-03T10:00:00+03:00", "subject": "x", "status": "build_failed"},
+        ]}
+        out = results.render_page(template, page)
+        self.assertIn('<th class="num">baseline</th><th class="num">json</th>', out)
+        self.assertIn('<td class="num">4 227</td><td class="num">392 181</td>', out)
+        self.assertIn("perf: &lt;fast&gt;", out)
+        self.assertIn('<span class="badge">v2.0.3</span>', out)
+        self.assertIn('colspan="2">build failed</td>', out)
+        self.assertIn('<span id="count">2</span>', out)
+        self.assertNotIn("Could not load", out.split("<script")[0])
+        self.assertIn('<tbody id="rows"></tbody>', results.render_page(template, None))
+
     def test_write_json_atomic_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "results.json")

@@ -87,7 +87,6 @@ footer p { margin: 4px 0 }
 			<tbody id="rows"></tbody>
 		</table>
 	</div>
-	<p id="err" hidden>Could not load results.json.</p>
 	<footer>
 		<p>Numbers are callgrind instructions per request on one worker and one keep-alive connection (V 0.5.2,
 			<code>-prod</code>); they do not move with machine noise. rps ≈ is a 3 s run with 64 connections on 4 CPUs of a
@@ -105,7 +104,11 @@ try {
 	if (!r.ok) throw new Error(r.status)
 	render(document, await r.json())
 } catch (e) {
-	document.getElementById('err').hidden = false
+	// the table results.py wrote into this page stays; only the charts are missing
+	const p = document.createElement('p')
+	p.id = 'err'
+	p.textContent = 'Could not load results.json, so the charts are missing.'
+	document.querySelector('.table').after(p)
 }
 </script>
 </body>

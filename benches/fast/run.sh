@@ -11,7 +11,7 @@ repo=$home/repo
 fast=$repo/benches/fast
 
 publish() {
-	python3 "$fast/results.py" publish --repo "$repo" --results "$home/store.json" --out "$home/www/results.json"
+	python3 "$fast/results.py" publish --repo "$repo" --results "$home/store.json" --out "$home/www/results.json" --page "$fast/page/index.html"
 }
 
 main() {
@@ -26,7 +26,7 @@ main() {
 	git -C "$repo" checkout -q --detach "${FAST_SCRIPTS_REF:-origin/main}"
 	mkdir -p "$home/work" "$home/www"
 	gcc -O2 -o "$home/load" "$fast/load.c"
-	cp "$fast/page/index.html" "$fast/page/fast.js" "$home/www/"
+	cp "$fast/page/fast.js" "$home/www/" # index.html: publish writes it, with the table
 	setup=$(tr -d '[:space:]' <"$fast/SETUP")
 	publish
 	for h in $(python3 "$fast/results.py" pending --repo "$repo" --results "$home/store.json" --setup "$setup"); do

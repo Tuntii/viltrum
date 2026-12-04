@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.2](https://github.com/Tuntii/viltrum/compare/v2.0.1...v2.0.2) (2026-12-04)
+
+### Performance Improvements
+
+* **http1:** scan the request head in fewer passes, 5.0K -> 4.0K Ir a request ([#159](https://github.com/Tuntii/viltrum/issues/159)) ([06d3095](https://github.com/Tuntii/viltrum/commit/06d3095a250481b573529cb5e54dbc41fb34c32e))
+
 ## [2.0.1](https://github.com/Tuntii/viltrum/compare/v2.0.0...v2.0.1) (2026-12-03)
 
 ### Performance Improvements

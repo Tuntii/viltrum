@@ -41,13 +41,13 @@ function svg(doc, tag, attrs) {
 	return e
 }
 
-function chart(doc, commits, key, label, what) {
+function chart(doc, commits, key, label, what, n) {
 	const old = [...commits].reverse() // oldest first, left to right
 	const vals = old.filter((c) => c.status === 'ok').map((c) => c.ir[key])
 	const box = el(doc, 'figure', { class: 'chart' })
 	const last = commits.find((c) => c.status === 'ok')
 	const head = el(doc, 'figcaption')
-	head.append(el(doc, 'b', {}, label), el(doc, 'span', { class: 'what' }, what))
+	head.append(el(doc, 'b', {}, `Figure ${n}. ${label}`), el(doc, 'span', { class: 'what' }, what))
 	if (last) head.append(el(doc, 'span', { class: 'now' }, fmt(last.ir[key]) + ' Ir/req'))
 	box.append(head)
 	if (!vals.length) return box
@@ -101,7 +101,7 @@ export function render(doc, data) {
 	const commits = data.commits
 	const scen = shown(commits)
 	const charts = doc.getElementById('charts')
-	for (const [key, label, what] of scen) charts.append(chart(doc, commits, key, label, what))
+	scen.forEach(([key, label, what], i) => charts.append(chart(doc, commits, key, label, what, i + 1)))
 	const head = doc.getElementById('head')
 	const body = doc.getElementById('rows')
 	// results.py publish wrote a plain table into the page for readers without scripts

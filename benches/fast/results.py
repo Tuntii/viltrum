@@ -124,32 +124,38 @@ def chart_svg(page, key="baseline"):
     vals = [c["ir"][key] for c in ok]
     first, last = vals[0], vals[-1]
     pct = (last - first) / first * 100
-    x0, x1, y0, y1 = 72, 1128, 560, 360  # plot box: left, right, bottom, top
+    x0, x1, y0, y1 = 72, 1128, 540, 340  # plot box: left, right, bottom, top
     lo, hi = min(vals), max(vals)
     x = lambda i: x0 + i * (x1 - x0) / (len(vals) - 1)
     y = lambda v: y0 - (v - lo) * (y0 - y1) / ((hi - lo) or 1)
     pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals))
-    font = "font-family=\"'Segoe UI', 'DejaVu Sans', Helvetica, Arial, sans-serif\""
+    # a datasheet figure, like the site: black print on white, narrow type
+    font = "font-family=\"'Archivo Narrow', 'Arial Narrow', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', Arial, sans-serif\""
     marks = []
     for i, c in enumerate(ok):
         v = c.get("version", "")
         if v.endswith(".0.0"):  # majors only: the rest would crowd the axis
-            marks.append(f'<line x1="{x(i):.1f}" y1="{y1 - 20}" x2="{x(i):.1f}" y2="{y0}" stroke="#2a2c31" stroke-width="2"/>'
-                         f'<text x="{x(i):.1f}" y="{y1 - 30}" fill="#a3a3a3" font-size="20" text-anchor="middle">{html.escape(v)}</text>')
+            marks.append(f'<line x1="{x(i):.1f}" y1="{y1 - 16}" x2="{x(i):.1f}" y2="{y0}" stroke="#111111" stroke-width="2" stroke-dasharray="6 6"/>'
+                         f'<text x="{x(i):.1f}" y="{y1 - 26}" fill="#111111" font-size="20" font-weight="600" text-anchor="middle">{html.escape(v)}</text>')
+    grid = "".join(f'<line x1="{x0}" y1="{gy:.1f}" x2="{x1}" y2="{gy:.1f}" stroke="#c4c4c4" stroke-width="1"/>'
+                   for gy in (y1, (y0 + y1) / 2, y0))
     # ImageMagick draws the PNG: no tspan, no letter-spacing, an ASCII sign
     sign = "-" if pct < 0 else "+"
     date = html.escape(ok[-1]["date"][:10])
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" {font}>
-<rect width="1200" height="630" fill="#141518"/>
-<text x="72" y="96" fill="#fff" font-size="34" font-weight="600">viltrum</text>
-<text x="236" y="96" fill="#a3a3a3" font-size="34">every commit, measured</text>
-<text x="72" y="210" fill="#fff" font-size="104" font-weight="600">{sign}{abs(pct):.0f}%</text>
-<text x="72" y="262" fill="#a3a3a3" font-size="26">instructions per request since {SINCE} ({num(first)} → {num(last)}), {key}</text>
-{''.join(marks)}
-<polyline points="{pts}" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="{x(len(vals) - 1):.1f}" cy="{y(last):.1f}" r="9" fill="#141518" stroke="#fff" stroke-width="4"/>
-<text x="72" y="604" fill="#a3a3a3" font-size="20">callgrind, one worker, one keep-alive connection · {len(vals)} commits · {date}</text>
-<text x="1128" y="604" fill="#fff" font-size="20" text-anchor="end">v.rustapi.cloud/fast</text>
+<rect width="1200" height="630" fill="#ffffff"/>
+<rect x="2" y="2" width="1196" height="626" fill="none" stroke="#111111" stroke-width="4"/>
+<text x="72" y="82" fill="#111111" font-size="36" font-weight="600">Viltrum</text>
+<text x="1128" y="82" fill="#4a4a4a" font-size="24" text-anchor="end">Performance characteristics</text>
+<line x1="2" y1="112" x2="1198" y2="112" stroke="#111111" stroke-width="3"/>
+<text x="72" y="218" fill="#111111" font-size="96" font-weight="600">{sign}{abs(pct):.0f}%</text>
+<text x="72" y="262" fill="#4a4a4a" font-size="26">instructions per request since {SINCE} ({num(first)} → {num(last)}), {key}</text>
+{grid}{''.join(marks)}
+<polyline points="{pts}" fill="none" stroke="#111111" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="{x(len(vals) - 1):.1f}" cy="{y(last):.1f}" r="9" fill="#ffffff" stroke="#111111" stroke-width="4"/>
+<line x1="2" y1="568" x2="1198" y2="568" stroke="#111111" stroke-width="2"/>
+<text x="72" y="606" fill="#4a4a4a" font-size="20">callgrind, one worker, one keep-alive connection · {len(vals)} commits · {date}</text>
+<text x="1128" y="606" fill="#111111" font-size="20" font-weight="600" text-anchor="end">v.rustapi.cloud/fast</text>
 </svg>
 """
 

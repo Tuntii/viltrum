@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>viltrum: fast</title>
+<title>Viltrum · Performance characteristics</title>
 <meta name="description" content="Every commit on viltrum's main branch, measured: instructions per request and approximate requests per second.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="viltrum: every commit, measured">
@@ -13,80 +13,25 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<style>
-:root {
-	--bg: #fbfbfa; --fg: #1d1d1b; --muted: #6b6b66; --line: #e4e3df; --panel: #ffffff;
-	--accent: #2c5f8a; --rel: #b8752a; --up: #b3261e; --dn: #2e7d32; --fail: #8a6d00;
-	color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) {
-		--bg: #121212; --fg: #e8e6e1; --muted: #9a978f; --line: #2b2a28; --panel: #191918;
-		--accent: #7fb3de; --rel: #e0a35c; --up: #ef8079; --dn: #7cc483; --fail: #d9b84a;
-		color-scheme: dark;
-	}
-}
-:root[data-theme="dark"] {
-	--bg: #121212; --fg: #e8e6e1; --muted: #9a978f; --line: #2b2a28; --panel: #191918;
-	--accent: #7fb3de; --rel: #e0a35c; --up: #ef8079; --dn: #7cc483; --fail: #d9b84a;
-	color-scheme: dark;
-}
-* { box-sizing: border-box }
-body {
-	margin: 0; background: var(--bg); color: var(--fg);
-	font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-main { max-width: 1100px; margin: 0 auto; padding: 28px 16px 40px }
-header h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em }
-header h1 span { color: var(--muted); font-weight: 400 }
-header p { margin: 4px 0 0; color: var(--muted) }
-a { color: var(--accent) }
-#charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 22px 0 }
-.chart { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 8px; position: relative }
-.chart figcaption { display: flex; gap: 8px; align-items: baseline; font-size: 13px }
-.chart .what { color: var(--muted) }
-.chart .now { margin-left: auto; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px }
-.chart svg { display: block; width: calc(100% - 52px); height: 90px; margin-top: 6px; overflow: visible }
-.chart .line { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke }
-.chart .dot { fill: var(--accent) }
-.chart .dot.rel { fill: var(--rel) }
-.chart .scale { position: absolute; right: 12px; top: 36px; bottom: 10px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; pointer-events: none }
-.chart .scale span { font: 10px ui-monospace, monospace; color: var(--muted) }
-.table { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel) }
-table { border-collapse: collapse; width: 100%; font-size: 13px }
-th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; vertical-align: baseline }
-th { font-weight: 600; color: var(--muted); font-size: 12px; position: sticky; top: 0; background: var(--panel) }
-tr:last-child td { border-bottom: 0 }
-.hash, .num, .date { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px }
-.date { color: var(--muted) }
-.num { text-align: right }
-th.num { text-align: right }
-.msg { max-width: 380px; overflow: hidden; text-overflow: ellipsis }
-.badge { display: inline-block; font: 600 11px ui-monospace, monospace; color: var(--rel); border: 1px solid currentColor; border-radius: 4px; padding: 1px 6px; margin-right: 8px }
-.d { display: block; font-size: 11px }
-.d.up { color: var(--up) }
-.d.dn { color: var(--dn) }
-.rps { color: var(--muted) }
-tr.failed .msg, tr.failed .hash a { color: var(--muted) }
-.status { color: var(--fail); text-align: center }
-footer { margin-top: 18px; color: var(--muted); font-size: 13px }
-footer p { margin: 4px 0 }
-#err { color: var(--up) }
-@media (max-width: 720px) {
-	#charts { grid-template-columns: 1fr }
-	.msg { max-width: 200px }
-}
-</style>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/archivo-narrow-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/sheet.css?v=1">
 </head>
-<body>
-<main>
-	<header>
-		<h1>viltrum <span>· fast</span></h1>
-		<p>Every commit on <code>main</code> since v1.0.0: instructions per request (lower is better) and rough requests per second.</p>
-	</header>
-	<section id="charts" aria-label="Instructions per request by commit"></section>
-	<div class="table">
-		<table>
+<body class="perf">
+<!-- the title block every page of v.rustapi.cloud opens with (the demo's doc_head in views.v) -->
+<header class="doc-head"><a class="mark" href="/"><img src="/static/logo.svg" alt="" width="32" height="32">Viltrum</a><nav class="doc-nav" aria-label="Viltrum documents"><a href="/">Datasheet</a><a href="/fast/" aria-current="page">Performance</a><a href="/items">Evaluation kit</a><a class="nav-docs" href="https://github.com/Tuntii/viltrum/tree/main/docs">Docs</a><a href="https://github.com/Tuntii/viltrum"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>GitHub</a></nav></header>
+<main class="sheet">
+	<div class="perf-intro">
+		<h1>Performance characteristics</h1>
+		<p>Every commit on <code>main</code> since v1.0.0, measured: callgrind instructions per request, lower is better, and rough requests per second. <span id="count">0</span> revisions.</p>
+	</div>
+	<h2 class="sec-h"><span class="n">1</span>Typical characteristics</h2>
+	<section id="charts" aria-label="Instructions per request by commit, one figure per scenario"></section>
+	<p class="fn">Oldest commit on the left. An open marker is a release.</p>
+	<h2 class="sec-h"><span class="n">2</span>Revision history</h2>
+	<div class="tbl-wrap">
+		<table class="tbl">
+			<caption>Table 1. Instructions per request by revision, newest first<sup>(1)</sup></caption>
 			<thead>
 				<tr id="head">
 					<th>commit</th><th>date</th><th>message</th>
@@ -95,16 +40,14 @@ footer p { margin: 4px 0 }
 			<tbody id="rows"></tbody>
 		</table>
 	</div>
-	<footer>
-		<p>Numbers are callgrind instructions per request on one worker and one keep-alive connection (V 0.5.2,
-			<code>-prod</code>); they do not move with machine noise. rps ≈ is a 3 s run with 64 connections on 4 CPUs of a
-			shared VM and swings about ±10%. Colored deltas: more than 1% against the previous measured commit.</p>
-		<p><span id="count">0</span> commits · setup <span id="setup">?</span> ·
-			<a href="https://github.com/Tuntii/viltrum/tree/main/benches/fast">method and source</a> ·
-			inspired by <a href="https://fast.vlang.io/">fast.vlang.io</a> ·
-			<a href="https://discord.gg/mY7JBbGhp">Discord</a></p>
-	</footer>
+	<p class="fn"><sup>(1)</sup> Callgrind instructions per request on one worker and one keep-alive connection (V 0.5.2,
+		<code>-prod</code>); they do not move with machine noise. rps &asymp; is a 3 s run with 64 connections on 4 CPUs of a
+		shared VM and swings about &plusmn;10%. A marked change is more than 1% against the previous measured commit:
+		a filled mark pointing up means more instructions, an outlined one pointing down means fewer. Setup <span id="setup">?</span>.
+		<a href="https://github.com/Tuntii/viltrum/tree/main/benches/fast">Method and source</a>, inspired by
+		<a href="https://fast.vlang.io/">fast.vlang.io</a>.</p>
 </main>
+<footer class="doc-foot"><span class="doc-id">Viltrum · Performance characteristics</span><nav aria-label="More"><a href="https://github.com/Tuntii/viltrum/tree/main/docs">Docs</a><a href="https://github.com/Tuntii/viltrum">Source</a><a href="https://http-arena.com/frameworks/viltrum/">HttpArena results</a><a href="https://discord.gg/mY7JBbGhp">Discord</a><a href="https://github.com/Tuntii/viltrum/issues/new">Submit document feedback</a></nav><span class="license">MIT licensed. Built for <a href="https://vlang.io">V</a>.</span></footer>
 <script type="module">
 import { render } from './fast.js'
 try {
@@ -116,7 +59,7 @@ try {
 	const p = document.createElement('p')
 	p.id = 'err'
 	p.textContent = 'Could not load results.json, so the charts are missing.'
-	document.querySelector('.table').after(p)
+	document.querySelector('.tbl-wrap').after(p)
 }
 </script>
 </body>

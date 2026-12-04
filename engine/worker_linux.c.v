@@ -55,7 +55,7 @@ const busy_msg = 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 19\r\nConn
 
 struct Loop {
 mut:
-	w          &Worker
+	w          &Worker = unsafe { nil }
 	epfd       int
 	lfds       []int        // one listening socket per Listener
 	srvs       []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
@@ -75,6 +75,7 @@ mut:
 	hs         []int           // fds whose first handshake step waits, oldest first from hs_head
 	hs_head    int
 	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
+	sources    map[int]Source // Source fds that joined this worker's epoll, by fd
 	made       int     // Conns this worker allocated (conn_for)
 	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
@@ -114,6 +115,10 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		l.slab = []u8{cap: send_slab}
 		l.sendq = []C.viltrum_send{len: ring_entries}
 		l.sconns = []&Conn{len: ring_entries, init: unsafe { nil }}
+	}
+	for _, s in opts.sources {
+		mut sc := s
+		l.attach(mut sc)
 	}
 	mut ok := l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
 	for i, ln in listeners {
@@ -192,6 +197,7 @@ fn (mut l Loop) run() {
 			}
 		}
 		l.fire()
+		l.fire_sources()
 		if !isnil(l.quic) {
 			l.quic.tick()
 		}
@@ -217,6 +223,7 @@ fn (mut l Loop) run() {
 		C.viltrum_ring_free(l.ring)
 	}
 	l.close_peers()
+	l.close_sources()
 	if !isnil(l.quic) {
 		for fd in l.quic.fds {
 			C.close(fd)
@@ -235,6 +242,14 @@ fn (l &Loop) wait_ns() i64 {
 	if !isnil(l.quic) && u64(l.quic.next_ns) < due {
 		due = u64(l.quic.next_ns)
 	}
+	// Source timers: the earliest Source timer wakes the loop, like quic.
+	// A Source with no timer returns max_i64 from next_ns(), so it is ignored.
+	for _, s in l.sources {
+		ns := s.next_ns()
+		if ns != max_i64 && u64(ns) < due {
+			due = u64(ns)
+		}
+	}
 	if due == u64(max_i64) {
 		return max_wait_ns
 	}
@@ -243,6 +258,43 @@ fn (l &Loop) wait_ns() i64 {
 		return 0
 	}
 	return if due - now > max_wait_ns { max_wait_ns } else { i64(due - now) }
+}
+
+// attach registers a Source into this worker's epoll.
+// Called once per worker from serve, not once globally. The Source opens
+// its fds in register() and calls add_source_fd() for each one.
+fn (mut l Loop) attach(mut s Source) {
+	s.register(mut l)
+}
+
+// add_source_fd is called by Source.register() after it opens its fd
+// and calls l.ctl(C.EPOLL_CTL_ADD, fd, ...) to add it to epoll, like Peer does.
+fn (mut l Loop) add_source_fd(fd int, mut s Source) {
+	l.sources[fd] = s
+}
+
+// fire_sources runs every Source whose timer is due: batching flush,
+// timeouts, retries. Called once per turn of the loop, after fire().
+fn (mut l Loop) fire_sources() {
+	if l.sources.len == 0 {
+		return
+	}
+	now := time.sys_mono_now()
+	for _, mut s in l.sources {
+		ns := s.next_ns()
+		if ns != max_i64 && u64(ns) <= u64(now) {
+			s.on_timer(mut l)
+		}
+	}
+}
+
+// close_sources closes every Source on shutdown, next to close_peers().
+// A Source must call pending callbacks with an error here, never kill the worker.
+fn (mut l Loop) close_sources() {
+	for fd, mut s in l.sources {
+		s.on_close(mut l, fd)
+	}
+	l.sources.clear()
 }
 
 // fire writes every deferred response that is due, then serves what was pipelined
@@ -471,6 +523,21 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		if fd < l.peers.len && !isnil(l.peers[fd]) {
 			mut peer := l.peers[fd]
 			l.on_peer(mut peer, ev)
+			return
+		}
+		if fd in l.sources {
+			mut s := l.sources[fd]
+			if ev & (u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
+				s.on_close(mut l, fd)
+				return
+			}
+			if ev & u32(C.EPOLLIN) != 0 {
+				s.on_readable(mut l, fd)
+			}
+			if ev & u32(C.EPOLLOUT) != 0 {
+				s.on_writable(mut l, fd)
+			}
+			return
 		}
 		return
 	}

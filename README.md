@@ -33,10 +33,16 @@
 
 ---
 
-**First of 19 on HTTP/1.1 and first of 14 on WebSocket** in [HttpArena](https://http-arena.com/frameworks/viltrum/)'s
-Experimental category, with eleven gold medals. On 2026-10-14, twelve days before that run, the same benchmark had
-Viltrum 99th of 151 on its baseline. Everything between the two is in this repository: a new engine, its own TLS 1.3 records and
-handshake, its own DEFLATE encoder, HTTP/2, and a CI gate that fails if a request allocates a single byte.
+**First on WebSocket, short-lived connections and latency at 10K req/s, second on HTTP/1.1 and HTTP/2** in
+[HttpArena](https://http-arena.com/frameworks/viltrum/)'s Experimental category (December 2026). On 2026-10-14 the
+same benchmark had Viltrum 99th of 151 on its baseline. Everything between the two is in this repository: a new
+engine, its own TLS 1.3 records and handshake, its own DEFLATE encoder, HTTP/2, HTTP/3, and a CI gate that fails if a
+request allocates a single byte.
+
+<p align="center">
+  <a href="https://v.rustapi.cloud/fast/"><img src="https://v.rustapi.cloud/fast/chart.svg" width="600" alt="Instructions per request on GET /baseline11 for every commit on main since v1.0.0"></a><br>
+  <sub>Every commit on <code>main</code>, measured with callgrind: <a href="https://v.rustapi.cloud/fast/">v.rustapi.cloud/fast</a></sub>
+</p>
 
 ## Quick start
 
@@ -131,35 +137,41 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 > **Panics.** V cannot catch a panic: it exits the process. `recover` turns a handler that wrote nothing into a 500
 > and closes the connection. Run the server under a supervisor such as systemd with `Restart=always`.
 
-Not on the 1.x core yet: `https://` upstreams for the HTTP client, and serving off Linux.
+Not yet: `https://` upstreams for the HTTP client, and serving off Linux.
 
 ## Benchmarks
 
 [HttpArena](https://http-arena.com) runs every entry on the same machine (AMD Threadripper PRO 3995WX, 64 cores)
-with the same load generator. Results of the v1.10.0 run, as shown on
-[http-arena.com/frameworks/viltrum](https://http-arena.com/frameworks/viltrum/) on 2026-10-30:
+with the same load generator. Medals in the Experimental category, as shown on
+[http-arena.com/frameworks/viltrum](https://http-arena.com/frameworks/viltrum/) on 2026-12-04 (each row links to its
+board):
 
-| | Profile | Connections | Result | Place |
-|:-:|---------|------------:|-------:|------:|
-| 🥇 | HTTP/1.1 composite | | 7936 | 1 / 19 |
-| 🥇 | WebSocket composite | | | 1 / 14 |
-| 🥇 | Async (`/delay`) | 32,000 | 2.83M req/s | 1 / 17 |
-| 🥇 | Short-lived connections | 4,096 | 2.74M req/s | 1 / 19 |
-| 🥇 | JSON, gzip | 4,096 | 959K req/s | 1 / 18 |
-| 🥇 | JSON over TLS | 4,096 | 1.82M req/s | 1 / 18 |
-| 🥇 | HTTP/2 baseline, over TLS | 256 | 14.6M req/s | 1 / 9 |
-| 🥇 | HTTP/2 baseline, cleartext (h2c) | 256 | 14.5M req/s | 1 / 10 |
-| 🥇 | WebSocket echo | 512 | 4.27M msg/s | 1 / 14 |
-| 🥇 | WebSocket echo, pipelined | 512 | 63.1M msg/s | 1 / 14 |
-| 🥇 | WebSocket echo, short-lived | 512 | 2.24M msg/s | 1 / 14 |
-| 🥈 | HTTP/2 composite | | | 2 / 10 |
-| 🥈 | JSON over h2c | 1,024 | 4.74M req/s | 2 / 10 |
-| 🥉 | Baseline | 4,096 | 4.08M req/s | 3 / 19 |
-| 🥉 | Latency at 1M req/s | 1,024 | p99 164 µs | 3 / 17 |
+| | Board | Place |
+|:-:|-------|------:|
+| 🥇 | [WebSocket composite](https://http-arena.com/board/websocket/#type=experimental&tuned=0) | 1 / 26 |
+| 🥇 | [Short-lived connections](https://http-arena.com/board/short-lived/#type=experimental&tuned=0) | 1 / 36 |
+| 🥇 | [Latency at 10K req/s](https://http-arena.com/board/latency-10k/#type=experimental&tuned=0) | 1 / 34 |
+| 🥇 | [WebSocket echo, pipelined](https://http-arena.com/board/echo-ws-pipeline/#type=experimental&tuned=0) | 1 / 26 |
+| 🥇 | [WebSocket echo, short-lived](https://http-arena.com/board/echo-ws-limited/#type=experimental&tuned=0) | 1 / 24 |
+| 🥈 | [HTTP/1.1 composite](https://http-arena.com/#type=experimental&tuned=0) | 2 / 36 |
+| 🥈 | [HTTP/2 composite](https://http-arena.com/board/http2/#type=experimental&tuned=0) | 2 / 21 |
+| 🥈 | [HTTP/2 static files](https://http-arena.com/board/static-h2/#type=experimental&tuned=0) | 2 / 20 |
+| 🥈 | [WebSocket echo](https://http-arena.com/board/echo-ws/#type=experimental&tuned=0) | 2 / 26 |
+| 🥈 | [JSON over TLS](https://http-arena.com/board/json-tls/#type=experimental&tuned=0) | 2 / 33 |
+| 🥉 | [Async (`/delay`)](https://http-arena.com/board/async/#type=experimental&tuned=0) | 3 / 32 |
+| 🥉 | [1M connections](https://http-arena.com/board/connections-1m/#type=experimental&tuned=0) | 3 / 11 |
+| 🥉 | [HTTP/2 baseline, over TLS](https://http-arena.com/board/baseline-h2/#type=experimental&tuned=0) | 3 / 20 |
+| 🥉 | [HTTP/2 baseline, cleartext (h2c)](https://http-arena.com/board/baseline-h2c/#type=experimental&tuned=0) | 3 / 21 |
+| 🥉 | [JSON over h2c](https://http-arena.com/board/json-h2c/#type=experimental&tuned=0) | 3 / 21 |
+| 🥉 | [JSON, gzip](https://http-arena.com/board/json-compressed/#type=experimental&tuned=0) | 3 / 33 |
 
-Places average every connection count a profile runs, not only the one shown. Latency profiles are scored on CPU
-per request and latency at a fixed rate, and JSON, gzip on throughput and bytes per response together, so their
-places do not follow the req/s order.
+Latency profiles are scored on CPU per request and latency at a fixed rate, and JSON, gzip on throughput and bytes
+per response together, so their places do not follow the req/s order.
+
+Between HttpArena runs, every commit on `main` is measured on its own: callgrind instructions per request on one
+worker and one keep-alive connection, which do not move with machine noise, at
+[v.rustapi.cloud/fast](https://v.rustapi.cloud/fast/). Pull requests get the same measurement against their base and
+fail if a scenario is more than 1% slower.
 
 **Experimental** is HttpArena's category for young frameworks without much production use yet; its default
 leaderboard shows flagship and emerging entries, so tick Experimental to see Viltrum there. The entry's source is

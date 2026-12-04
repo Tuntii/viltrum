@@ -116,6 +116,18 @@ class ResultsTest(unittest.TestCase):
         self.assertNotIn("Could not load", out.split("<script")[0])
         self.assertIn('<tbody id="rows"></tbody>', results.render_page(template, None))
 
+    def test_chart_svg_shows_the_change_since_the_first_commit(self):
+        mk = lambda h, b, v=None: {"hash": h * 40, "date": "2026-12-04T10:00:00+03:00", "subject": "s",
+                                   "status": "ok", "ir": {"baseline": b}, "rps": {}, **({"version": v} if v else {})}
+        page = {"setup": "2", "commits": [mk("c", 4000, "v2.0.0"), {"hash": "b" * 40, "status": "build_failed"}, mk("a", 8000)]}
+        svg = results.chart_svg(page)
+        self.assertIn(">-50%</text>", svg)
+        self.assertIn("since v1.0.0", svg)
+        self.assertIn(">v2.0.0</text>", svg)
+        self.assertIn("2 commits", svg)
+        self.assertIsNone(results.chart_svg({"setup": "2", "commits": [mk("a", 1)]}))
+        self.assertIsNone(results.chart_svg(None))
+
     def test_write_json_atomic_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "results.json")

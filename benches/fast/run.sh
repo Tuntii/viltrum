@@ -12,6 +12,10 @@ fast=$repo/benches/fast
 
 publish() {
 	python3 "$fast/results.py" publish --repo "$repo" --results "$home/store.json" --out "$home/www/results.json" --page "$fast/page/index.html"
+	# og:image: link previews take PNG, not SVG (ImageMagick, if the host has it)
+	if [ -f "$home/www/chart.svg" ] && command -v convert >/dev/null; then
+		convert "$home/www/chart.svg" -depth 8 "png:$home/www/.og.png" && mv "$home/www/.og.png" "$home/www/og.png" || true
+	fi
 }
 
 main() {

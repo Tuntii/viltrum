@@ -5,7 +5,8 @@
   results.py publish --repo R --results F --out O [--page T]
                                                       write the page's results.json, and
                                                       with T (page/index.html) index.html
-                                                      beside it with the table filled in
+                                                      beside it with the table filled in,
+                                                      and chart.svg (README, og:image)
 
 The store holds every (hash, setup) ever measured. The page only gets a setup
 whose results cover every commit, so the chart never mixes setups (README.md).
@@ -109,6 +110,50 @@ def render_page(template, page):
     return out
 
 
+def num(n):
+    return f"{n:,}".replace(",", " ")
+
+
+def chart_svg(page, key="baseline"):
+    """A 1200x630 card of one scenario's Ir/request over every measured commit,
+    oldest left: the README's image and, as PNG, the page's og:image. None
+    while fewer than two commits are measured."""
+    ok = [c for c in reversed(page["commits"]) if c["status"] == "ok" and key in c["ir"]] if page else []
+    if len(ok) < 2:
+        return None
+    vals = [c["ir"][key] for c in ok]
+    first, last = vals[0], vals[-1]
+    pct = (last - first) / first * 100
+    x0, x1, y0, y1 = 72, 1128, 560, 360  # plot box: left, right, bottom, top
+    lo, hi = min(vals), max(vals)
+    x = lambda i: x0 + i * (x1 - x0) / (len(vals) - 1)
+    y = lambda v: y0 - (v - lo) * (y0 - y1) / ((hi - lo) or 1)
+    pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals))
+    font = "font-family=\"'Segoe UI', 'DejaVu Sans', Helvetica, Arial, sans-serif\""
+    marks = []
+    for i, c in enumerate(ok):
+        v = c.get("version", "")
+        if v.endswith(".0.0"):  # majors only: the rest would crowd the axis
+            marks.append(f'<line x1="{x(i):.1f}" y1="{y1 - 20}" x2="{x(i):.1f}" y2="{y0}" stroke="#2a2c31" stroke-width="2"/>'
+                         f'<text x="{x(i):.1f}" y="{y1 - 30}" fill="#a3a3a3" font-size="20" text-anchor="middle">{html.escape(v)}</text>')
+    # ImageMagick draws the PNG: no tspan, no letter-spacing, an ASCII sign
+    sign = "-" if pct < 0 else "+"
+    date = html.escape(ok[-1]["date"][:10])
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" {font}>
+<rect width="1200" height="630" fill="#141518"/>
+<text x="72" y="96" fill="#fff" font-size="34" font-weight="600">viltrum</text>
+<text x="236" y="96" fill="#a3a3a3" font-size="34">every commit, measured</text>
+<text x="72" y="210" fill="#fff" font-size="104" font-weight="600">{sign}{abs(pct):.0f}%</text>
+<text x="72" y="262" fill="#a3a3a3" font-size="26">instructions per request since {SINCE} ({num(first)} → {num(last)}), {key}</text>
+{''.join(marks)}
+<polyline points="{pts}" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="{x(len(vals) - 1):.1f}" cy="{y(last):.1f}" r="9" fill="#141518" stroke="#fff" stroke-width="4"/>
+<text x="72" y="604" fill="#a3a3a3" font-size="20">callgrind, one worker, one keep-alive connection · {len(vals)} commits · {date}</text>
+<text x="1128" y="604" fill="#fff" font-size="20" text-anchor="end">v.rustapi.cloud/fast</text>
+</svg>
+"""
+
+
 def write_atomic(path, text):
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-")
@@ -173,8 +218,12 @@ def main():
     if page is not None:
         write_json_atomic(a.out, page)
     if a.page:
+        www = os.path.dirname(os.path.abspath(a.out))
         with open(a.page, encoding="utf-8") as f:
-            write_atomic(os.path.join(os.path.dirname(os.path.abspath(a.out)), "index.html"), render_page(f.read(), page))
+            write_atomic(os.path.join(www, "index.html"), render_page(f.read(), page))
+        svg = chart_svg(page)
+        if svg:
+            write_atomic(os.path.join(www, "chart.svg"), svg)
 
 
 if __name__ == "__main__":

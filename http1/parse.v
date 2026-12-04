@@ -3,6 +3,34 @@ module http1
 // Request head parser. It validates the head and records spans into the message
 // buffer; nothing is copied. The rules are the v0.13 ones: a front proxy and we
 // must never disagree about a request (smuggling), so ambiguity is refused.
+import math.bits
+
+const byte_ones = u64(0x0101010101010101)
+const byte_highs = u64(0x8080808080808080)
+
+// load8 reads the 8 bytes at p (any alignment) as a word whose lowest byte is p[0].
+@[inline; unsafe]
+fn load8(p &u8) u64 {
+	mut w := u64(0)
+	unsafe { C.memcpy(&w, p, 8) }
+	$if big_endian {
+		w = bits.reverse_bytes_64(w)
+	}
+	return w
+}
+
+// zero8 sets the high bit of each zero byte of w. Only the lowest mark is exact (a
+// borrow can mark a byte above it), so callers take the lowest one and check that byte.
+@[inline]
+fn zero8(w u64) u64 {
+	return (w - byte_ones) & ~w & byte_highs
+}
+
+// first8 is the index of the lowest marked byte of a non-zero mask.
+@[inline]
+fn first8(m u64) int {
+	return bits.trailing_zeros_64(m) >> 3
+}
 
 pub enum Method {
 	get
@@ -65,8 +93,7 @@ pub fn parse_head(buf []u8, head_end int, mut h Head) ! {
 	h.chunked = false
 	mut conn_close := false
 	mut conn_keep := false
-	le := line_end(buf, 0, head_end)!
-	parse_request_line(buf, le, mut h)!
+	le := parse_request_line(buf, head_end, mut h)!
 	mut p := le + 2
 	for p < head_end - 2 {
 		e := line_end_at(buf, p, head_end)
@@ -165,31 +192,69 @@ pub fn parse_head(buf []u8, head_end int, mut h Head) ! {
 	h.keep_alive = if h.minor == 1 { !conn_close } else { conn_keep && !conn_close }
 }
 
+// parse_request_line checks and indexes the request line in one pass up to its CRLF,
+// and returns the index of the CR. A bare CR or LF, or no CRLF before limit, is an
+// error, as is a byte outside printable ASCII. The pass goes 8 bytes at a time to the
+// next byte that needs a look: a space, a control, DEL, non-ASCII or '?'.
 @[direct_array_access]
-fn parse_request_line(buf []u8, le int, mut h Head) ! {
+fn parse_request_line(buf []u8, limit int, mut h Head) !int {
 	mut sp1 := -1
 	mut sp2 := -1
-	for k in 0 .. le {
-		c := buf[k]
-		// a request line is ASCII: raw UTF-8 in the target must be percent-encoded
-		if c < 0x20 || c >= 0x7f {
-			return refuse(400, 'bad request line')
+	mut qm := -1 // the first '?' in the target
+	mut le := -1
+	mut k := 0
+	for k < limit {
+		if k + 8 <= limit {
+			w := unsafe { load8(&buf[k]) }
+			// below 0x21, then 0x7f and up (adding 1 carries 0x7f into the high bit),
+			// then '?'
+			m := (((w - u64(0x2121212121212121)) & ~w) | (w + byte_ones) | w | zero8(w ^ u64(0x3f3f3f3f3f3f3f3f))) & byte_highs
+			if m == 0 {
+				k += 8
+				continue
+			}
+			k += first8(m)
 		}
+		c := buf[k]
+		k++
+		if c > ` ` && c < 0x7f {
+			if c == `?` && qm < 0 && sp1 >= 0 && sp2 < 0 {
+				qm = k - 1
+			}
+			continue
+		}
+		at := k - 1
 		if c == ` ` {
 			if sp1 < 0 {
-				sp1 = k
+				sp1 = at
 			} else if sp2 < 0 {
-				sp2 = k
+				sp2 = at
 			} else {
 				return refuse(400, 'bad request line')
 			}
+			continue
 		}
+		if c == `\r` {
+			if k >= limit || buf[k] != `\n` {
+				return refuse(400, 'bare cr')
+			}
+			le = at
+			break
+		}
+		if c == `\n` {
+			return refuse(400, 'bare lf')
+		}
+		// a request line is ASCII: raw UTF-8 in the target must be percent-encoded
+		return refuse(400, 'bad request line')
+	}
+	if le < 0 {
+		return refuse(400, 'unterminated line')
 	}
 	if sp1 <= 0 || sp2 < 0 || sp2 == sp1 + 1 || sp2 == le - 1 {
 		return refuse(400, 'bad request line')
 	}
-	for k in 0 .. sp1 {
-		if !is_tchar(buf[k]) {
+	for j in 0 .. sp1 {
+		if !is_tchar(buf[j]) {
 			return refuse(400, 'bad method')
 		}
 	}
@@ -229,7 +294,7 @@ fn parse_request_line(buf []u8, le int, mut h Head) ! {
 			start: sp2
 			len:   0
 		}
-		return
+		return le
 	}
 	mut ps := ts
 	if buf[ts] != `/` {
@@ -246,10 +311,9 @@ fn parse_request_line(buf []u8, le int, mut h Head) ! {
 			ps++
 		}
 	}
-	mut q := ps
-	for q < sp2 && buf[q] != `?` {
-		q++
-	}
+	// the first '?' after the method: the authority scan above stops at one, so it is
+	// never before ps
+	q := if qm >= 0 { qm } else { sp2 }
 	h.path = Span{
 		start: ps
 		len:   q - ps
@@ -265,14 +329,25 @@ fn parse_request_line(buf []u8, le int, mut h Head) ! {
 			len:   0
 		}
 	}
+	return le
 }
 
-// line_end_at is line_end without the error value, for the per-field loop: the index
-// of the CR, or -1 bare LF, -2 bare CR, -3 no CRLF before limit (see line_error).
+// line_end_at finds the end of a field line: the index of the CR, or -1 bare LF, -2
+// bare CR, -3 no CRLF before limit (see line_error).
+// It goes 8 bytes at a time to the next CR or LF.
 @[direct_array_access]
 fn line_end_at(buf []u8, from int, limit int) int {
 	mut i := from
 	for i < limit {
+		if i + 8 <= limit {
+			w := unsafe { load8(&buf[i]) }
+			m := zero8(w ^ u64(0x0d0d0d0d0d0d0d0d)) | zero8(w ^ u64(0x0a0a0a0a0a0a0a0a))
+			if m == 0 {
+				i += 8
+				continue
+			}
+			i += first8(m)
+		}
 		c := buf[i]
 		if c == `\n` {
 			return -1
@@ -294,27 +369,6 @@ fn line_error(code int) IError {
 		-2 { refuse(400, 'bare cr') }
 		else { refuse(400, 'unterminated line') }
 	}
-}
-
-// line_end returns the index of the CR ending the line that starts at from. A bare
-// CR or LF, or no CRLF before limit, is an error.
-@[direct_array_access]
-fn line_end(buf []u8, from int, limit int) !int {
-	mut i := from
-	for i < limit {
-		c := buf[i]
-		if c == `\n` {
-			return refuse(400, 'bare lf')
-		}
-		if c == `\r` {
-			if i + 1 >= limit || buf[i + 1] != `\n` {
-				return refuse(400, 'bare cr')
-			}
-			return i
-		}
-		i++
-	}
-	return refuse(400, 'unterminated line')
 }
 
 // scan_connection reads the comma-separated tokens of a Connection value.

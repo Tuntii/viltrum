@@ -123,3 +123,184 @@ fn test_fast_writer_matches_the_slow_one() {
 	assert !fast.write_response_fast(200, 'text/plain', '', c'hello', 5)
 	assert fast.out.len == 0
 }
+
+// The request line and field-line scans before they went 8 bytes at a time.
+fn ref_parse_request_line(buf []u8, limit int, mut h Head) !int {
+	mut le := -1
+	for i in 0 .. limit {
+		if buf[i] == `\n` {
+			return refuse(400, 'bare lf')
+		}
+		if buf[i] == `\r` {
+			if i + 1 >= limit || buf[i + 1] != `\n` {
+				return refuse(400, 'bare cr')
+			}
+			le = i
+			break
+		}
+	}
+	if le < 0 {
+		return refuse(400, 'unterminated line')
+	}
+	mut sp1 := -1
+	mut sp2 := -1
+	for k in 0 .. le {
+		c := buf[k]
+		if c < 0x20 || c >= 0x7f {
+			return refuse(400, 'bad request line')
+		}
+		if c == ` ` {
+			if sp1 < 0 {
+				sp1 = k
+			} else if sp2 < 0 {
+				sp2 = k
+			} else {
+				return refuse(400, 'bad request line')
+			}
+		}
+	}
+	if sp1 <= 0 || sp2 < 0 || sp2 == sp1 + 1 || sp2 == le - 1 {
+		return refuse(400, 'bad request line')
+	}
+	for k in 0 .. sp1 {
+		if !ref_is_tchar(buf[k]) {
+			return refuse(400, 'bad method')
+		}
+	}
+	h.method_raw = Span{
+		start: 0
+		len:   sp1
+	}
+	h.method = method_of(buf[..sp1].bytestr())
+	ver := buf[sp2 + 1..le].bytestr()
+	if ver == 'HTTP/1.1' {
+		h.minor = 1
+	} else if ver == 'HTTP/1.0' {
+		h.minor = 0
+	} else if ver.len == 8 && ver.starts_with('HTTP/') && ver[5].is_digit() && ver[6] == `.`
+		&& ver[7].is_digit() {
+		return refuse(505, 'http version not supported')
+	} else {
+		return refuse(400, 'bad version')
+	}
+	ts := sp1 + 1
+	h.target = Span{
+		start: ts
+		len:   sp2 - ts
+	}
+	if sp2 - ts == 1 && buf[ts] == `*` {
+		if h.method != .options {
+			return refuse(400, 'asterisk-form without OPTIONS')
+		}
+		h.path = Span{
+			start: ts
+			len:   1
+		}
+		h.query = Span{
+			start: sp2
+			len:   0
+		}
+		return le
+	}
+	mut ps := ts
+	if buf[ts] != `/` {
+		t := buf[ts..sp2].bytestr().to_lower()
+		skip := if t.starts_with('http://') {
+			7
+		} else if t.starts_with('https://') {
+			8
+		} else {
+			return refuse(400, 'bad request target')
+		}
+		ps = ts + skip
+		for ps < sp2 && buf[ps] != `/` && buf[ps] != `?` {
+			ps++
+		}
+	}
+	mut q := ps
+	for q < sp2 && buf[q] != `?` {
+		q++
+	}
+	h.path = Span{
+		start: ps
+		len:   q - ps
+	}
+	h.query = if q < sp2 {
+		Span{
+			start: q + 1
+			len:   sp2 - q - 1
+		}
+	} else {
+		Span{
+			start: sp2
+			len:   0
+		}
+	}
+	return le
+}
+
+fn ref_line_end_at(buf []u8, from int, limit int) int {
+	for i in from .. limit {
+		if buf[i] == `\n` {
+			return -1
+		}
+		if buf[i] == `\r` {
+			return if i + 1 >= limit || buf[i + 1] != `\n` { -2 } else { i }
+		}
+	}
+	return -3
+}
+
+const line_pieces = ['GET', 'OPTIONS', 'get', ' ', '  ', '/', '?', '??', 'a=1', '&', '*', 'http://',
+	'HTTPS://', 'h', 'host:1', 'x'.repeat(9), 'HTTP/1.1', 'HTTP/1.0', 'HTTP/2.0', 'HTTP/1.10',
+	'\r\n', '\r', '\n', '\t', '\x00', '\x1f', '!', '~', '\x7f', '\x80', '\xff', '%41']
+
+fn status_of(err IError) int {
+	return if err is HttpError { err.status } else { -1 }
+}
+
+fn test_request_line_and_line_end_match_the_byte_scans() {
+	for r in 0 .. 200_000 {
+		mut b := []u8{}
+		// a usual line most of the time, then noise; lengths cross the 8-byte steps
+		if r % 3 == 0 {
+			b << 'GET /p${r % 97}?a=${r} HTTP/1.1'.bytes()
+		}
+		n := rand.intn(12) or { 0 }
+		for _ in 0 .. n {
+			if rand.intn(10) or { 0 } == 0 {
+				b << u8(rand.intn(256) or { 0 })
+			} else {
+				b << line_pieces[rand.intn(line_pieces.len) or { 0 }].bytes()
+			}
+		}
+		if r % 2 == 0 {
+			b << '\r\nHost: x\r\n\r\n'.bytes()
+		}
+		mut h1 := Head{}
+		mut h2 := Head{}
+		le1 := parse_request_line(b, b.len, mut h1) or { -status_of(err) }
+		le2 := ref_parse_request_line(b, b.len, mut h2) or { -status_of(err) }
+		assert le1 == le2, '${b.bytestr()}'
+		if le1 >= 0 {
+			assert h1.method == h2.method && h1.method_raw == h2.method_raw
+				&& h1.target == h2.target && h1.path == h2.path && h1.query == h2.query
+				&& h1.minor == h2.minor, '${b.bytestr()}'
+		}
+		for from in 0 .. b.len {
+			assert line_end_at(b, from, b.len) == ref_line_end_at(b, from, b.len), '${b.bytestr()} from ${from}'
+		}
+	}
+}
+
+fn test_valid_value_matches_the_byte_scan() {
+	for r in 0 .. 100_000 {
+		mut b := []u8{len: rand.intn(40) or { 0 }, init: u8(32 + rand.intn(95) or { 0 })}
+		if b.len > 0 && r % 2 == 0 {
+			b[rand.intn(b.len) or { 0 }] = [u8(`\r`), `\n`, 0, 0x7f, 0xff, `\t`][r % 6]
+		}
+		s := b.bytestr()
+		ref := !b.any(it == `\r` || it == `\n` || it == 0)
+		assert valid_value(s) == ref, '${b}'
+	}
+}

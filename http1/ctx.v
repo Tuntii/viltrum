@@ -235,8 +235,18 @@ pub fn (mut c Context) query_param(name string) ?string {
 }
 
 // pair_value finds name among the urlencoded pairs of src[start..end] (a query string
-// or a form body) and returns its value decoded.
+// or a form body) and returns its value decoded. Callers pass a range inside src.
 fn (mut c Context) pair_value(src []u8, start int, end int, name string) ?string {
+	vs, ve := c.pair_span(src, start, end, name)
+	if vs < 0 {
+		return none
+	}
+	return c.decoded(src, vs, ve)
+}
+
+// pair_span is pair_value's search: the raw value's bounds in src, or -1, -1.
+@[direct_array_access]
+fn (mut c Context) pair_span(src []u8, start int, end int, name string) (int, int) {
 	mut i := start
 	for i < end {
 		ks := i
@@ -258,14 +268,19 @@ fn (mut c Context) pair_value(src []u8, start int, end int, name string) ?string
 			i++
 		}
 		if ke > ks && c.key_is(src, ks, ke, name) {
-			return c.decoded(src, vs, ve)
+			return vs, ve
 		}
 	}
-	return none
+	return -1, -1
 }
 
 pub fn (mut c Context) query_int(name string) ?i64 {
-	return parse_i64(c.query_param(name)?)
+	vs, ve := c.pair_span(c.buf, c.head.query.start, c.head.query.start + c.head.query.len, name)
+	if vs < 0 {
+		return none
+	}
+	// decoded is a view anyway when nothing is escaped; this skips building the option
+	return parse_i64(c.decoded(c.buf, vs, ve))
 }
 
 pub fn (c &Context) body() []u8 {
@@ -298,6 +313,7 @@ fn (mut c Context) key_is(src []u8, s int, e int, name string) bool {
 	return ok
 }
 
+@[direct_array_access]
 fn needs_decode(buf []u8, s int, e int) bool {
 	for k in s .. e {
 		if buf[k] == `%` || buf[k] == `+` {
@@ -307,6 +323,7 @@ fn needs_decode(buf []u8, s int, e int) bool {
 	return false
 }
 
+@[direct_array_access]
 fn (mut c Context) decoded(src []u8, s int, e int) string {
 	if !needs_decode(src, s, e) {
 		return str_view(src, s, e - s)
@@ -570,6 +587,7 @@ pub fn (c &Context) write_trailers(mut out []u8) {
 	}
 }
 
+@[direct_array_access]
 fn valid_name(name string) bool {
 	if name.len == 0 {
 		return false
@@ -582,12 +600,24 @@ fn valid_name(name string) bool {
 	return true
 }
 
+// valid_value refuses CR, LF and NUL, 8 bytes at a time: a mark in a word means one
+// of them is there.
+@[direct_array_access]
 fn valid_value(v string) bool {
-	for k in 0 .. v.len {
+	mut k := 0
+	for k + 8 <= v.len {
+		w := unsafe { load8(v.str + k) }
+		if zero8(w ^ u64(0x0d0d0d0d0d0d0d0d)) | zero8(w ^ u64(0x0a0a0a0a0a0a0a0a)) | zero8(w) != 0 {
+			return false
+		}
+		k += 8
+	}
+	for k < v.len {
 		b := v[k]
 		if b == `\r` || b == `\n` || b == 0 {
 			return false
 		}
+		k++
 	}
 	return true
 }

@@ -60,7 +60,7 @@ pub fn (mut r Router) add(method http1.Method, pattern string, chain []http1.Han
 		static:      names.len == 0
 	}
 	if names.len == 0 {
-		r.statics[int(method)]['/' + segs.map(it.text).join('/')] = idx
+		r.statics[int(method)]['/' + segs.map(it.text).join('/')] = idx + 1
 	}
 }
 

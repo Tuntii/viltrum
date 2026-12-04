@@ -132,6 +132,7 @@ pub fn is_tchar(c u8) bool {
 
 // parse_i64 parses an optionally signed decimal, ignoring surrounding whitespace.
 // At most 18 digits, so it can never overflow.
+@[direct_array_access]
 pub fn parse_i64(s string) ?i64 {
 	mut i := 0
 	mut j := s.len

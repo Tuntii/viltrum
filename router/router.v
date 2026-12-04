@@ -45,7 +45,7 @@ pub mut:
 	on_404 []http1.Handler // chain for a miss; empty means a plain-text 404
 	on_405 []http1.Handler // chain for a method mismatch; empty means a plain-text 405
 mut:
-	statics [10]map[string]int // per Method: normalized path -> route index
+	statics [10]map[string]int // per Method: normalized path -> route index + 1
 }
 
 // find returns the route index for method and path, or not_found /
@@ -98,10 +98,12 @@ fn (r &Router) find_method(method http1.Method, path string, plen int, mut m Mat
 	clean := is_clean(path, plen)
 	if clean {
 		key := unsafe { tos(path.str, plen) }
-		// not `if x := m[key]`: that form allocates on a miss in V 0.5.2
-		if key in r.statics[int(method)] {
+		// one lookup: entries are index + 1, so a miss reads 0 (`if x := m[key]` allocates
+		// on a miss in V 0.5.2)
+		hit := r.statics[int(method)][key]
+		if hit > 0 {
 			m.n = 0
-			return r.statics[int(method)][key]
+			return hit - 1
 		}
 	}
 	// static routes beat dynamic ones for every path spelling: the map covered clean
@@ -124,6 +126,8 @@ fn (r &Router) find_method(method http1.Method, path string, plen int, mut m Mat
 }
 
 // is_clean is true when path[..plen] is already in key form: '/a/b', no empty segment.
+// plen <= path.len (find trims it from path.len).
+@[direct_array_access]
 fn is_clean(path string, plen int) bool {
 	if plen == 0 || path[0] != `/` {
 		return false

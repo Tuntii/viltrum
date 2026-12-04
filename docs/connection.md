@@ -11,7 +11,13 @@
   connections take one before they answer; the rest go back to the GC. TLS sessions borrow their record
   buffers the same way, and mbedtls' context exists only while mbedtls has the session (TLS 1.2, or a
   handshake viltrum's own TLS 1.3 code passes on).
-- Every complete request in a read is served, and the responses go out in one `send`. Processing pauses once
+- Every complete request in a read is served, and the responses go out in one `send`. On cleartext
+  connections the sends of one turn of the loop go to the kernel together, in one `io_uring_enter` (Linux
+  5.7 or later): output up to 4 KiB is copied into one buffer per worker for that (it grows to the busiest
+  turn's output, at most 1 MiB), so the write buffer goes back to the pool at once; larger output is sent
+  at once. Readiness and reads stay on epoll. Where io_uring is unavailable (an older kernel, a seccomp
+  profile that refuses it, as Docker's default does) or `VILTRUM_IO_URING=0` is set, each connection calls
+  `send` as before. Processing pauses once
   `Options.max_pending` (1 MiB) of output waits; reading pauses while output is pending. HTTP/2 answers a
   read's requests 32 KiB of output at a time; the rest of the read waits for the next round. Over TLS 1.3 the
   session takes what it encrypts, so a connection whose socket is full holds its encrypted records alone,

@@ -107,6 +107,11 @@ jobs:
       - name: Unit tests under viltrum_debug
         run: v -d viltrum_debug test router/ engine/ tests/
 
+      # the engine sends through io_uring where it can; Docker's default seccomp profile
+      # refuses io_uring, so the send() path must keep working too
+      - name: Socket tests with io_uring off
+        run: VILTRUM_IO_URING=0 v test engine/serve_linux_test.v
+
       - name: TLS 1.3 handshake (hs13) and AES-GCM records, built with gcc (tcc builds stay on mbedtls)
         run: v -cc gcc test engine/aesgcm_linux_test.v engine/tls13_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
 

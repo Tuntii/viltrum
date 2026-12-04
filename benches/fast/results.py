@@ -149,7 +149,7 @@ def chart_svg(page, key="baseline"):
 <text x="1128" y="82" fill="#4a4a4a" font-size="24" text-anchor="end">Performance characteristics</text>
 <line x1="2" y1="112" x2="1198" y2="112" stroke="#111111" stroke-width="3"/>
 <text x="72" y="218" fill="#111111" font-size="96" font-weight="600">{sign}{abs(pct):.0f}%</text>
-<text x="72" y="262" fill="#4a4a4a" font-size="26">instructions per request since {SINCE} ({num(first)} → {num(last)}), {key}</text>
+<text x="72" y="262" fill="#4a4a4a" font-size="26">instructions per request since {SINCE} ({num(first)} to {num(last)}), {key}</text>
 {grid}{''.join(marks)}
 <polyline points="{pts}" fill="none" stroke="#111111" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="{x(len(vals) - 1):.1f}" cy="{y(last):.1f}" r="9" fill="#ffffff" stroke="#111111" stroke-width="4"/>

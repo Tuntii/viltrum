@@ -80,19 +80,20 @@ mut:
 	made       int     // Conns this worker allocated (conn_for)
 	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	ring       voidptr   // io_uring for the batched sends (ring_linux.h); nil: send() at once
-	sendq      []Sending // connections whose output waits for send_batch
-	slab       []u8      // their output (send_slab), so wbuf goes back to the pool at once
-	direct     bool      // send_batch is finishing flushes: they call send()
+	sendq      []Sending // connections whose output waits for send_batch: the first nsend
+	nsend      int
+	slab       []u8 // their output (send_slab), so wbuf goes back to the pool at once
+	direct     bool // send_batch is finishing flushes: they call send()
 }
 
 // Sending is a connection in the batch, its output slab[off..off + len]; gen tells a
 // closed and reused Conn apart.
 struct Sending {
-	c   &Conn
-	gen u32
-	off int
-	len int
 mut:
+	c    &Conn = unsafe { nil }
+	gen  u32
+	off  int
+	len  int
 	sent int // what the kernel took
 }
 
@@ -113,6 +114,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 	l.w.hub = hub
 	if !isnil(l.ring) {
 		l.slab = []u8{cap: send_slab}
+		l.sendq = []Sending{len: ring_entries}
 	}
 	mut ok := l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
 	for i, ln in listeners {
@@ -162,7 +164,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 fn (mut l Loop) run() {
 	mut events := [max_events]C.epoll_event{}
 	for !l.stop.requested() {
-		if l.sendq.len > 0 {
+		if l.nsend > 0 {
 			l.send_batch()
 		}
 		// with handshakes queued, only look for what is ready and run the next one
@@ -203,7 +205,7 @@ fn (mut l Loop) run() {
 		}
 		l.next_handshake()
 	}
-	if l.sendq.len > 0 {
+	if l.nsend > 0 {
 		l.send_batch()
 	}
 	for i in 0 .. l.conns.len {
@@ -814,7 +816,7 @@ fn (mut l Loop) flush(mut c Conn) {
 // than send_copy_max or the batch is full: flush sends it at once.
 fn (mut l Loop) queue_send(mut c Conn) bool {
 	n := c.wbuf.len - c.woff
-	if n > send_copy_max || l.sendq.len == ring_entries {
+	if n > send_copy_max || l.nsend == ring_entries {
 		return false
 	}
 	if l.slab.len + n > l.slab.cap {
@@ -830,12 +832,13 @@ fn (mut l Loop) queue_send(mut c Conn) bool {
 		c.wbuf.len = 0
 	}
 	c.woff = 0
-	l.sendq << Sending{
-		c:   c
-		gen: c.gen
-		off: off
-		len: n
-	}
+	mut e := unsafe { &Sending(l.sendq.data) + l.nsend }
+	e.c = c
+	e.gen = c.gen
+	e.off = off
+	e.len = n
+	e.sent = 0
+	l.nsend++
 	c.sending = true
 	return true
 }
@@ -846,8 +849,8 @@ fn (mut l Loop) queue_send(mut c Conn) bool {
 // completed when the call returns: nothing here moves a buffer the kernel still reads.
 fn (mut l Loop) send_batch() {
 	mut n := 0
-	for i in 0 .. l.sendq.len {
-		s := l.sendq[i]
+	for i in 0 .. l.nsend {
+		s := unsafe { &Sending(l.sendq.data) + i }
 		c := s.c
 		if c.fd < 0 || c.gen != s.gen || !c.sending {
 			continue
@@ -861,7 +864,8 @@ fn (mut l Loop) send_batch() {
 	for C.viltrum_ring_next(l.ring, &ud, &res) == 1 {
 		// an error, or a full socket, shows again when flush calls send()
 		if res > 0 {
-			l.sendq[int(ud)].sent = res
+			mut s := unsafe { &Sending(l.sendq.data) + int(ud) }
+			s.sent = res
 		}
 	}
 	if broken {
@@ -870,8 +874,8 @@ fn (mut l Loop) send_batch() {
 		l.ring = unsafe { nil }
 	}
 	l.direct = true
-	for i in 0 .. l.sendq.len {
-		s := l.sendq[i]
+	for i in 0 .. l.nsend {
+		s := unsafe { &Sending(l.sendq.data) + i }
 		mut c := s.c
 		if c.fd < 0 || c.gen != s.gen || !c.sending {
 			continue
@@ -900,7 +904,7 @@ fn (mut l Loop) send_batch() {
 		l.settle(fd)
 	}
 	l.direct = false
-	l.sendq.clear()
+	l.nsend = 0
 	unsafe {
 		l.slab.len = 0
 	}

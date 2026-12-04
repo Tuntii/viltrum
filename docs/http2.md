@@ -57,6 +57,7 @@ HTTP/2 connection, anything else is served as HTTP/1.1 (RFC 9113 3.3, as nginx a
 | Symbol | Role |
 |--------|------|
 | `Listener{ addr, http2: true }` | cleartext: HTTP/2 to clients that start with its preface, HTTP/1.1 to the rest |
+| `Listener{ addr, http2: true, h2_only: true }` | cleartext, HTTP/2 only: a client that does not start with the preface gets GOAWAY `PROTOCOL_ERROR` (RFC 9113 3.4) |
 | `Listener{ addr, http2: true, tls: ... }` | TLS: HTTP/2 to clients ALPN agrees `h2` with, HTTP/1.1 to the rest |
 
 ## What a handler sees

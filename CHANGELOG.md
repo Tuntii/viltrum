@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.3](https://github.com/Tuntii/viltrum/compare/v2.0.2...v2.0.3) (2026-12-04)
+
+### Performance Improvements
+
+* **engine:** send a turn's cleartext responses in one io_uring_enter ([#160](https://github.com/Tuntii/viltrum/issues/160)) ([7a40a0c](https://github.com/Tuntii/viltrum/commit/7a40a0cf4bd0f339a14822f4b3c4130c5046a910))
+
 ## [2.0.2](https://github.com/Tuntii/viltrum/compare/v2.0.1...v2.0.2) (2026-12-04)
 
 ### Performance Improvements

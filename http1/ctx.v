@@ -1,6 +1,7 @@
 module http1
 
 import viltrum.jsonenc
+import viltrum.driver
 
 pub type Handler = fn (mut c Ctx)
 
@@ -91,6 +92,11 @@ pub mut:
 	server    string
 	date      DateCache
 	deflater  &Deflater = unsafe { nil } // set by the worker; gzip passes through while nil
+	// app.drive feature
+	drivers      []driver.Driver
+	parking      bool
+	park_resumed driver.Resumed
+	next_token u64 = 1
 mut:
 	extra  [16]HeaderPair
 	nextra int
@@ -141,6 +147,8 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.defer_token = 0
 	c.fetching = false
 	c.querying = false
+	// app.drive feature
+	c.parking = false
 	c.nq = 0
 	unsafe {
 		c.qparams.len = 0
@@ -537,6 +545,39 @@ pub fn (c &Context) write_fetch(mut out []u8, host string) {
 	}
 	append_str(mut out, '\r\n\r\n')
 	append_bytes(mut out, c.fetch_body)
+}
+
+// app.driver feature
+pub fn (mut c Context) driver(id driver.DriverId) driver.Driver {
+	return c.drivers[id.id]
+}
+
+pub fn (mut c Context) park(timeout_ms int, cb Resume, arg u64) driver.Ticket {
+	if c.responded || c.deferred {
+		$if viltrum_debug ? {
+			panic('viltrum: park() on a request that already has a response')
+		}
+		return driver.Ticket{}
+	}
+	c.deferred = true
+	c.defer_ms = timeout_ms
+	c.defer_cb = cb
+	c.defer_arg = arg
+	c.parking = true
+	c.next_token++
+	if c.next_token == 0 {
+		c.next_token = 1
+	}
+	c.defer_token = c.next_token
+	ticket := driver.Ticket{
+		worker: c.worker
+		token:  c.defer_token
+	}
+	return ticket
+}
+
+pub fn (c &Context) resumed() driver.Resumed {
+	return c.park_resumed
 }
 
 // close asks the engine to close the connection after this response. Call it

@@ -4,6 +4,7 @@ import time
 import viltrum.http1
 import viltrum.http2
 import viltrum.router
+import viltrum.driver
 
 pub const read_buf_size = 8 * 1024
 pub const write_buf_size = 16 * 1024
@@ -80,6 +81,9 @@ mut:
 	cb     http1.Resume = unsafe { nil }
 	arg    u64
 	token  u64 // App.wake; 0 when this wait is only a timer
+	parking    bool
+	driver_val u64
+	driver_err driver.ResumedErr
 	method http1.Method
 	minor  int
 	close  bool
@@ -503,6 +507,10 @@ pub fn (mut w Worker) resume(mut c Conn) {
 	mut x := &w.ctx
 	x.out = c.wbuf
 	x.begin_resumed(c.pending.method, c.pending.minor, !c.pending.close)
+	x.park_resumed = driver.Resumed{
+		err: c.pending.driver_err
+		val: c.pending.driver_val
+	}
 	c.pending.cb(mut x, c.pending.arg)
 	w.reply_done()
 	w.finish(mut c, 0)
@@ -584,6 +592,9 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.pending.cb = x.defer_cb
 		c.pending.arg = x.defer_arg
 		c.pending.token = x.defer_token
+		c.pending.parking = x.parking
+		c.pending.driver_val = 0
+		c.pending.driver_err = .none
 		c.pending.method = x.head.method
 		c.pending.minor = x.head.minor
 		c.pending.close = x.close_after
@@ -592,9 +603,9 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 			c.pending.serial = 1
 		}
 		c.pending.due = time.sys_mono_now() + u64(x.defer_ms) * 1_000_000
-		if x.defer_token != 0 && !isnil(w.hub) {
+		if !x.parking && x.defer_token != 0 && !isnil(w.hub) {
 			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
-				c.pending.due = time.sys_mono_now() // wake already arrived
+				c.pending.due = time.sys_mono_now()
 			}
 		}
 		c.wbuf = x.out

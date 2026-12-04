@@ -61,6 +61,7 @@ Success looks like:
 | Streaming responses and Server-Sent Events (`c.stream`, `c.sse`), HTTP/1.1 and HTTP/2 | done (Phase 7) |
 | HTTP client: `app.upstream`, `c.fetch`, cleartext HTTP/1.1 upstreams | done (Phase 9a); `https://` upstreams open (9b) |
 | HTTP/2 trailer fields (`c.set_trailer`), gRPC unary | done (2.0.0) |
+| Protobuf messages as V structs, `c.grpc_read` / `c.grpc_reply` ([design](docs/design/2.x-grpc.md)) | done (2.1.0) |
 | HTTP/3: own QUIC v1 (RFC 9000/9001/9002) and QPACK on the same workers ([design](docs/design/1.x-http3.md)) | done (2.0.0); key update, `Alt-Svc`, deferred and streamed responses over HTTP/3 open |
 | Templates (`c.render`, Mustache syntax) | done (2.0.0) |
 | Generic upgrade | **not on the 1.0 core yet** (it existed on 0.x) |

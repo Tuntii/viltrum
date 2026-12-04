@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-test_dirs="http1 http2 jsonenc router engine tests"
+test_dirs="http1 http2 jsonenc protobuf router engine tests"
 
 run_tests() {
 	for d in $test_dirs; do

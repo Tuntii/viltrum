@@ -12,7 +12,7 @@ non-goals before proposing a feature; each feature gets a design note in `docs/d
 | `http1/` | parser, `Ctx`, response writer, DEFLATE, WebSocket frames, files, forms, upstream replies |
 | `http2/` | HPACK, Huffman, frames |
 | `engine/` | the event loop (`worker_linux.c.v`), request processing, HTTP/2, TLS, the client; crypto in `*.h` |
-| `router/`, `jsonenc/` | the router, the compile-time JSON encoder |
+| `router/`, `jsonenc/`, `protobuf/` | the router, the compile-time JSON and protobuf encoders |
 | `tests/` | app-level tests; unit tests sit beside their source as `*_test.v` |
 | `benches/fast/` | the instruction-count measurement the PR perf gate uses |
 

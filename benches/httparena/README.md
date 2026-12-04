@@ -16,7 +16,7 @@ This entry runs viltrum with its default configuration (standard mode).
 | json-tls | `GET /json/:count?m=` on 8081 | the json-comp handler; the client sends no `Accept-Encoding`, so nothing is compressed |
 | 8gbit | `POST /echo` on 8081 | `c.body()` (Content-Length or chunked) back through `c.bytes` |
 | static-tls | `GET /static/*` on 8081 | the static-h2 handler (below) over HTTP/1.1 and TLS 1.3 |
-| async-db | `GET /async-db?min=&max=&limit=` | our own Postgres client (wire protocol, SCRAM-SHA-256), one thread per connection, sized from `DATABASE_MAX_CONN`; the worker parks with `c.suspend` until `app.wake` |
+| async-db | `GET /async-db?min=&max=&limit=` | V's Postgres driver (`db.pg`, libpq), one thread per connection, sized from `DATABASE_MAX_CONN`; the rows go out through `c.json`; the worker parks with `c.suspend` until `app.wake` |
 | fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
 | baseline-h2 | `GET /baseline2` on 8443 | HTTP/2 over TLS, chosen by ALPN; the same handler and `Ctx` as HTTP/1.1 |
 | static-h2 | `GET /static/*` on 8443 | `app.static_files` with `precompressed: true`: the `.br` or `.gz` copy on disk to a client that accepts it, from the handler's per-worker cache, which stats the file on each request |
@@ -24,7 +24,7 @@ This entry runs viltrum with its default configuration (standard mode).
 | static-h3 | `GET /static/*` on 8443 (UDP) | the static-h2 handler over HTTP/3; files read into the stream as the client takes them |
 | baseline-h2c | `GET /baseline2` on 8082 | HTTP/2 with prior knowledge; the listener serves HTTP/1.1 too |
 | json-h2c | `GET /json/:count?m=` on 8082 | the json-comp handler over h2c |
-| unary-grpc, unary-grpc-tls | `POST /benchmark.BenchmarkService/GetSum` on 8080 (h2c) and 8443 | `grpc.v`: the gRPC message read and the reply written by hand (V has no gRPC or protobuf library; three varints), `grpc-status` through `c.set_trailer`. 8080 takes HTTP/2 with prior knowledge beside HTTP/1.1 |
+| unary-grpc, unary-grpc-tls | `POST /benchmark.BenchmarkService/GetSum` on 8080 (h2c) and 8443 | `grpc.v`: `c.grpc_read` and `c.grpc_reply` with the messages as V structs (viltrum.protobuf, docs/grpc.md). 8080 takes HTTP/2 with prior knowledge beside HTTP/1.1 |
 | spec (h1, h2, ws) | `/spec`, `/spec/headers` on 8080, 8443, 8082; `/ws` | the compliance route: GET/HEAD text, OPTIONS with `Allow`, POST echo through `c.body()`, the parsed header fields back one per line |
 
 TLS is viltrum's own listener (`app.serve` with a `TlsOptions` listener), on the same epoll workers as
@@ -51,8 +51,8 @@ the same as at 10,000 connections.
 ## Database
 
 `async-db` and `fortunes` read `DATABASE_URL` and size the pool from `DATABASE_MAX_CONN` (minus the
-handful of connections Postgres reserves). There is no client library: `pg.v` speaks the Postgres wire
-protocol itself, one blocking thread per connection, and prepares both queries once per connection.
+handful of connections Postgres reserves). `pg.v` uses V's own driver, `db.pg` (libpq): one blocking
+thread per connection, both queries prepared once per connection, and the rows encoded by `c.json`.
 The worker does not block on it: the request is parked with `c.suspend` and resumed with `app.wake`
 when the query's thread has the rows. With no `DATABASE_URL`, or when Postgres is down, `async-db`
 answers `{"items":[],"count":0}` and `fortunes` answers 503.

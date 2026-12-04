@@ -43,6 +43,9 @@ pub type FormPart = http1.FormPart
 pub type Cookie = http1.Cookie
 pub type SameSite = http1.SameSite
 
+// GrpcCode is a gRPC call's status for Ctx.grpc_fail (docs/grpc.md).
+pub type GrpcCode = http1.GrpcCode
+
 // Ws is one WebSocket connection inside its callbacks: send_text, send_binary,
 // ping, close, subscribe, publish, id, protocol, worker_id, and `data` for the
 // connection's own state.

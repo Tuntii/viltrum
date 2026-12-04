@@ -58,7 +58,7 @@ fn main() {
 	app.get('/async-db', fn [mut pg, pg_done] (mut c viltrum.Ctx) {
 		token := pg.submit(q_items, db_i(mut c, 'min', 10), db_i(mut c, 'max', 50), db_limit(mut c))
 		if token == 0 {
-			c.bytes(200, 'application/json', db_empty)
+			c.json(200, DbPage{})
 			return
 		}
 		c.suspend(token, 30000, pg_done, token)

@@ -19,7 +19,7 @@ Questions the docs do not answer: ask on [Discord](https://discord.gg/mY7JBbGhp)
 | [tls.md](./tls.md) | HTTPS listeners, certificate reload, TLS policy |
 | [http2.md](./http2.md) | HTTP/2 cleartext (h2c) beside HTTP/1.1, what handlers see, limits |
 | [http3.md](./http3.md) | HTTP/3 over QUIC on a TLS listener's port, what it does not serve yet, limits |
-| [grpc.md](./grpc.md) | gRPC unary calls over HTTP/2: routes, trailers, what is not served |
+| [grpc.md](./grpc.md) | gRPC unary calls over HTTP/2: messages as V structs (protobuf), `c.grpc_read`, `c.grpc_reply`, what is not served |
 | [ws.md](./ws.md) | WebSocket routes, callbacks, closing, limits |
 | [streaming.md](./streaming.md) | Streaming responses and Server-Sent Events: timers, sends from any thread, generated bodies |
 | [client.md](./client.md) | Calling other HTTP services from a handler (`c.fetch`): upstreams, pooling, errors, timeouts |

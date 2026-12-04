@@ -34,6 +34,23 @@ fn h2_bigtr(mut c http1.Ctx) {
 	c.bytes(200, 'application/octet-stream', big_body)
 }
 
+struct SumRequest {
+	a int
+	b int
+}
+
+struct SumReply {
+	result int
+}
+
+fn h2_grpc_sum(mut c http1.Ctx) {
+	mut req := SumRequest{}
+	if !c.grpc_read(mut req) {
+		return
+	}
+	c.grpc_reply(SumReply{ result: req.a + req.b })
+}
+
 fn h2_headers_back(mut c http1.Ctx) {
 	c.set_header('X-Cookie', c.header('cookie') or { '' })
 	c.set_header('Set-Cookie', 'k=v')
@@ -156,6 +173,7 @@ fn h2_router() &router.Router {
 	r.add(.get, '/big', [http1.Handler(h2_big)]) or { panic(err) }
 	r.add(.get, '/tr', [http1.Handler(h2_tr)]) or { panic(err) }
 	r.add(.get, '/bigtr', [http1.Handler(h2_bigtr)]) or { panic(err) }
+	r.add(.post, '/bench.Svc/GetSum', [http1.Handler(h2_grpc_sum)]) or { panic(err) }
 	r.add(.get, '/headers', [http1.Handler(h2_headers_back)]) or { panic(err) }
 	r.add(.get, '/file', [http1.Handler(h2_file)]) or { panic(err) }
 	r.add(.get, '/defer', [http1.Handler(h2_defer)]) or { panic(err) }
@@ -809,6 +827,44 @@ fn test_flow_control_holds_and_releases() {
 	got << r[1].body
 	assert r[1].ended && got == big_body
 	assert c.h2.open == 0 && c.h2.sending == 0
+}
+
+fn (mut cl Client) grpc(stream u32, msg []u8) []u8 {
+	mut b := frame(http2.frame_headers, http2.flag_end_headers, stream, cl.block([
+		':method: POST',
+		':scheme: http',
+		':path: /bench.Svc/GetSum',
+		':authority: x',
+		'content-type: application/grpc',
+		'te: trailers',
+	]))
+	b << frame(http2.frame_data, http2.flag_end_stream, stream, msg)
+	return b
+}
+
+// c.grpc_read and c.grpc_reply: a framed protobuf message in, one out, the status in
+// a trailer; a compressed or malformed message answered with its status and no body.
+fn test_grpc_call() {
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	// SumRequest{a: 2, b: -5}
+	mut msg := [u8(0), 0, 0, 0, 13, 0x08, 0x02, 0x10]
+	msg << [u8(0xfb), 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]
+	feed(mut w, mut c, cl.grpc(1, msg))
+	feed(mut w, mut c, cl.grpc(3, [u8(1), 0, 0, 0, 2, 0x08, 0x02])) // compressed
+	feed(mut w, mut c, cl.grpc(5, [u8(0), 0, 0, 0, 3, 0x08, 0x02])) // length says 3
+	feed(mut w, mut c, cl.grpc(7, [u8(0), 0, 0, 0, 1, 0x08])) // value missing
+	feed(mut w, mut c, cl.grpc(9, [u8(0), 0, 0, 0, 0])) // empty: every field zero
+	r := cl.responses(parse(take(mut w, mut c)))
+	assert r[1].status == '200' && r[1].headers['content-type'] == 'application/grpc'
+	// SumReply{result: -3}: ten-byte varint
+	assert r[1].body == [u8(0), 0, 0, 0, 11, 0x08, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0x01]
+	assert r[1].headers['grpc-status'] == '0' && r[1].ended
+	assert r[3].headers['grpc-status'] == '12' && r[3].body.len == 0
+	assert r[5].headers['grpc-status'] == '13' && r[7].headers['grpc-status'] == '13'
+	assert r[9].body == [u8(0), 0, 0, 0, 0] && r[9].headers['grpc-status'] == '0'
 }
 
 // Trailer fields end the stream in a HEADERS frame after the body, also when flow

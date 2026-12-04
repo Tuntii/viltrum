@@ -6,7 +6,7 @@ test('more instructions than 1% is slower (up)', () => {
 	assert.equal(delta(100, 101.5).cls, 'up')
 })
 
-test('exactly 1% is not colored', () => {
+test('exactly 1% is not marked', () => {
 	assert.equal(delta(100, 99).cls, '')
 	assert.equal(delta(100, 101).cls, '')
 })

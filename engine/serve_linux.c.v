@@ -34,6 +34,22 @@ fn (mut cc ConnCount) release() {
 	stdatomic.sub_i64(&cc.active, 1)
 }
 
+// attach adds a Source to this Options. It does not start anything.
+// Each worker calls attach for every Source in opts.sources
+// when it starts, so each worker gets its own pool / buffers / state.
+// Call it before serve(), like:
+//   mut opts := Options{}
+//   opts.attach(my_db)
+//   serve('127.0.0.1:8080', router, opts)!
+//
+// The Source value you pass here must be config only, not per-worker state.
+// register() is called once per worker, and it must create that worker's
+// own pool / buffers / fds there, not share one pool across workers.
+// Sharing one pool across workers would race.
+pub fn (mut o Options) attach(s Source) {
+	o.sources << s
+}
+
 // serve runs one epoll worker per CPU, each with its own SO_REUSEPORT listener, and
 // blocks until SIGINT/SIGTERM or opts.stop asks it to stop.
 pub fn serve(addr string, r &router.Router, opts Options) ! {

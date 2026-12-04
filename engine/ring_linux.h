@@ -45,6 +45,15 @@ static inline void viltrum_ring_store(unsigned *p, unsigned v) {
 #define viltrum_ring_store(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #endif
 
+// One connection's output in a batch: slab[off..off + len] on fd. sent is what the
+// kernel took. fd -1: the connection closed before the batch went out.
+typedef struct {
+	int fd;
+	int off;
+	int len;
+	int sent;
+} viltrum_send;
+
 #if defined(IORING_FEAT_FAST_POLL) && defined(VILTRUM_RING_ATOMICS) // 5.7 headers: IORING_OP_SEND, one mapping
 
 #include <sys/mman.h>
@@ -217,6 +226,28 @@ static viltrum_ring *viltrum_ring_new(unsigned entries) {
 	return r;
 }
 
+// viltrum_ring_batch sends q[0..n] in one call and sets each one's sent; entries with
+// fd -1 are skipped. 0, or -errno when the ring failed: what did not go out has sent 0.
+static int viltrum_ring_batch(viltrum_ring *r, viltrum_send *q, int n, const char *slab) {
+	int k = 0;
+	for (int i = 0; i < n; i++) {
+		q[i].sent = 0;
+		if (q[i].fd >= 0) {
+			viltrum_ring_send(r, q[i].fd, slab + q[i].off, (unsigned)q[i].len, (uint64_t)i);
+			k++;
+		}
+	}
+	int      err = k > 0 ? viltrum_ring_submit(r) : 0;
+	uint64_t ud;
+	int      res;
+	while (viltrum_ring_next(r, &ud, &res)) {
+		if (res > 0 && ud < (uint64_t)n) {
+			q[ud].sent = res;
+		}
+	}
+	return err;
+}
+
 #else // no io_uring headers, or tcc off x86-64: the worker always calls send()
 
 typedef struct viltrum_ring viltrum_ring;
@@ -227,16 +258,9 @@ static viltrum_ring *viltrum_ring_new(unsigned entries) {
 static void viltrum_ring_free(viltrum_ring *r) {
 	(void)r;
 }
-static void viltrum_ring_send(viltrum_ring *r, int fd, const void *buf, unsigned len, uint64_t ud) {
-	(void)r, (void)fd, (void)buf, (void)len, (void)ud;
-}
-static int viltrum_ring_submit(viltrum_ring *r) {
-	(void)r;
+static int viltrum_ring_batch(viltrum_ring *r, viltrum_send *q, int n, const char *slab) {
+	(void)r, (void)q, (void)n, (void)slab;
 	return -ENOSYS;
-}
-static int viltrum_ring_next(viltrum_ring *r, uint64_t *ud, int *res) {
-	(void)r, (void)ud, (void)res;
-	return 0;
 }
 
 #endif

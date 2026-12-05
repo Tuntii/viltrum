@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get -qq update && \
-    apt-get -qy install --no-install-recommends ca-certificates curl unzip git gcc libc6-dev libpq-dev && \
+    apt-get -qy install --no-install-recommends ca-certificates curl unzip git gcc libc6-dev && \
     rm -rf /var/lib/apt/lists/*
 
 # V 0.5.2 release (the version viltrum's CI pins) and viltrum at a release tag.
@@ -17,9 +17,6 @@ COPY main.v pg.v grpc.v fortunes.html ./
 RUN v -cc gcc -prod -o server .
 
 FROM debian:bookworm-slim
-# libpq for V's Postgres driver (db.pg): async-db and fortunes
-RUN apt-get -qq update && apt-get -qy install --no-install-recommends libpq5 && \
-    rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/server /server
 EXPOSE 8080 8081 8082 8443 8443/udp 9000
 CMD ["/server"]

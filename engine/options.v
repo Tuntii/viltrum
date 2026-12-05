@@ -23,6 +23,7 @@ pub:
 	stop           &Stop = unsafe { nil } // stop a server without signals (tests, embedding)
 	hub            &Hub  = unsafe { nil } // WebSocket publish and send from any thread (viltrum.App sets it)
 	upstreams      []UpstreamSpec // what Ctx.fetch can reach, by Upstream.id (viltrum.App sets it)
+	postgres       []PgSpec       // what Ctx.db_query can reach, by Statement.db (viltrum.App sets it)
 }
 
 // TlsOptions names the PEM files a TLS listener serves. Both are read again when

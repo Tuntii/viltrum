@@ -23,6 +23,7 @@ Questions the docs do not answer: ask on [Discord](https://discord.gg/mY7JBbGhp)
 | [ws.md](./ws.md) | WebSocket routes, callbacks, closing, limits |
 | [streaming.md](./streaming.md) | Streaming responses and Server-Sent Events: timers, sends from any thread, generated bodies |
 | [client.md](./client.md) | Calling other HTTP services from a handler (`c.fetch`): upstreams, pooling, errors, timeouts |
+| [postgres.md](./postgres.md) | Querying Postgres from a handler (`c.db_query`): prepared queries, bound parameters, rows, errors |
 | [deploy.md](./deploy.md) | Caddy/nginx, Host, timeouts, supervisor |
 | [upgrading.md](./upgrading.md) | Moving from 1.x to 2.0 |
 | [releasing.md](./releasing.md) | Semantic-release and commit conventions |

@@ -171,6 +171,7 @@ fn (mut q Quic) h3_request(mut c QuicConn, mut st QStream) {
 	if x.deferred || !isnil(x.ws) || !isnil(x.st) {
 		x.deferred = false
 		x.fetching = false
+		x.query_done()
 		x.ws = unsafe { nil }
 		x.st = unsafe { nil }
 		q.h3_error(mut c, mut st, 501, 'not served over HTTP/3')

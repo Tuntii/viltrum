@@ -64,6 +64,14 @@ pub mut:
 	// the reply a fetch callback reads (fetched), and its head (fetched_header)
 	reply      Fetched
 	reply_head []u8
+	// query (pg.v): a deferred response that a database's result ends. The bound
+	// parameters are back to back in qparams, their lengths in qlens (-1 is NULL).
+	querying   bool
+	query_stmt Statement
+	qparams    []u8
+	qlens      [16]int // pg_max_params
+	nq         int     // past pg_max_params when too many were bound
+	qres       Queried
 	// WebSocket upgrade (ws_upgrade): the engine takes the connection over after a 101
 	ws       &WsHandler = unsafe { nil }
 	ws_proto int
@@ -114,10 +122,11 @@ mut:
 
 pub fn Ctx.new() Ctx {
 	return Ctx{
-		qbuf: []u8{cap: 2048}
-		cbuf: []u8{cap: 8 * 1024}
-		jbuf: []u8{cap: 16 * 1024}
-		pbuf: []u8{cap: 512}
+		qbuf:    []u8{cap: 2048}
+		cbuf:    []u8{cap: 8 * 1024}
+		jbuf:    []u8{cap: 16 * 1024}
+		pbuf:    []u8{cap: 512}
+		qparams: []u8{cap: 512}
 	}
 }
 
@@ -131,6 +140,11 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.deferred = false
 	c.defer_token = 0
 	c.fetching = false
+	c.querying = false
+	c.nq = 0
+	unsafe {
+		c.qparams.len = 0
+	}
 	c.ws = unsafe { nil }
 	c.st = unsafe { nil }
 	c.capture = false

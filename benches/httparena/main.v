@@ -37,16 +37,10 @@ struct TlsPort {
 fn main() {
 	dataset := json2.decode[[]Item](os.read_file('/data/dataset.json') or { '[]' }) or { []Item{} }
 	mut app := viltrum.new()
-	// async-db: one connection per thread, up to DATABASE_MAX_CONN less the few
-	// Postgres keeps for the superuser
-	mut conns := (os.getenv_opt('DATABASE_MAX_CONN') or { '64' }).int() - 4
-	if conns < 1 {
-		conns = 1
-	}
-	mut pg := new_pg(app, os.getenv('DATABASE_URL'), conns)
-	pg_done := fn [mut pg] (mut c viltrum.Ctx, token u64) {
-		pg.answer(mut c, token)
-	}
+	// async-db and fortunes: DATABASE_MAX_CONN, less the few Postgres keeps for the
+	// superuser, shared out among the workers
+	db := new_db(mut app, os.getenv('DATABASE_URL'),
+		(os.getenv_opt('DATABASE_MAX_CONN') or { '64' }).int() - 4)
 	// One copy of the dataset per worker: totals are written per request, and a
 	// worker only touches its own copy.
 	mut copies := [][]Item{}
@@ -55,23 +49,23 @@ fn main() {
 	}
 	app.get('/baseline11', baseline)
 	app.post('/baseline11', baseline)
-	app.get('/async-db', fn [mut pg, pg_done] (mut c viltrum.Ctx) {
-		token := pg.submit(q_items, db_i(mut c, 'min', 10), db_i(mut c, 'max', 50), db_limit(mut c))
-		if token == 0 {
+	app.get('/async-db', fn [db] (mut c viltrum.Ctx) {
+		if !db.on {
 			c.json(200, DbPage{})
 			return
 		}
-		c.suspend(token, 30000, pg_done, token)
+		c.bind_int(db_i(mut c, 'min', 10))
+		c.bind_int(db_i(mut c, 'max', 50))
+		c.bind_int(db_limit(mut c))
+		c.db_query(db.items, items_done, 0)
 	})
-	// fortunes: the same pool and parking as async-db; the page is rendered on the
-	// worker when the rows are in (fortunes_answer)
-	app.get('/fortunes', fn [mut pg, pg_done] (mut c viltrum.Ctx) {
-		token := pg.submit(q_fortunes, 0, 0, 0)
-		if token == 0 {
+	// fortunes: the page is rendered on the worker when the rows are in (fortunes_done)
+	app.get('/fortunes', fn [db] (mut c viltrum.Ctx) {
+		if !db.on {
 			c.text(503, 'database unavailable')
 			return
 		}
-		c.suspend(token, 30000, pg_done, token)
+		c.db_query(db.fortunes, fortunes_done, 0)
 	})
 	// the HTTP/2 profiles' baseline, on 8082 (h2c) and 8443 (h2)
 	app.get('/baseline2', baseline)
@@ -235,12 +229,19 @@ struct FortunesPage {
 	rows []Fortune
 }
 
-// fortunes_answer adds the request-time row, sorts by message in byte order and
-// renders fortunes.html. rows are the slot's, owned by this request until release.
-fn fortunes_answer(mut c viltrum.Ctx, mut rows []Fortune) {
-	if rows.len == 0 {
+// fortunes_done adds the request-time row to the rows, sorts them by message in byte
+// order and renders fortunes.html. The messages are views of the result, valid here.
+fn fortunes_done(mut c viltrum.Ctx, _ u64) {
+	mut r := c.queried()
+	if r.err != .none || r.affected == 0 {
 		c.text(503, 'database unavailable')
 		return
+	}
+	mut rows := []Fortune{cap: int(r.affected) + 1}
+	for r.next() {
+		mut f := Fortune{}
+		r.decode(mut f)
+		rows << f
 	}
 	rows << Fortune{0, 'Additional fortune added at request time.'}
 	rows.sort(a.message < b.message)

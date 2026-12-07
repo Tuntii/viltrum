@@ -16,7 +16,7 @@ This entry runs viltrum with its default configuration (standard mode).
 | json-tls | `GET /json/:count?m=` on 8081 | the json-comp handler; the client sends no `Accept-Encoding`, so nothing is compressed |
 | 8gbit | `POST /echo` on 8081 | `c.body()` (Content-Length or chunked) back through `c.bytes` |
 | static-tls | `GET /static/*` on 8081 | the static-h2 handler (below) over HTTP/1.1 and TLS 1.3 |
-| async-db | `GET /async-db?min=&max=&limit=` | viltrum's Postgres client (`c.query`), queries pipelined on a few connections per worker, sized from `DATABASE_MAX_CONN`; the rows go out through `c.json` |
+| async-db | `GET /async-db?min=&max=&limit=` | viltrum's Postgres client (`c.db_query`), queries pipelined on a few connections per worker, sized from `DATABASE_MAX_CONN`; the rows go out through `c.json` |
 | fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
 | baseline-h2 | `GET /baseline2` on 8443 | HTTP/2 over TLS, chosen by ALPN; the same handler and `Ctx` as HTTP/1.1 |
 | static-h2 | `GET /static/*` on 8443 | `app.static_files` with `precompressed: true`: the `.br` or `.gz` copy on disk to a client that accepts it, from the handler's per-worker cache, which stats the file on each request |
@@ -52,7 +52,7 @@ the same as at 10,000 connections.
 
 `async-db` and `fortunes` read `DATABASE_URL` and size the pool from `DATABASE_MAX_CONN` (minus the
 handful of connections Postgres reserves), shared out among the workers. `pg.v` uses viltrum's own
-Postgres client (`app.postgres`, `app.prepare`, `c.query`): both queries are prepared once per
+Postgres client (`app.postgres`, `app.prepare`, `c.db_query`): both queries are prepared once per
 connection, each worker pipelines its queries on its few connections, and the result resumes the
 request on the worker that sent it; the rows are encoded by `c.json`. With no `DATABASE_URL`, or
 when Postgres is down, `async-db` answers `{"items":[],"count":0}` and `fortunes` answers 503.

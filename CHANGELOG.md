@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.1](https://github.com/Tuntii/viltrum/compare/v2.1.0...v2.1.1) (2026-12-07)
+
+### Bug Fixes
+
+* **h2:** h2_only listeners refuse anything but the HTTP/2 preface ([#173](https://github.com/Tuntii/viltrum/issues/173)) ([be69c44](https://github.com/Tuntii/viltrum/commit/be69c441b519fa8e6529f9f193e87a2087860ef0))
+
 ## [2.1.0](https://github.com/Tuntii/viltrum/compare/v2.0.3...v2.1.0) (2026-12-04)
 
 ### Features

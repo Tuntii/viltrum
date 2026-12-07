@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.2.1](https://github.com/Tuntii/viltrum/compare/v2.2.0...v2.2.1) (2026-12-07)
+
+### Bug Fixes
+
+* **jsonenc:** build on V master again: field_attrs returns a struct ([#177](https://github.com/Tuntii/viltrum/issues/177)) ([554d024](https://github.com/Tuntii/viltrum/commit/554d024f49a7ed78631ba558da66772c3dcc0821))
+
 ## [2.2.0](https://github.com/Tuntii/viltrum/compare/v2.1.1...v2.2.0) (2026-12-07)
 
 ### Features

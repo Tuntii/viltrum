@@ -93,8 +93,7 @@ fn encode[T](mut out []u8, val T) bool {
 		// By name or its @[json: 'name'], as x.json2 does by default.
 		$for member in T.values {
 			if member.value == val {
-				name, _, _, _ := field_attrs(member.name, member.attrs)
-				_ = write_string(mut out, name)
+				_ = write_string(mut out, field_attrs(member.name, member.attrs).name)
 			}
 		}
 	} $else $if T.unaliased_typ is $sumtype {
@@ -150,9 +149,9 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 				first = false
 				_ = encode(mut out, val.$(field.name))
 			} else {
-				name, skip, omitempty, keep_null := field_attrs(field.name, field.attrs)
-				if !skip && keep(val.$(field.name), omitempty, keep_null) {
-					_ = key(mut out, name, first)
+				a := field_attrs(field.name, field.attrs)
+				if !a.skip && keep(val.$(field.name), a.omitempty, a.keep_null) {
+					_ = key(mut out, a.name, first)
 					first = false
 					_ = encode(mut out, val.$(field.name))
 				}
@@ -165,13 +164,25 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 // field_attrs reads a field's (or enum value's) attributes as x.json2 does: its key,
 // and whether to skip it, leave it out when empty, or write null for none. A field
 // without attributes never gets here: fields() writes it directly.
-fn field_attrs(name string, attrs []string) (string, bool, bool, bool) {
+// A struct, not a multi-return: V master (12-07) types the first name of a multi-return
+// destructured inside $for as the whole tuple.
+struct Attrs {
+	name      string
+	skip      bool
+	omitempty bool
+	keep_null bool
+}
+
+fn field_attrs(name string, attrs []string) Attrs {
 	mut key_name := name
 	mut omitempty := false
 	mut keep_null := false
 	for a in attrs {
 		if a == 'skip' {
-			return name, true, false, false
+			return Attrs{
+				name: name
+				skip: true
+			}
 		} else if a == 'omitempty' {
 			omitempty = true
 		} else if a == 'required' || a == 'json_null' {
@@ -179,11 +190,18 @@ fn field_attrs(name string, attrs []string) (string, bool, bool, bool) {
 		} else if a.starts_with('json:') {
 			key_name = attr_value(a)
 			if key_name == '-' {
-				return name, true, false, false
+				return Attrs{
+					name: name
+					skip: true
+				}
 			}
 		}
 	}
-	return key_name, false, omitempty, keep_null
+	return Attrs{
+		name:      key_name
+		omitempty: omitempty
+		keep_null: keep_null
+	}
 }
 
 // attr_value is the text after `json:`, unquoted, as a view into a.

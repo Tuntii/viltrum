@@ -110,6 +110,20 @@ pub type UpstreamOptions = engine.UpstreamOptions
 pub type Fetched = http1.Fetched
 pub type FetchError = http1.FetchError
 
+// Postgres names a database (App.postgres); Statement a query prepared on it
+// (App.prepare), which Ctx.db_query runs.
+pub type Postgres = http1.Postgres
+pub type Statement = http1.Statement
+
+// PgOptions tunes a database: connections, queued queries and queries in flight on
+// one connection per worker, the result timeout, the largest result.
+pub type PgOptions = engine.PgOptions
+
+// Queried is the result in a query callback (Ctx.queried); QueryError says how the
+// query ended.
+pub type Queried = http1.Queried
+pub type QueryError = http1.QueryError
+
 struct PendingRoute {
 	method   Method
 	pattern  string
@@ -124,6 +138,7 @@ mut:
 	opts      engine.Options
 	hub       &engine.Hub = engine.new_hub()
 	upstreams []engine.UpstreamSpec
+	databases []engine.PgSpec
 }
 
 pub fn new() &App {
@@ -211,6 +226,33 @@ pub fn (mut app App) upstream(url string, opts UpstreamOptions) !Upstream {
 	app.upstreams << engine.new_upstream(url, opts)!
 	return Upstream{
 		id: app.upstreams.len - 1
+	}
+}
+
+// postgres declares a database handlers can query (Ctx.db_query), as
+// `postgres://user:password@host[:port]/database`, before the app serves. The host is
+// resolved now, once; every worker keeps its own pool of connections to it, opened
+// when the first query needs one. Declare its queries with prepare.
+pub fn (mut app App) postgres(url string, opts PgOptions) !Postgres {
+	app.databases << engine.new_postgres(url, opts)!
+	return Postgres{
+		id: app.databases.len - 1
+	}
+}
+
+// prepare declares a query on db, with parameters $1, $2, ... Every connection to db
+// parses it when it opens; Ctx.db_query then sends only the parameters.
+pub fn (mut app App) prepare(db Postgres, text string) !Statement {
+	if db.id < 0 || db.id >= app.databases.len {
+		return error('viltrum: prepare on a database App.postgres did not declare')
+	}
+	if text.trim_space() == '' || text.contains_u8(0) {
+		return error('viltrum: an empty query, or one with a NUL byte')
+	}
+	app.databases[db.id].stmts << text
+	return Statement{
+		db:  db.id
+		idx: app.databases[db.id].stmts.len - 1
 	}
 }
 
@@ -416,6 +458,7 @@ fn (app &App) engine_options() engine.Options {
 		...app.opts
 		hub:       app.hub
 		upstreams: app.upstreams
+		postgres:  app.databases
 	}
 }
 

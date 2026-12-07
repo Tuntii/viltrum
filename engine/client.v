@@ -66,19 +66,26 @@ struct Queued {
 	deadline_ms i64
 }
 
-// Pool is one worker's connections to one upstream.
-struct Pool {
+// Queue holds the requests waiting for a connection, encoded, back to back; a
+// Postgres pool (pg.v) keeps its queries in one too.
+struct Queue {
 mut:
-	spec  UpstreamSpec
-	idle  []&Peer // most recently used last
-	open  int     // connections open or connecting, idle ones included
 	q     []u8
 	items []Queued
 	qhead int
 }
 
-fn (p &Pool) queued() int {
+fn (p &Queue) queued() int {
 	return p.items.len - p.qhead
+}
+
+// Pool is one worker's connections to one upstream.
+struct Pool {
+	Queue
+mut:
+	spec UpstreamSpec
+	idle []&Peer // most recently used last
+	open int     // connections open or connecting, idle ones included
 }
 
 fn idempotent(m http1.Method) bool {
@@ -177,7 +184,7 @@ fn (mut w Worker) next_queued(mut p Pool, mut peer Peer) bool {
 
 // compact drops the queue's front once half of it is taken, so the queue's bytes
 // stay bounded however long it never empties.
-fn (mut p Pool) compact() {
+fn (mut p Queue) compact() {
 	if p.qhead == p.items.len {
 		unsafe {
 			p.q.len = 0

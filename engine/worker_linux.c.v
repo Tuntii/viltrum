@@ -75,8 +75,9 @@ mut:
 	touched    []&Conn         // connections a batch wrote to, to flush
 	hs         []int           // fds whose first handshake step waits, oldest first from hs_head
 	hs_head    int
-	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
-	made       int     // Conns this worker allocated (conn_for)
+	peers      []&Peer   // connections to upstreams (client_linux.c.v), indexed by fd
+	pgpeers    []&PgPeer // connections to databases (pg_linux.c.v), indexed by fd
+	made       int       // Conns this worker allocated (conn_for)
 	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
 	sendq      []C.viltrum_send // the output waiting for send_batch: the first nsend
@@ -197,8 +198,8 @@ fn (mut l Loop) run() {
 		if !isnil(l.quic) {
 			l.quic.tick()
 		}
-		if l.w.ready.len > 0 || l.w.fails.len > 0 {
-			l.kick() // only with fetches to start: the call alone cost 32 Ir a turn
+		if l.w.ready.len > 0 || l.w.fails.len > 0 || l.w.pg_ready.len > 0 || l.w.pg_fails.len > 0 {
+			l.kick() // only with fetches or queries to start: the call alone cost 32 Ir a turn
 		}
 		if l.now - l.last_sweep >= 1000 {
 			l.sweep()
@@ -219,6 +220,7 @@ fn (mut l Loop) run() {
 		C.viltrum_ring_free(l.ring)
 	}
 	l.close_peers()
+	l.close_pg()
 	if !isnil(l.quic) {
 		for fd in l.quic.fds {
 			C.close(fd)
@@ -474,6 +476,9 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		if fd < l.peers.len && !isnil(l.peers[fd]) {
 			mut peer := l.peers[fd]
 			l.on_peer(mut peer, ev)
+		} else if fd < l.pgpeers.len && !isnil(l.pgpeers[fd]) {
+			mut peer := l.pgpeers[fd]
+			l.on_pgpeer(mut peer, ev)
 		}
 		return
 	}
@@ -1132,8 +1137,9 @@ fn (mut l Loop) sweep() {
 		}
 		l.close(mut c)
 	}
+	l.sweep_pg()
 	// a stream ended above may have let a pipelined request run and fetch
-	if l.w.ready.len > 0 || l.w.fails.len > 0 {
+	if l.w.ready.len > 0 || l.w.fails.len > 0 || l.w.pg_ready.len > 0 || l.w.pg_fails.len > 0 {
 		l.kick()
 	}
 }

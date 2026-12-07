@@ -13,9 +13,9 @@ const peer_keep_wbuf = 64 * 1024 // a request buffer grown past this goes to the
 
 // kick connects or writes the peers fetches took on this turn and answers the fetches
 // that ended before reaching one. Answering runs callbacks, which can fetch again, so
-// both lists are walked until they stay empty.
+// both lists are walked until they stay empty; so are the Postgres client's (kick_pg).
 fn (mut l Loop) kick() {
-	for l.w.fails.len > 0 || l.w.ready.len > 0 {
+	for l.w.fails.len > 0 || l.w.ready.len > 0 || l.w.pg_fails.len > 0 || l.w.pg_ready.len > 0 {
 		for i := 0; i < l.w.fails.len; i++ {
 			f := l.w.fails[i]
 			l.w.reply_to(http1.Fetched{ err: f.err }, http1.view(l.w.ctx.buf, 0, 0))
@@ -35,6 +35,7 @@ fn (mut l Loop) kick() {
 			}
 		}
 		l.w.ready.clear()
+		l.kick_pg()
 	}
 }
 

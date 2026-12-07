@@ -430,6 +430,12 @@ fn test_http1_on_an_h2_listener() {
 	c2.h2_ok = true
 	feed(mut w, mut c2, 'PRI * HTTP/2.0\r\n\r\nXX\r\n\r\n'.bytes())
 	assert goaway_code(parse(take(mut w, mut c2))) == http2.err_protocol && c2.close_after
+	// on an HTTP/2-only listener anything but the preface is refused the same way
+	mut c3 := new_conn()
+	c3.h2_ok = true
+	c3.h2_only = true
+	feed(mut w, mut c3, 'INVALID CONNECTION PREFACE\r\n\r\n'.bytes())
+	assert goaway_code(parse(take(mut w, mut c3))) == http2.err_protocol && c3.close_after
 }
 
 fn test_many_streams_in_one_read() {

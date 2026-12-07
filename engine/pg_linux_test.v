@@ -47,8 +47,7 @@ fn be32_at(b []u8, at int) int {
 fn (mut f FakePg) recv_more() bool {
 	mut n := 0
 	for {
-		n = int(C.recv(f.fd, unsafe { &u8(f.rbuf.data) + f.rbuf.len }, f.rbuf.cap - f.rbuf.len,
-			0))
+		n = int(C.recv(f.fd, unsafe { &u8(f.rbuf.data) + f.rbuf.len }, f.rbuf.cap - f.rbuf.len, 0))
 		if n >= 0 || C.errno != C.EINTR {
 			break
 		}

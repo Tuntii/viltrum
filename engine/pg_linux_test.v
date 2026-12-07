@@ -42,8 +42,16 @@ fn be32_at(b []u8, at int) int {
 	return int(i32(u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3])))
 }
 
+// recv and send block, so a signal can interrupt them: the GC's stop-the-world signal
+// does on V master (#178). EINTR is not the connection closing; try again.
 fn (mut f FakePg) recv_more() bool {
-	n := int(C.recv(f.fd, unsafe { &u8(f.rbuf.data) + f.rbuf.len }, f.rbuf.cap - f.rbuf.len, 0))
+	mut n := 0
+	for {
+		n = int(C.recv(f.fd, unsafe { &u8(f.rbuf.data) + f.rbuf.len }, f.rbuf.cap - f.rbuf.len, 0))
+		if n >= 0 || C.errno != C.EINTR {
+			break
+		}
+	}
 	if n <= 0 {
 		return false
 	}
@@ -57,6 +65,9 @@ fn (mut f FakePg) flush() {
 	mut off := 0
 	for off < f.wbuf.len {
 		n := int(C.send(f.fd, unsafe { &u8(f.wbuf.data) + off }, f.wbuf.len - off, C.MSG_NOSIGNAL))
+		if n < 0 && C.errno == C.EINTR {
+			continue
+		}
 		if n <= 0 {
 			break
 		}

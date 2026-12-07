@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.2.0](https://github.com/Tuntii/viltrum/compare/v2.1.1...v2.2.0) (2026-12-07)
+
+### Features
+
+* **pg:** Postgres client on the workers: app.postgres, app.prepare, c.db_query ([#174](https://github.com/Tuntii/viltrum/issues/174)) ([63256de](https://github.com/Tuntii/viltrum/commit/63256de6268022018f26687abc262afeb69294cf))
+
 ## [2.1.1](https://github.com/Tuntii/viltrum/compare/v2.1.0...v2.1.1) (2026-12-07)
 
 ### Bug Fixes

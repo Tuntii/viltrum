@@ -4,7 +4,7 @@ Viltrum 2.x is a small HTTP framework (HTTP/1.1, HTTP/2, HTTP/3, WebSocket) for 
 `SO_REUSEPORT` epoll worker per CPU, a compile-time JSON encoder, Linux only. HTTPS runs in-process on the same
 workers, or TLS terminates at a reverse proxy (Caddy, nginx).
 
-Questions the docs do not answer: ask on [Discord](https://discord.gg/mY7JBbGhp).
+Questions the docs do not answer: ask on [Discord](https://discord.gg/NbMmHHUAyM).
 
 ## Start here
 

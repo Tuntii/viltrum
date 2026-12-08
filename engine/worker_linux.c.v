@@ -133,7 +133,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 			idx: l.drivers.len
 		}
 		d := factory(mut io) or {
-			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}')
+			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}') // cold: startup failure
 			ok = false
 			break
 		}
@@ -183,7 +183,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 			d.close(mut io)
 		}
 		l.drivers.clear()
-		eprintln('[viltrum] worker ${index}: epoll setup failed')
+		eprintln('[viltrum] worker ${index}: epoll setup failed') // cold: startup failure
 		stdatomic.add_i64(&count.failed, 1)
 		stop.request()
 		if l.epfd >= 0 {
@@ -407,9 +407,11 @@ fn (mut l Loop) fire_driver_resumes() {
 	if l.driver_resumes.len == 0 {
 		return
 	}
-	resumes := l.driver_resumes.clone()
-	l.driver_resumes.clear()
-	for r in resumes {
+	// by index, not a copy: a callback may queue more resumes, and they run this turn too
+	mut i := 0
+	for i < l.driver_resumes.len {
+		r := l.driver_resumes[i]
+		i++
 		// 1. fd bounds - direct index, no scan
 		if r.ticket.fd < 0 || r.ticket.fd >= l.conns.len {
 			continue
@@ -461,6 +463,7 @@ fn (mut l Loop) fire_driver_resumes() {
 		l.w.resume(mut c)
 		l.after_wait(mut c, r.ticket.fd)
 	}
+	l.driver_resumes.clear() // keeps its capacity
 }
 
 // fire writes every deferred response that is due, then serves what was pipelined

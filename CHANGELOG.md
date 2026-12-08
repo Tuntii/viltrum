@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.3.0](https://github.com/Tuntii/viltrum/compare/v2.2.1...v2.3.0) (2026-12-08)
+
+### Features
+
+* **driver:** app.driver runs your own async client on the workers ([#169](https://github.com/Tuntii/viltrum/issues/169)) ([51a79d7](https://github.com/Tuntii/viltrum/commit/51a79d798b0b4070aa3ab3de4bc4ce7a48699625)), closes [#172](https://github.com/Tuntii/viltrum/issues/172)
+
 ## [2.2.1](https://github.com/Tuntii/viltrum/compare/v2.2.0...v2.2.1) (2026-12-07)
 
 ### Bug Fixes

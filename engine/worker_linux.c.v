@@ -93,7 +93,6 @@ mut:
 	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
 	driver_resumes   []driver.DriverResume
 	drivers_closed   bool
-	driver_parked    map[u64]&http1.Context
 }
 
 // viltrum_send (ring_linux.h) is one connection's output in the batch.
@@ -140,7 +139,6 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		l.drivers << d
 		l.driver_deadlines << 0
 	}
-	l.w.drivers = l.drivers
 	l.w.ctx.drivers = l.drivers
 	ok = ok && l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
 	for i, ln in listeners {
@@ -314,7 +312,7 @@ pub fn (mut io DriverIo) resume_err(t driver.Ticket, err driver.ResumedErr) {
 }
 
 pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
-	mut l := unsafe { &Loop(io.l) } // was: mut l := unsafe { &Loop(io.l) }
+	mut l := unsafe { &Loop(io.l) }
 	for l.driver_by_fd.len <= fd {
 		l.driver_by_fd << -1
 		l.driver_watched << false
@@ -336,7 +334,7 @@ pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
 }
 
 pub fn (mut io DriverIo) unwatch(fd int) {
-	mut l := unsafe { &Loop(io.l) } // was: mut l := unsafe { &Loop(io.l) }
+	mut l := unsafe { &Loop(io.l) }
 	l.ctl(C.EPOLL_CTL_DEL, fd, 0)
 	if fd < l.driver_by_fd.len {
 		l.driver_by_fd[fd] = -1
@@ -383,10 +381,7 @@ fn (mut l Loop) close_drivers() {
 		if !c.waiting || !c.pending.parking {
 			continue
 		}
-		c.pending.serial++
-		if c.pending.serial == 0 {
-			c.pending.serial = 1
-		}
+		c.pending.serial = next_serial(c.pending.serial)
 		c.pending.driver_val = 0
 		c.pending.driver_err = .closed
 		l.w.lend(mut c)
@@ -412,56 +407,42 @@ fn (mut l Loop) fire_driver_resumes() {
 	for i < l.driver_resumes.len {
 		r := l.driver_resumes[i]
 		i++
-		// 1. fd bounds - direct index, no scan
-		if r.ticket.fd < 0 || r.ticket.fd >= l.conns.len {
+		t := r.ticket
+		// the connection must be the one that parked (fd reused, or gen moved on: drop)
+		if t.fd < 0 || t.fd >= l.conns.len || isnil(l.conns[t.fd]) {
 			continue
 		}
-		if isnil(l.conns[r.ticket.fd]) {
+		mut c := l.conns[t.fd]
+		if c.fd != t.fd || c.gen != t.gen {
 			continue
 		}
-		mut c := l.conns[r.ticket.fd]
-		// 2. fd reused for a new connection?
-		if c.fd != r.ticket.fd {
-			continue
-		}
-		// 3. Conn reused? gen bumped in accept_all()
-		if c.gen != r.ticket.gen {
-			continue
-		}
-		// 4. still parked on this exact wait?
-		if !c.waiting || !c.pending.parking {
-			continue
-		}
-		if c.pending.serial != r.ticket.serial {
-			continue // timer already fired timeout, or kick already resumed it
-		}
-		// 5. HTTP/2 stream reset?
-		if r.ticket.stream != 0 {
+		// and still wait on that very park: a timeout, reset or earlier resume ended it
+		if t.stream != 0 {
 			if isnil(c.h2) {
 				continue
 			}
-			// same guard as fire() for timers:
-			// if stream is gone, h2_resume returns false -> drop
-			c.pending.driver_val = r.val
-			c.pending.driver_err = r.err
-			if !l.w.h2_resume(mut c, r.ticket.stream) {
-				l.w.settle(mut c)
+			mut h := c.h2
+			s := h.parked(t.stream, t.serial)
+			if s < 0 {
 				continue
 			}
-			// h2_resume already ran the callback
-			l.after_wait(mut c, r.ticket.fd)
-			continue
+			h.streams[s].park_val = r.val
+			h.streams[s].park_err = r.err
+			// the stream's timer finds it answered and is dropped (h2_resume)
+		} else {
+			if !isnil(c.h2) || !c.waiting || !c.pending.parking || c.pending.serial != t.serial {
+				continue
+			}
+			c.pending.driver_val = r.val
+			c.pending.driver_err = r.err
+			// the timer that was going to answer this wait must not answer the next one
+			c.pending.serial = next_serial(c.pending.serial)
 		}
-		// 6. HTTP/1.1 - consume it, so timer can't fire twice
-		c.pending.serial++
-		if c.pending.serial == 0 {
-			c.pending.serial = 1
-		}
-		c.pending.driver_val = r.val
-		c.pending.driver_err = r.err
-		l.w.lend(mut c)
-		l.w.resume(mut c)
-		l.after_wait(mut c, r.ticket.fd)
+		l.answer(Waiter{
+			fd:     t.fd
+			gen:    t.gen
+			stream: t.stream
+		})
 	}
 	l.driver_resumes.clear() // keeps its capacity
 }
@@ -495,10 +476,6 @@ fn (mut l Loop) fire() {
 				continue
 			}
 		} else if c.waiting && t.serial == c.pending.serial {
-			if c.pending.parking {
-				c.pending.driver_val = 0
-				c.pending.driver_err = .timeout
-			}
 			l.w.resume(mut c)
 		} else {
 			l.w.settle(mut c)

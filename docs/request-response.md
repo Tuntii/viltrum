@@ -103,6 +103,23 @@ from 1 to 8191, and the high 32 bits are a generation so a late wake cannot answ
 reused the slot. `0` is not wakeable. `cb` may suspend again. Over HTTP/2 the wake is not delivered and the
 timeout still answers.
 
+### Drivers: your own async client on the worker
+
+`app.driver(factory)` lets a client viltrum does not ship (a database or cache protocol, say) run on the
+workers' event loops, the way `c.db_query` does for Postgres. `factory(mut io)` runs once per worker at
+startup and returns that worker's `driver.Driver`; `app.driver` returns the `driver.DriverId` handlers use.
+The driver gets the loop through `io` (a `driver.DriverIo`): `io.watch(fd, read, write)` / `io.unwatch(fd)`
+put its sockets in the worker's epoll set, `io.wake_at(ns)` asks for a `tick` at that `time.sys_mono_now()`
+time, and the loop calls `readable`, `writable`, `tick` and, when the worker stops, `close`. All of it runs on
+that worker: no locks, and `io` is only valid inside these calls.
+
+A handler sends work with `c.driver(id)` (this worker's instance) and answers later with
+`t := c.park(timeout_ms, cb, arg)`: hand `t` to the driver, which finishes it with `io.resume(t, val)` or
+`io.resume_err(t, err)`. Then `cb(mut c, arg)` runs on this worker with `c.resumed()` (`val` and `err`);
+after `timeout_ms` it runs with `err == .timeout` instead, and a resume that comes later is dropped, as is one
+for a connection or HTTP/2 stream that is gone. `cb` may park again. It works over HTTP/1.1 and HTTP/2, with
+the same rules as `after` above.
+
 ## Middleware
 
 `recover`, `gzip`, `cors` and `logger` are plain `fn (mut c Ctx)` middleware. `gzip` compresses text and JSON bodies of 256 bytes or more with viltrum's own DEFLATE encoder (`http1/deflate.v`, no C library), tuned for response-sized bodies. V cannot catch panics: a panic exits the process. `recover` only turns a handler that wrote no response into 500 and closes the connection. Run the server under a supervisor (e.g. systemd `Restart=always`).

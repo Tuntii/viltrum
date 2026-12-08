@@ -80,9 +80,9 @@ struct Pending {
 mut:
 	cb         http1.Resume = unsafe { nil }
 	arg        u64
-	token      u64 // App.wake; 0 when this wait is only a timer
-	parking    bool
-	driver_val u64
+	token      u64  // App.wake; 0 when this wait is only a timer
+	parking    bool // Ctx.park: a driver's resume or the timer answers it
+	driver_val u64  // what c.resumed() gives its callback
 	driver_err driver.ResumedErr
 	method     http1.Method
 	minor      int
@@ -173,12 +173,10 @@ pub mut:
 	peer_free []&Peer
 	// the Postgres client (pg.v), the same way: a pool per database, connections to
 	// write or connect on this turn, queries to answer at once, closed connections
-	pgpools          []PgPool
-	pg_ready         []&PgPeer
-	pg_fails         []PgFail
-	pg_free          []&PgPeer
-	drivers          []driver.Driver
-	driver_deadlines []i64
+	pgpools  []PgPool
+	pg_ready []&PgPeer
+	pg_fails []PgFail
+	pg_free  []&PgPeer
 }
 
 pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
@@ -432,12 +430,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 
 fn (mut w Worker) serve(mut c Conn, msg []u8) {
 	mut x := &w.ctx
-	x.drivers = w.drivers
-	x.fd = c.fd
-	x.gen = c.gen
-	if isnil(c.h2) {
-		x.stream_id = 0
-	}
+	w.park_names(mut c)
 	http1.parse_head(msg, c.frame.head_end, mut x.head) or {
 		w.refuse(mut c, err)
 		return
@@ -506,12 +499,10 @@ fn (mut w Worker) run_chain(mut x http1.Ctx) int {
 // resume writes the response deferred on c; the caller then serves what was
 // pipelined behind it (process).
 pub fn (mut w Worker) resume(mut c Conn) {
-	if !c.pending.parking {
-		token := c.pending.token
-		c.pending.token = 0
-		if token != 0 && !isnil(w.hub) { w.hub.clear(token) }
-	} else {
-		c.pending.token = 0
+	token := c.pending.token
+	c.pending.token = 0
+	if token != 0 && !isnil(w.hub) {
+		w.hub.clear(token)
 	}
 	c.waiting = false
 	mut x := &w.ctx
@@ -521,9 +512,26 @@ pub fn (mut w Worker) resume(mut c Conn) {
 		err: c.pending.driver_err
 		val: c.pending.driver_val
 	}
+	w.park_names(mut c) // cb may park again
 	c.pending.cb(mut x, c.pending.arg)
 	w.reply_done()
 	w.finish(mut c, 0)
+}
+
+// next_serial is the serial after s; 0 is never one.
+@[inline]
+fn next_serial(s u32) u32 {
+	return if s == u32(0xffffffff) { u32(1) } else { s + 1 }
+}
+
+// park_names tells the Ctx which HTTP/1.1 request it runs, and the serial finish
+// gives the connection's next wait, so that Ctx.park's ticket names exactly that wait.
+@[inline]
+fn (mut w Worker) park_names(mut c Conn) {
+	w.ctx.fd = c.fd
+	w.ctx.gen = c.gen
+	w.ctx.stream_id = 0
+	w.ctx.park_serial = next_serial(c.pending.serial)
 }
 
 // process_waiting is process that sleeps out deferred responses in place. For
@@ -601,27 +609,20 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.waiting = true
 		c.pending.cb = x.defer_cb
 		c.pending.arg = x.defer_arg
+		// a park's timer answers it with .timeout unless its driver answers first
 		c.pending.parking = x.parking
 		c.pending.driver_val = 0
-		c.pending.driver_err = .none
+		c.pending.driver_err = if x.parking { driver.ResumedErr.timeout } else { .none }
 		c.pending.method = x.head.method
 		c.pending.minor = x.head.minor
 		c.pending.close = x.close_after
-		if x.parking {
-			c.pending.serial = x.park_serial // must equal Ticket.serial from park()
-		} else {
-			c.pending.serial++
-			if c.pending.serial == 0 { c.pending.serial = 1 }
-		}
+		// park_names gave a park's ticket this same serial
+		c.pending.serial = next_serial(c.pending.serial)
 		c.pending.due = time.sys_mono_now() + u64(x.defer_ms) * 1_000_000
-		if x.parking {
-			c.pending.token = 0 // no hub, no token
-		} else {
-			c.pending.token = x.defer_token
-			if x.defer_token != 0 && !isnil(w.hub) {
-				if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
-					c.pending.due = time.sys_mono_now()
-				}
+		c.pending.token = x.defer_token
+		if x.defer_token != 0 && !isnil(w.hub) {
+			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
+				c.pending.due = time.sys_mono_now() // wake already arrived
 			}
 		}
 		c.wbuf = x.out

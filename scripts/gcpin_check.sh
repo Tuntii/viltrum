@@ -21,6 +21,9 @@ bad=$(awk '
 		fn = w[n]
 	}
 	/__v_boehm_collect_keepalive_/ && fn ~ /^viltrum__/ && fn !~ /^__v_boehm/ { hits[fn]++ }
+	# the entry'"'"'s handlers too (fortunes lost 80% to a pinned rows array); a Queried
+	# holds two pointers, so its walk never reaches the lock
+	/__v_boehm_collect_keepalive_/ && fn ~ /^main__/ && fn != "main__main" && !/_viltrum__http1__Queried\(/ { hits[fn]++ }
 	END { for (f in hits) print f }
 ' "$out/probe.c" | grep -Ev "$allow" || true)
 if [ -n "$bad" ]; then

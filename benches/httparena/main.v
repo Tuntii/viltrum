@@ -227,26 +227,33 @@ const fortunes_tpl = viltrum.parse_template($embed_file('fortunes.html').to_stri
 }
 
 struct FortunesPage {
+mut:
 	rows []Fortune
 }
 
 // fortunes_done adds the request-time row to the rows, sorts them by message in byte
 // order and renders fortunes.html. The messages are views of the result, valid here.
+// The rows stay behind a pointer: as a local array, V -prod would walk all of them
+// around every call statement and, past 32, under the GC's global lock (see
+// docs/request-response.md).
 fn fortunes_done(mut c viltrum.Ctx, _ u64) {
 	mut r := c.queried()
 	if r.err != .none || r.affected == 0 {
 		c.text(503, 'database unavailable')
 		return
 	}
-	mut rows := []Fortune{cap: int(r.affected) + 1}
-	for r.next() {
-		mut f := Fortune{}
-		r.decode(mut f)
-		rows << f
+	mut page := &FortunesPage{
+		rows: []Fortune{cap: int(r.affected) + 1}
 	}
-	rows << Fortune{0, 'Additional fortune added at request time.'}
-	rows.sort(a.message < b.message)
-	c.render(200, fortunes_tpl, FortunesPage{ rows: rows })
+	for r.next() {
+		page.rows << Fortune{
+			id:      r.col_int(0)
+			message: r.col_text(1)
+		}
+	}
+	page.rows << Fortune{0, 'Additional fortune added at request time.'}
+	page.rows.sort(a.message < b.message)
+	c.render(200, fortunes_tpl, *page)
 }
 
 fn delay_done(mut c viltrum.Ctx, ms u64) {

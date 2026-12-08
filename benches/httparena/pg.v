@@ -29,6 +29,7 @@ struct DbItem {
 }
 
 struct DbPage {
+mut:
 	items []DbItem
 	count int
 }
@@ -64,9 +65,12 @@ fn items_done(mut c viltrum.Ctx, _ u64) {
 		c.json(200, DbPage{})
 		return
 	}
-	mut items := []DbItem{cap: int(r.affected)}
+	// behind a pointer, like fortunes_done's rows: no GC lock around c.json
+	mut page := &DbPage{
+		items: []DbItem{cap: int(r.affected)}
+	}
 	for r.next() {
-		items << DbItem{
+		page.items << DbItem{
 			id:       r.col_int(0)
 			name:     r.col_text(1)
 			category: r.col_text(2)
@@ -80,8 +84,6 @@ fn items_done(mut c viltrum.Ctx, _ u64) {
 			}
 		}
 	}
-	c.json(200, DbPage{
-		items: items
-		count: items.len
-	})
+	page.count = page.items.len
+	c.json(200, *page)
 }

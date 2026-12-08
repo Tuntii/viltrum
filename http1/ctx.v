@@ -93,10 +93,20 @@ pub mut:
 	date      DateCache
 	deflater  &Deflater = unsafe { nil } // set by the worker; gzip passes through while nil
 	// app.drive feature
-	drivers      []driver.Driver
-	parking      bool
-	park_resumed driver.Resumed
-	next_token u64 = 1
+	drivers         []driver.Driver
+	parking         bool
+	park_resumed    driver.Resumed
+	next_token      u64 = 1
+	fd              int
+	gen             u32
+	stream_id       u32 // 0 = HTTP/1.1, >0 = HTTP/2 stream
+	parked_ticket   driver.Ticket
+	parked_cb       fn (mut Ctx, u64) = unsafe { nil }
+	parked_arg      u64
+	parked_deadline i64
+	resumed_val     u64
+	resumed_err     driver.ResumedErr
+	park_serial     u32
 mut:
 	extra  [16]HeaderPair
 	nextra int
@@ -547,33 +557,24 @@ pub fn (c &Context) write_fetch(mut out []u8, host string) {
 	append_bytes(mut out, c.fetch_body)
 }
 
-// app.driver feature
 pub fn (mut c Context) driver(id driver.DriverId) driver.Driver {
 	return c.drivers[id.id]
 }
 
-pub fn (mut c Context) park(timeout_ms int, cb Resume, arg u64) driver.Ticket {
-	if c.responded || c.deferred {
-		$if viltrum_debug ? {
-			panic('viltrum: park() on a request that already has a response')
-		}
-		return driver.Ticket{}
-	}
+pub fn (mut c Context) park(ms int, cb Resume, arg u64) driver.Ticket {
+	c.parking = true
 	c.deferred = true
-	c.defer_ms = timeout_ms
 	c.defer_cb = cb
 	c.defer_arg = arg
-	c.parking = true
-	c.next_token++
-	if c.next_token == 0 {
-		c.next_token = 1
+	c.defer_ms = ms
+	c.park_serial += 1
+	c.defer_token = c.park_serial
+	return driver.Ticket{
+		fd:     c.fd
+		gen:    c.gen
+		stream: c.stream_id
+		serial: c.park_serial
 	}
-	c.defer_token = c.next_token
-	ticket := driver.Ticket{
-		worker: c.worker
-		token:  c.defer_token
-	}
-	return ticket
 }
 
 pub fn (c &Context) resumed() driver.Resumed {

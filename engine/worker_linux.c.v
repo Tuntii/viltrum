@@ -54,7 +54,7 @@ const send_slab_max = 1024 * 1024 // this at most, the output of the busiest tur
 const send_copy_max = 4 * 1024 // larger output, and what does not fit, is sent at once
 const busy_msg = 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 19\r\nConnection: close\r\n\r\nservice unavailable'
 
-pub struct Loop {
+struct Loop {
 mut:
 	w          &Worker = unsafe { nil }
 	epfd       int
@@ -87,13 +87,13 @@ mut:
 	slab       []u8 // their output (send_slab), so wbuf goes back to the pool at once
 	direct     bool // send_batch is finishing flushes: they call send()
 
-	// app.driver feature
-	drivers         []driver.Driver
-	driver_deadlines []i64 // parallel to drivers, max_i64 when no deadline
-	driver_by_fd    []int  // indexed by fd, -1 when not a driver fd
-	driver_watched  []bool // indexed by fd, ADD vs MOD for epoll
-	driver_resumes []driver.DriverResume
-	driver_parked map[u64]&http1.Context
+	drivers          []driver.Driver
+	driver_deadlines []i64  // parallel to drivers, max_i64 when no deadline
+	driver_by_fd     []int  // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
+	driver_resumes   []driver.DriverResume
+	drivers_closed   bool
+	driver_parked    map[u64]&http1.Context
 }
 
 // viltrum_send (ring_linux.h) is one connection's output in the batch.
@@ -128,8 +128,11 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 	}
 	mut ok := true
 	for factory in opts.driver_factories {
-        mut io := DriverIo{ l: l, idx: l.drivers.len }
-        d := factory.create(mut io) or {
+		mut io := DriverIo{
+			l:   l
+			idx: l.drivers.len
+		}
+		d := factory(mut io) or {
 			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}')
 			ok = false
 			break
@@ -137,6 +140,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		l.drivers << d
 		l.driver_deadlines << 0
 	}
+	l.w.drivers = l.drivers
 	l.w.ctx.drivers = l.drivers
 	ok = ok && l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
 	for i, ln in listeners {
@@ -171,8 +175,15 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 		}
 	}
 	if !ok {
-		// serve returns an error once the workers stop
-		eprintln('[viltrum] worker ${index}: epoll setup failed') // cold: startup failure
+		for i, mut d in l.drivers {
+			mut io := DriverIo{
+				l:   l
+				idx: i
+			}
+			d.close(mut io)
+		}
+		l.drivers.clear()
+		eprintln('[viltrum] worker ${index}: epoll setup failed')
 		stdatomic.add_i64(&count.failed, 1)
 		stop.request()
 		if l.epfd >= 0 {
@@ -216,7 +227,6 @@ fn (mut l Loop) run() {
 			}
 		}
 		l.fire()
-		// app.driver feature
 		l.fire_driver_resumes()
 		l.fire_driver_ticks()
 		if !isnil(l.quic) {
@@ -264,7 +274,6 @@ fn (l &Loop) wait_ns() i64 {
 	if !isnil(l.quic) && u64(l.quic.next_ns) < due {
 		due = u64(l.quic.next_ns)
 	}
-	// app.driver feature
 	for d in l.driver_deadlines {
 		if d != max_i64 && u64(d) < due {
 			due = u64(d)
@@ -281,7 +290,59 @@ fn (l &Loop) wait_ns() i64 {
 	return if due - now > max_wait_ns { max_wait_ns } else { i64(due - now) }
 }
 
-// app.driver feature
+pub fn (mut io DriverIo) wake_at(ns u64) {
+	mut l := unsafe { &Loop(io.l) }
+	l.driver_deadlines[io.idx] = i64(ns)
+}
+
+pub fn (mut io DriverIo) resume(t driver.Ticket, val u64) {
+	mut l := unsafe { &Loop(io.l) }
+	l.driver_resumes << driver.DriverResume{
+		ticket: t
+		val:    val
+		err:    .none
+	}
+}
+
+pub fn (mut io DriverIo) resume_err(t driver.Ticket, err driver.ResumedErr) {
+	mut l := unsafe { &Loop(io.l) }
+	l.driver_resumes << driver.DriverResume{
+		ticket: t
+		val:    0
+		err:    err
+	}
+}
+
+pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
+	mut l := unsafe { &Loop(io.l) } // was: mut l := unsafe { &Loop(io.l) }
+	for l.driver_by_fd.len <= fd {
+		l.driver_by_fd << -1
+		l.driver_watched << false
+	}
+	l.driver_by_fd[fd] = io.idx
+	mut events := u32(0)
+	if read {
+		events |= u32(C.EPOLLIN)
+	}
+	if write {
+		events |= u32(C.EPOLLOUT)
+	}
+	if l.driver_watched[fd] {
+		l.ctl(C.EPOLL_CTL_MOD, fd, events)
+	} else {
+		l.ctl(C.EPOLL_CTL_ADD, fd, events)
+		l.driver_watched[fd] = true
+	}
+}
+
+pub fn (mut io DriverIo) unwatch(fd int) {
+	mut l := unsafe { &Loop(io.l) } // was: mut l := unsafe { &Loop(io.l) }
+	l.ctl(C.EPOLL_CTL_DEL, fd, 0)
+	if fd < l.driver_by_fd.len {
+		l.driver_by_fd[fd] = -1
+		l.driver_watched[fd] = false
+	}
+}
 
 fn (mut l Loop) fire_driver_ticks() {
 	if l.drivers.len == 0 {
@@ -291,13 +352,20 @@ fn (mut l Loop) fire_driver_ticks() {
 	for i, mut d in l.drivers {
 		if l.driver_deadlines[i] != max_i64 && u64(l.driver_deadlines[i]) <= u64(now) {
 			l.driver_deadlines[i] = max_i64 // driver re-arms in tick if it still needs one
-			mut io := DriverIo{ l: l, idx: i }
+			mut io := DriverIo{
+				l:   l
+				idx: i
+			}
 			d.tick(mut io, now)
 		}
 	}
 }
 
 fn (mut l Loop) close_drivers() {
+	if l.drivers_closed {
+		return
+	}
+	l.drivers_closed = true
 	for fd, idx in l.driver_by_fd {
 		if idx >= 0 {
 			l.ctl(C.EPOLL_CTL_DEL, fd, 0)
@@ -326,7 +394,10 @@ fn (mut l Loop) close_drivers() {
 		l.after_wait(mut c, fd)
 	}
 	for i, mut d in l.drivers {
-		mut io := DriverIo{ l: l, idx: i }
+		mut io := DriverIo{
+			l:   l
+			idx: i
+		}
 		d.close(mut io)
 	}
 	l.drivers.clear()
@@ -339,59 +410,57 @@ fn (mut l Loop) fire_driver_resumes() {
 	resumes := l.driver_resumes.clone()
 	l.driver_resumes.clear()
 	for r in resumes {
-		if r.ticket.worker != l.w.ctx.worker {
+		// 1. fd bounds - direct index, no scan
+		if r.ticket.fd < 0 || r.ticket.fd >= l.conns.len {
 			continue
 		}
-		for fd in 0 .. l.conns.len {
-			if isnil(l.conns[fd]) {
-				continue
-			}
-			mut c := l.conns[fd]
-			if !c.waiting || c.pending.token == 0 || c.pending.token != r.ticket.token {
-				continue
-			}
-			if !c.pending.parking {
-				continue
-			}
-			c.pending.serial++
-			if c.pending.serial == 0 {
-				c.pending.serial = 1
-			}
-			c.pending.driver_val = r.val
-			c.pending.driver_err = .none
-			l.w.lend(mut c)
-			l.w.resume(mut c)
-			l.after_wait(mut c, fd)
-			break
+		if isnil(l.conns[r.ticket.fd]) {
+			continue
 		}
+		mut c := l.conns[r.ticket.fd]
+		// 2. fd reused for a new connection?
+		if c.fd != r.ticket.fd {
+			continue
+		}
+		// 3. Conn reused? gen bumped in accept_all()
+		if c.gen != r.ticket.gen {
+			continue
+		}
+		// 4. still parked on this exact wait?
+		if !c.waiting || !c.pending.parking {
+			continue
+		}
+		if c.pending.serial != r.ticket.serial {
+			continue // timer already fired timeout, or kick already resumed it
+		}
+		// 5. HTTP/2 stream reset?
+		if r.ticket.stream != 0 {
+			if isnil(c.h2) {
+				continue
+			}
+			// same guard as fire() for timers:
+			// if stream is gone, h2_resume returns false -> drop
+			c.pending.driver_val = r.val
+			c.pending.driver_err = r.err
+			if !l.w.h2_resume(mut c, r.ticket.stream) {
+				l.w.settle(mut c)
+				continue
+			}
+			// h2_resume already ran the callback
+			l.after_wait(mut c, r.ticket.fd)
+			continue
+		}
+		// 6. HTTP/1.1 - consume it, so timer can't fire twice
+		c.pending.serial++
+		if c.pending.serial == 0 {
+			c.pending.serial = 1
+		}
+		c.pending.driver_val = r.val
+		c.pending.driver_err = r.err
+		l.w.lend(mut c)
+		l.w.resume(mut c)
+		l.after_wait(mut c, r.ticket.fd)
 	}
-}
-
-fn driver_park_register(loop_ptr voidptr, t driver.Ticket, mut c http1.Context) {
-        mut l := unsafe { &Loop(loop_ptr) }
-        l.driver_parked[t.token] = c
-}
-
-fn (mut l Loop) driver_park_take(t driver.Ticket) ?&http1.Context {
-        c := l.driver_parked[t.token] or { return none }
-        l.driver_parked.delete(t.token)
-        return c
-}
-
-fn (mut l Loop) driver_park_fail_all(err driver.ResumedErr) {
-        for token in l.driver_parked.keys() {
-                mut c := l.driver_parked[token] or { continue }
-                l.driver_parked.delete(token)
-                c.park_resumed = driver.Resumed{ err: err, val: 0 }
-                c.parking = false
-                cb := c.defer_cb
-                arg := c.defer_arg
-                c.deferred = false
-                c.defer_token = 0
-                if cb != unsafe { nil } {
-                        cb(mut c, arg)
-                }
-        }
 }
 
 // fire writes every deferred response that is due, then serves what was pipelined
@@ -506,7 +575,7 @@ fn (mut l Loop) drain_inbox() {
 	l.touched.clear()
 }
 
-pub fn (mut l Loop) ctl(op int, fd int, events u32) bool {
+fn (mut l Loop) ctl(op int, fd int, events u32) bool {
 	mut ev := C.epoll_event{}
 	ev.events = events
 	ev.data.fd = fd
@@ -631,17 +700,21 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 			return
 		}
 
-		// app.driver feature
-
 		if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
 			idx := l.driver_by_fd[fd]
 			mut d := l.drivers[idx]
-			mut io := DriverIo{ l: l, idx: idx }
+			mut io := DriverIo{
+				l:   l
+				idx: idx
+			}
 			if ev & (u32(C.EPOLLIN) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
 				d.readable(mut io, fd)
 			}
-			if ev & (u32(C.EPOLLOUT) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
-				d.writable(mut io, fd)
+			// driver may have called io.unwatch(fd) inside readable() on ERR/HUP
+			if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
+				if ev & (u32(C.EPOLLOUT) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
+					d.writable(mut io, fd)
+				}
 			}
 			return
 		}

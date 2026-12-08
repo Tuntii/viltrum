@@ -146,7 +146,6 @@ pub fn new() &App {
 	return &App{}
 }
 
-// add.driver feature
 pub fn (mut app App) driver(make driver.DriverFactory) driver.DriverId {
 	return app.opts.add_driver(make)
 }

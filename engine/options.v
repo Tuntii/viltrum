@@ -61,10 +61,11 @@ mut:
 	flag u64
 }
 
-// app.driver feature
 pub fn (mut o Options) add_driver(make driver.DriverFactory) driver.DriverId {
-    o.driver_factories << make
-    return driver.DriverId{ id: o.driver_factories.len - 1 }
+	o.driver_factories << make
+	return driver.DriverId{
+		id: o.driver_factories.len - 1
+	}
 }
 
 pub fn new_stop() &Stop {

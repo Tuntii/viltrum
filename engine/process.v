@@ -78,17 +78,17 @@ pub mut:
 // Pending is what survives of a request whose response was deferred (Ctx.after).
 struct Pending {
 mut:
-	cb     http1.Resume = unsafe { nil }
-	arg    u64
-	token  u64 // App.wake; 0 when this wait is only a timer
+	cb         http1.Resume = unsafe { nil }
+	arg        u64
+	token      u64 // App.wake; 0 when this wait is only a timer
 	parking    bool
 	driver_val u64
 	driver_err driver.ResumedErr
-	method http1.Method
-	minor  int
-	close  bool
-	due    u64 // time.sys_mono_now() ns
-	serial u32 // the timer that answers this wait; a kick moves it on
+	method     http1.Method
+	minor      int
+	close      bool
+	due        u64 // time.sys_mono_now() ns
+	serial     u32 // the timer that answers this wait; a kick moves it on
 }
 
 pub fn new_conn() &Conn {
@@ -173,10 +173,12 @@ pub mut:
 	peer_free []&Peer
 	// the Postgres client (pg.v), the same way: a pool per database, connections to
 	// write or connect on this turn, queries to answer at once, closed connections
-	pgpools  []PgPool
-	pg_ready []&PgPeer
-	pg_fails []PgFail
-	pg_free  []&PgPeer
+	pgpools          []PgPool
+	pg_ready         []&PgPeer
+	pg_fails         []PgFail
+	pg_free          []&PgPeer
+	drivers          []driver.Driver
+	driver_deadlines []i64
 }
 
 pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
@@ -430,6 +432,12 @@ pub fn (mut w Worker) process(mut c Conn) {
 
 fn (mut w Worker) serve(mut c Conn, msg []u8) {
 	mut x := &w.ctx
+	x.drivers = w.drivers
+	x.fd = c.fd
+	x.gen = c.gen
+	if isnil(c.h2) {
+		x.stream_id = 0
+	}
 	http1.parse_head(msg, c.frame.head_end, mut x.head) or {
 		w.refuse(mut c, err)
 		return
@@ -498,10 +506,12 @@ fn (mut w Worker) run_chain(mut x http1.Ctx) int {
 // resume writes the response deferred on c; the caller then serves what was
 // pipelined behind it (process).
 pub fn (mut w Worker) resume(mut c Conn) {
-	token := c.pending.token
-	c.pending.token = 0
-	if token != 0 && !isnil(w.hub) {
-		w.hub.clear(token)
+	if !c.pending.parking {
+		token := c.pending.token
+		c.pending.token = 0
+		if token != 0 && !isnil(w.hub) { w.hub.clear(token) }
+	} else {
+		c.pending.token = 0
 	}
 	c.waiting = false
 	mut x := &w.ctx
@@ -591,21 +601,27 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.waiting = true
 		c.pending.cb = x.defer_cb
 		c.pending.arg = x.defer_arg
-		c.pending.token = x.defer_token
 		c.pending.parking = x.parking
 		c.pending.driver_val = 0
 		c.pending.driver_err = .none
 		c.pending.method = x.head.method
 		c.pending.minor = x.head.minor
 		c.pending.close = x.close_after
-		c.pending.serial++
-		if c.pending.serial == 0 {
-			c.pending.serial = 1
+		if x.parking {
+			c.pending.serial = x.park_serial // must equal Ticket.serial from park()
+		} else {
+			c.pending.serial++
+			if c.pending.serial == 0 { c.pending.serial = 1 }
 		}
 		c.pending.due = time.sys_mono_now() + u64(x.defer_ms) * 1_000_000
-		if !x.parking && x.defer_token != 0 && !isnil(w.hub) {
-			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
-				c.pending.due = time.sys_mono_now()
+		if x.parking {
+			c.pending.token = 0 // no hub, no token
+		} else {
+			c.pending.token = x.defer_token
+			if x.defer_token != 0 && !isnil(w.hub) {
+				if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
+					c.pending.due = time.sys_mono_now()
+				}
 			}
 		}
 		c.wbuf = x.out

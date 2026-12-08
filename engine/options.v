@@ -3,6 +3,7 @@ module engine
 import sync.stdatomic
 import time
 import viltrum.http1
+import viltrum.driver
 
 pub struct Options {
 pub:
@@ -24,6 +25,8 @@ pub:
 	hub            &Hub  = unsafe { nil } // WebSocket publish and send from any thread (viltrum.App sets it)
 	upstreams      []UpstreamSpec // what Ctx.fetch can reach, by Upstream.id (viltrum.App sets it)
 	postgres       []PgSpec       // what Ctx.db_query can reach, by Statement.db (viltrum.App sets it)
+pub mut:
+	driver_factories []driver.DriverFactory // factories App.driver registers, one per worker at startup
 }
 
 // TlsOptions names the PEM files a TLS listener serves. Both are read again when
@@ -56,6 +59,13 @@ pub:
 pub struct Stop {
 mut:
 	flag u64
+}
+
+pub fn (mut o Options) add_driver(make driver.DriverFactory) driver.DriverId {
+	o.driver_factories << make
+	return driver.DriverId{
+		id: o.driver_factories.len - 1
+	}
 }
 
 pub fn new_stop() &Stop {

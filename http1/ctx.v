@@ -1,6 +1,7 @@
 module http1
 
 import viltrum.jsonenc
+import viltrum.driver
 
 pub type Handler = fn (mut c Ctx)
 
@@ -91,6 +92,15 @@ pub mut:
 	server    string
 	date      DateCache
 	deflater  &Deflater = unsafe { nil } // set by the worker; gzip passes through while nil
+	// App.driver: this worker's drivers, and what park needs to name the request; the
+	// worker sets fd, gen, stream_id and park_serial before each handler or callback
+	drivers      []driver.Driver
+	parking      bool
+	park_resumed driver.Resumed
+	fd           int
+	gen          u32
+	stream_id    u32 // 0 for HTTP/1.1, else the HTTP/2 stream
+	park_serial  u32 // the serial this request's wait gets if it parks
 mut:
 	extra  [16]HeaderPair
 	nextra int
@@ -141,6 +151,7 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.defer_token = 0
 	c.fetching = false
 	c.querying = false
+	c.parking = false
 	c.nq = 0
 	unsafe {
 		c.qparams.len = 0
@@ -537,6 +548,46 @@ pub fn (c &Context) write_fetch(mut out []u8, host string) {
 	}
 	append_str(mut out, '\r\n\r\n')
 	append_bytes(mut out, c.fetch_body)
+}
+
+// driver is this worker's instance of the driver App.driver registered as id.
+pub fn (mut c Context) driver(id driver.DriverId) driver.Driver {
+	return c.drivers[id.id]
+}
+
+// park answers this request later, without holding the worker: hand the returned
+// ticket to this worker's driver (c.driver), which resumes it with a value through
+// DriverIo.resume, or with an error through resume_err. cb(mut c, arg) then runs on
+// this worker with the result in c.resumed(); after ms it runs with .timeout. As with
+// after, the request is gone by then: pass what cb needs in arg. cb may park again.
+// Works on HTTP/1.1 and HTTP/2.
+pub fn (mut c Context) park(ms int, cb Resume, arg u64) driver.Ticket {
+	if c.responded || c.deferred {
+		$if viltrum_debug ? {
+			panic('viltrum: park() on a request that already has a response')
+		}
+		return driver.Ticket{
+			fd: -1
+		}
+	}
+	c.parking = true
+	c.deferred = true
+	c.defer_cb = cb
+	c.defer_arg = arg
+	c.defer_ms = ms
+	c.defer_token = 0
+	return driver.Ticket{
+		worker: c.worker
+		fd:     c.fd
+		gen:    c.gen
+		stream: c.stream_id
+		serial: c.park_serial
+	}
+}
+
+// resumed is the result in a park callback: the driver's value, or why there is none.
+pub fn (c &Context) resumed() driver.Resumed {
+	return c.park_resumed
 }
 
 // close asks the engine to close the connection after this response. Call it

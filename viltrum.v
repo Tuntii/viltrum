@@ -4,6 +4,7 @@ import time
 import viltrum.engine
 import viltrum.http1
 import viltrum.router
+import viltrum.driver
 
 // Viltrum is an HTTP/1.1 framework for V with its own engine: one epoll worker per
 // CPU, and no allocation per request inside the framework.
@@ -143,6 +144,10 @@ mut:
 
 pub fn new() &App {
 	return &App{}
+}
+
+pub fn (mut app App) driver(make driver.DriverFactory) driver.DriverId {
+	return app.opts.add_driver(make)
 }
 
 // wake answers the HTTP/1.1 request that parked token with Ctx.suspend, on the

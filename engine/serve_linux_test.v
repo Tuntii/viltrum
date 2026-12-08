@@ -3,6 +3,7 @@ module engine
 import net
 import os
 import time
+import viltrum.driver
 import viltrum.http1
 import viltrum.router
 
@@ -58,6 +59,113 @@ fn h_wake_early(mut c http1.Ctx) {
 
 fn h_wake_timeout(mut c http1.Ctx) {
 	c.suspend(4, 40, h_wake_done, 7)
+}
+
+// TestDriver stands in for a database client on App.driver: a park's ticket is
+// resumed when the driver's eventfd turns readable (now), or on a tick (later).
+struct TestDriver {
+mut:
+	efd   int
+	now   []driver.DriverResume
+	later []driver.DriverResume
+	due   u64
+}
+
+fn new_test_driver(mut io driver.DriverIo) !driver.Driver {
+	efd := C.eventfd(0, C.EFD_NONBLOCK | C.EFD_CLOEXEC)
+	if efd < 0 {
+		return error('eventfd')
+	}
+	io.watch(efd, true, false)
+	return &TestDriver{
+		efd: efd
+	}
+}
+
+fn (mut d TestDriver) readable(mut io driver.DriverIo, fd int) {
+	mut n := u64(0)
+	C.read(fd, &n, 8)
+	for r in d.now {
+		if r.err == .none {
+			io.resume(r.ticket, r.val)
+		} else {
+			io.resume_err(r.ticket, r.err)
+		}
+	}
+	d.now.clear()
+	if d.later.len > 0 {
+		io.wake_at(d.due)
+	}
+}
+
+fn (mut d TestDriver) writable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d TestDriver) tick(mut io driver.DriverIo, now u64) {
+	for r in d.later {
+		io.resume(r.ticket, r.val)
+	}
+	d.later.clear()
+}
+
+fn (mut d TestDriver) close(mut io driver.DriverIo) {
+	io.unwatch(d.efd)
+	C.close(d.efd)
+}
+
+// drv_park parks c and has this worker's TestDriver resume it with val, through its
+// fd, or after later_ms on a tick.
+fn drv_park(mut c http1.Ctx, ms int, cb http1.Resume, val u64, later_ms int) {
+	t := c.park(ms, cb, 0)
+	mut d := c.driver(driver.DriverId{})
+	if mut d is TestDriver {
+		if later_ms > 0 {
+			d.later << driver.DriverResume{
+				ticket: t
+				val:    val
+			}
+			d.due = time.sys_mono_now() + u64(later_ms) * 1_000_000
+		} else {
+			d.now << driver.DriverResume{
+				ticket: t
+				val:    val
+			}
+		}
+		one := u64(1)
+		C.write(d.efd, &one, 8)
+	}
+}
+
+fn drv_done(mut c http1.Ctx, _ u64) {
+	r := c.resumed()
+	c.text(200, '${r.val} ${r.err}')
+}
+
+fn drv_again(mut c http1.Ctx, _ u64) {
+	drv_park(mut c, 2000, drv_done, 9, 0)
+}
+
+// /drv/:val resumes with val at once; /drv-never/:ms is never resumed;
+// /drv-late/:ms is resumed 150 ms in, after its timeout; /drv-twice parks twice.
+fn h_drv(mut c http1.Ctx) {
+	drv_park(mut c, 2000, drv_done, u64(c.param_int('val') or { 0 }), 0)
+}
+
+fn h_drv_never(mut c http1.Ctx) {
+	_ = c.park(int(c.param_int('ms') or { 0 }), drv_done, 0)
+}
+
+fn h_drv_late(mut c http1.Ctx) {
+	drv_park(mut c, int(c.param_int('ms') or { 0 }), drv_done, 5, 150)
+}
+
+fn h_drv_twice(mut c http1.Ctx) {
+	drv_park(mut c, 2000, drv_again, 1, 0)
+}
+
+fn drv_opts() Options {
+	return Options{
+		driver_factories: [driver.DriverFactory(new_test_driver)]
+	}
 }
 
 fn ws_echo(mut s http1.Ws, m http1.WsMessage) {
@@ -195,6 +303,10 @@ fn make_router() &router.Router {
 	r.add(.get, '/wake', [http1.Handler(h_wake)]) or { panic(err) }
 	r.add(.get, '/wake-early', [http1.Handler(h_wake_early)]) or { panic(err) }
 	r.add(.get, '/wake-timeout', [http1.Handler(h_wake_timeout)]) or { panic(err) }
+	r.add(.get, '/drv/:val', [http1.Handler(h_drv)]) or { panic(err) }
+	r.add(.get, '/drv-never/:ms', [http1.Handler(h_drv_never)]) or { panic(err) }
+	r.add(.get, '/drv-late/:ms', [http1.Handler(h_drv_late)]) or { panic(err) }
+	r.add(.get, '/drv-twice', [http1.Handler(h_drv_twice)]) or { panic(err) }
 	return r
 }
 
@@ -732,6 +844,92 @@ fn test_h2c_deferred() {
 	}
 	assert connects == 1, r.output
 	assert took < 550 * u64(time.millisecond), r.output
+}
+
+// App.driver over HTTP/1.1: a parked request gets its driver's value, or .timeout
+// from its timer, and a resume that comes after the timeout does not answer the next
+// park on the same connection.
+fn test_driver_park() {
+	addr, mut stop := start(drv_opts())
+	defer {
+		stop.request()
+	}
+	mut c := dial(addr)
+	mut r := Reader{}
+	mut t0 := time.sys_mono_now()
+	c.write_string('GET /drv/7 HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	_, b1 := r.response(mut c) or { panic(err) }
+	assert b1 == '7 none' && time.sys_mono_now() - t0 < 500 * u64(time.millisecond)
+	t0 = time.sys_mono_now()
+	c.write_string('GET /drv-never/60 HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	_, b2 := r.response(mut c) or { panic(err) }
+	assert b2 == '0 timeout' && time.sys_mono_now() - t0 >= 50 * u64(time.millisecond)
+	c.write_string('GET /drv-twice HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	_, b3 := r.response(mut c) or { panic(err) }
+	assert b3 == '9 none'
+	// the late resume (150 ms) finds the second park, which it must not answer
+	t0 = time.sys_mono_now()
+	c.write_string('GET /drv-late/40 HTTP/1.1\r\nHost: x\r\n\r\nGET /drv-never/300 HTTP/1.1\r\nHost: x\r\n\r\n') or {
+		panic(err)
+	}
+	_, b4 := r.response(mut c) or { panic(err) }
+	assert b4 == '0 timeout'
+	_, b5 := r.response(mut c) or { panic(err) }
+	assert b5 == '0 timeout' && time.sys_mono_now() - t0 >= 300 * u64(time.millisecond)
+	// what is pipelined behind a park waits for it
+	c.write_string('GET /drv/3 HTTP/1.1\r\nHost: x\r\n\r\nGET /p/after HTTP/1.1\r\nHost: x\r\n\r\n') or {
+		panic(err)
+	}
+	_, b6 := r.response(mut c) or { panic(err) }
+	_, b7 := r.response(mut c) or { panic(err) }
+	assert b6 == '3 none' && b7 == '/p/after'
+	c.close() or {}
+}
+
+// The same over HTTP/2 (h2c): each stream gets its own park's result, and a park holds
+// only its stream.
+fn test_h2c_driver_park() {
+	v := sh('curl --version')
+	if v.exit_code != 0 || !v.output.contains('HTTP2') {
+		eprintln('skip: curl with HTTP/2 not found')
+		return
+	}
+	addr, mut stop := start_on(true, drv_opts())
+	defer {
+		stop.request()
+	}
+	dir := os.join_path(os.temp_dir(), 'viltrum-drv-${os.getpid()}')
+	os.mkdir_all(dir) or { panic(err) }
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	paths := ['/drv/7', '/drv-never/200', '/drv-twice', '/drv-late/40', '/p/fast']
+	mut args := ''
+	for i, p in paths {
+		args += ' -o ${dir}/${i} http://${addr}${p}'
+	}
+	r :=
+		sh('curl -s --http2-prior-knowledge --parallel -w "%{url_effective} %{response_code} %{http_version} %{num_connects} %{time_total}\\n"${args}')
+	lines := r.output.trim_space().split_into_lines()
+	assert lines.len == paths.len, r.output
+	mut connects := 0
+	for line in lines {
+		f := line.split(' ')
+		assert f.len == 5 && f[1] == '200' && f[2] == '2', r.output
+		connects += f[3].int()
+		if f[0].ends_with('/p/fast') {
+			assert f[4].f64() < 0.15, r.output
+		}
+		if f[0].ends_with('/drv-never/200') {
+			assert f[4].f64() >= 0.2, r.output
+		}
+	}
+	assert connects == 1, r.output
+	want := ['7 none', '0 timeout', '9 none', '0 timeout', '/p/fast']
+	for i, w in want {
+		got := os.read_file('${dir}/${i}') or { panic(err) }
+		assert got == w, '${paths[i]}: ${got}'
+	}
 }
 
 // read_until reads from conn until what it got ends with end.

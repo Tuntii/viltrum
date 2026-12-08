@@ -1,6 +1,7 @@
 module engine
 
 import time
+import viltrum.driver
 import viltrum.http1
 import viltrum.http2
 
@@ -51,6 +52,11 @@ mut:
 	cb      http1.Resume = unsafe { nil }
 	arg     u64
 	method  http1.Method
+	// a park (Ctx.park): which one, and what its callback gets in c.resumed()
+	parking     bool
+	park_serial u32
+	park_val    u64
+	park_err    driver.ResumedErr
 	// a streaming response (Ctx.stream), from its head until it ends (h2_stream.v);
 	// what it writes waits in out like a held response
 	st      &http1.StreamHandler = unsafe { nil }
@@ -91,6 +97,7 @@ mut:
 	open       int // streams in use
 	sending    int // streams with output held back
 	waiting    int // streams whose response is deferred
+	park_seq   u32 // the last park's serial: a stream that parks again gets a new one
 	orphans    int // streams reset while waiting: their timer or fetch is still out
 	streaming  int // streams whose body is still being written (Ctx.stream)
 	held       i64 // response bytes held back in slots
@@ -1024,6 +1031,7 @@ fn (mut w Worker) h2_serve(mut c Conn, id u32, body []u8, send_win i64, memo boo
 	x.out = w.h2out
 	x.begin(msg)
 	x.set_body(body)
+	w.h2_park_names(mut c, id)
 	idx := w.run_chain(mut x)
 	w.requests++
 	c.h2.flood = 0
@@ -1077,6 +1085,14 @@ fn (mut w Worker) h2_defer(mut c Conn, id u32, send_win i64) {
 	s.cb = x.defer_cb
 	s.arg = x.defer_arg
 	s.method = x.head.method
+	// as on HTTP/1.1, the timer answers a park with .timeout unless its driver does first
+	s.parking = x.parking
+	s.park_val = 0
+	s.park_err = if x.parking { driver.ResumedErr.timeout } else { .none }
+	if x.parking {
+		s.park_serial = x.park_serial
+		h.park_seq = x.park_serial
+	}
 	h.waiting++
 	if x.fetching {
 		w.fetch_start(Waiter{
@@ -1097,6 +1113,25 @@ fn (mut w Worker) h2_defer(mut c Conn, id u32, send_win i64) {
 	w.timers.push(time.sys_mono_now() + u64(x.defer_ms) * 1_000_000, c.fd, c.gen, id)
 }
 
+// h2_park_names tells the Ctx it runs stream id, so Ctx.park's ticket names that
+// stream and a serial no earlier park on this connection had.
+@[inline]
+fn (mut w Worker) h2_park_names(mut c Conn, id u32) {
+	w.ctx.fd = c.fd
+	w.ctx.gen = c.gen
+	w.ctx.stream_id = id
+	w.ctx.park_serial = next_serial(c.h2.park_seq)
+}
+
+// parked is the slot of stream id while it waits on the park serial names, else -1.
+fn (h &H2Conn) parked(id u32, serial u32) int {
+	i := h.find(id)
+	if i < 0 || !h.streams[i].waiting || !h.streams[i].parking || h.streams[i].park_serial != serial {
+		return -1
+	}
+	return i
+}
+
 // h2_resume writes the response deferred on stream id, when its timer is due; false
 // when the stream no longer waits for it (the client reset it, or the connection is
 // closing).
@@ -1114,6 +1149,8 @@ fn (mut w Worker) h2_resume(mut c Conn, id u32) bool {
 	arg := s.arg
 	method := s.method
 	send_win := s.send_win
+	park_val := s.park_val
+	park_err := s.park_err
 	h.streams[i].waiting = false // answered here, not orphaned
 	h.waiting--
 	h.release(i)
@@ -1123,6 +1160,11 @@ fn (mut w Worker) h2_resume(mut c Conn, id u32) bool {
 	}
 	x.out = w.h2out
 	x.begin_resumed(method, 1, true)
+	x.park_resumed = driver.Resumed{
+		err: park_err
+		val: park_val
+	}
+	w.h2_park_names(mut c, id) // cb may park again
 	cb(mut x, arg)
 	w.reply_done()
 	w.h2_finish(mut c, id, 0, send_win)

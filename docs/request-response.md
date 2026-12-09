@@ -30,7 +30,9 @@ to close the connection after the response. One response per request; a second c
 `c.json` writes what `x.json2.encode` writes: strings, bools, numbers, arrays, maps, structs (embedded ones
 flattened), enums by name, options, pointers, sum types (a struct variant with `"_type"`), interfaces as `null`
 and `time.Time` as RFC 3339. None and nil fields are left out; `@[json: 'name']`, `@[json: '-']`, `@[skip]`,
-`@[omitempty]` and `@[json_null]` work as in `x.json2`.
+`@[omitempty]` and `@[json_null]` work as in `x.json2`. A string field marked `@[raw]` holds JSON text, as vlib
+`json` decodes into one, and is written as it is (`null` when empty): a `jsonb` column from `c.db_query` goes
+out without being decoded.
 
 The framework writes `Content-Length`, `Date` (on by default) and `Server` (if `Options.server_header` is set).
 HEAD answers keep `Content-Length` and drop the body. A 405 carries `Allow` with the methods the path has.

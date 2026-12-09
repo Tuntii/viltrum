@@ -206,6 +206,23 @@ fn test_attrs_embeds_sumtypes_match_vlib_json() {
 	assert enc(Shape(4)) == '4'
 }
 
+struct WithRaw {
+	id   int
+	tags string @[raw]
+	note string @[json: 'n'; raw]
+}
+
+// A @[raw] string field holds JSON text, as vlib json decodes into one: written as it
+// is, null when empty.
+fn test_raw_fields_are_written_as_they_are() {
+	assert enc(WithRaw{
+		id:   1
+		tags: '["a", "b"]'
+		note: '{"x":1}'
+	}) == '{"id":1,"tags":["a", "b"],"n":{"x":1}}'
+	assert enc(WithRaw{}) == '{"id":0,"tags":null,"n":null}'
+}
+
 fn test_strings_are_escaped() {
 	assert enc('plain') == '"plain"'
 	assert enc('q"b\\s/') == '"q\\"b\\\\s/"'

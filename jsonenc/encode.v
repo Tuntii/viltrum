@@ -153,7 +153,15 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 				if !a.skip && keep(val.$(field.name), a.omitempty, a.keep_null) {
 					_ = key(mut out, a.name, first)
 					first = false
-					_ = encode(mut out, val.$(field.name))
+					$if field.typ is string {
+						if a.raw {
+							_ = write_raw(mut out, val.$(field.name))
+						} else {
+							_ = encode(mut out, val.$(field.name))
+						}
+					} $else {
+						_ = encode(mut out, val.$(field.name))
+					}
 				}
 			}
 		}
@@ -171,14 +179,18 @@ struct Attrs {
 	skip      bool
 	omitempty bool
 	keep_null bool
+	raw       bool
 }
 
 fn field_attrs(name string, attrs []string) Attrs {
 	mut key_name := name
 	mut omitempty := false
 	mut keep_null := false
+	mut raw := false
 	for a in attrs {
-		if a == 'skip' {
+		if a == 'raw' {
+			raw = true
+		} else if a == 'skip' {
 			return Attrs{
 				name: name
 				skip: true
@@ -201,7 +213,17 @@ fn field_attrs(name string, attrs []string) Attrs {
 		name:      key_name
 		omitempty: omitempty
 		keep_null: keep_null
+		raw:       raw
 	}
+}
+
+// write_raw writes a @[raw] string field: JSON text, as vlib json decodes into one,
+// written as it is; empty, it is null.
+fn write_raw(mut out []u8, s string) bool {
+	if s.len == 0 {
+		return push(mut out, 'null')
+	}
+	return push(mut out, s)
 }
 
 // attr_value is the text after `json:`, unquoted, as a view into a.

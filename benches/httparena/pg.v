@@ -1,7 +1,6 @@
 module main
 
 import viltrum
-import x.json2
 
 // Postgres for GET /async-db and GET /fortunes through viltrum's own client
 // (App.postgres, Ctx.db_query): each worker keeps a few connections and pipelines the
@@ -24,7 +23,7 @@ struct DbItem {
 	price    int
 	quantity int
 	active   bool
-	tags     []string
+	tags     string @[raw] // the jsonb column's text, written as it is
 	rating   Rating
 }
 
@@ -77,7 +76,7 @@ fn items_done(mut c viltrum.Ctx, _ u64) {
 			price:    r.col_int(3)
 			quantity: r.col_int(4)
 			active:   r.col_bool(5)
-			tags:     json2.decode[[]string](r.col_text(6)) or { [] }
+			tags:     r.col_text(6)
 			rating:   Rating{
 				score: r.col_int(7)
 				count: r.col_int(8)

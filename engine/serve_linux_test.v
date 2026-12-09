@@ -1467,12 +1467,14 @@ fn test_gc_pace_grows_the_heap_only_when_collections_come_often() {
 			gc_collect()
 		}
 		n = gc_pace(n)
-		assert gc_heap() == heap
+		// Boehm may give a little back between collections (V master's does): no
+		// exact sizes, only grown or not
+		assert gc_heap() < heap + heap / 2
 		for _ in 0 .. 12 {
 			gc_collect()
 		}
 		gc_pace(n)
-		assert gc_heap() >= 2 * heap
+		assert gc_heap() >= heap + heap / 2
 	}
 }
 

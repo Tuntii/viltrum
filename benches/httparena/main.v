@@ -59,13 +59,20 @@ fn main() {
 		c.bind_int(db_limit(mut c))
 		c.db_query(db.items, items_done, 0)
 	})
-	// fortunes: the page is rendered on the worker when the rows are in (fortunes_done)
-	app.get('/fortunes', fn [db] (mut c viltrum.Ctx) {
+	// fortunes: the page is rendered on the worker when the rows are in (fortunes_done),
+	// into that worker's own page
+	mut fortunes_pages := []&FortunesPage{}
+	for _ in 0 .. app.worker_count() {
+		fortunes_pages << &FortunesPage{
+			rows: []Fortune{cap: 256}
+		}
+	}
+	app.get('/fortunes', fn [db, fortunes_pages] (mut c viltrum.Ctx) {
 		if !db.on {
 			c.text(503, 'database unavailable')
 			return
 		}
-		c.db_query(db.fortunes, fortunes_done, 0)
+		c.db_query(db.fortunes, fortunes_done, u64(voidptr(fortunes_pages[c.worker_id()])))
 	})
 	// the HTTP/2 profiles' baseline, on 8082 (h2c) and 8443 (h2)
 	app.get('/baseline2', baseline)
@@ -233,18 +240,19 @@ mut:
 
 // fortunes_done adds the request-time row to the rows, sorts them by message in byte
 // order and renders fortunes.html. The messages are views of the result, valid here.
-// The rows stay behind a pointer: as a local array, V -prod would walk all of them
-// around every call statement and, past 32, under the GC's global lock (see
+// arg is the worker's own page (fortunes_pages): its rows are reused, so a page
+// allocates nothing once they have grown, and the GC does not stop the workers for
+// them. The rows stay behind a pointer: as a local array, V -prod would walk all of
+// them around every call statement and, past 32, under the GC's global lock (see
 // docs/request-response.md).
-fn fortunes_done(mut c viltrum.Ctx, _ u64) {
+fn fortunes_done(mut c viltrum.Ctx, arg u64) {
 	mut r := c.queried()
 	if r.err != .none || r.affected == 0 {
 		c.text(503, 'database unavailable')
 		return
 	}
-	mut page := &FortunesPage{
-		rows: []Fortune{cap: int(r.affected) + 1}
-	}
+	mut page := unsafe { &FortunesPage(voidptr(arg)) }
+	page.rows.clear()
 	for r.next() {
 		page.rows << Fortune{
 			id:      r.col_int(0)

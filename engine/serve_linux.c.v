@@ -9,6 +9,7 @@ import viltrum.router
 #include <sched.h>
 
 fn C.sched_getaffinity(pid int, size u64, mask voidptr) int
+fn C.sched_setaffinity(pid int, size u64, mask voidptr) int
 
 const listen_backlog = 4096
 
@@ -87,10 +88,19 @@ pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 	}
 	mut count := &ConnCount{}
 	mut threads := []thread{}
+	// one worker per CPU of the mask: worker i stays on the i-th, its cache and its
+	// connections with it. With fewer workers the scheduler places them.
+	mask := affinity()
+	pin := opts.pin_workers && env_int('VILTRUM_PIN', 1) != 0 && mask_cpus(mask) == n
 	for i in 1 .. n {
-		threads << spawn run_worker(i, lfds[i], lns, r, opts, hub, mut stop, mut count)
+		cpu := if pin { nth_cpu(mask, i) } else { -1 }
+		threads << spawn run_worker(i, cpu, lfds[i], lns, r, opts, hub, mut stop, mut count)
 	}
-	run_worker(0, lfds[0], lns, r, opts, hub, mut stop, mut count)
+	run_worker(0, if pin { nth_cpu(mask, 0) } else { -1 }, lfds[0], lns, r, opts, hub, mut
+		stop, mut count)
+	if pin {
+		set_affinity(mask) // worker 0 ran on the caller's thread: give it its CPUs back
+	}
 	threads.wait()
 	hub.close()
 	for fds in lfds {
@@ -115,21 +125,43 @@ pub fn worker_count(requested int) int {
 			return n
 		}
 	}
-	mut mask := [16]u64{}
-	if C.sched_getaffinity(0, sizeof(mask), &mask[0]) == 0 {
-		mut n := 0
-		for w in mask {
-			mut x := w
-			for x != 0 {
-				x &= x - 1
-				n++
-			}
-		}
-		if n > 0 {
-			return n
-		}
+	n := mask_cpus(affinity())
+	if n > 0 {
+		return n
 	}
 	return runtime.nr_cpus()
+}
+
+// affinity is the calling thread's affinity mask (1024 CPUs), empty when unreadable.
+fn affinity() []u64 {
+	mut mask := []u64{len: 16}
+	if C.sched_getaffinity(0, u64(mask.len * 8), mask.data) != 0 {
+		return []u64{}
+	}
+	return mask
+}
+
+// set_affinity moves the calling thread onto the CPUs of mask.
+fn set_affinity(mask []u64) {
+	if mask.len > 0 {
+		C.sched_setaffinity(0, u64(mask.len * 8), mask.data)
+	}
+}
+
+// pin_cpu keeps the calling thread on one CPU; a refusal (seccomp) leaves it unpinned.
+fn pin_cpu(cpu int) {
+	mut one := []u64{len: 16}
+	one[cpu / 64] = u64(1) << (cpu % 64)
+	set_affinity(one)
+}
+
+// env_int reads a numeric VILTRUM_* knob, def when unset or not a number.
+fn env_int(name string, def int) int {
+	s := os.getenv_opt(name) or { return def }
+	if s.len == 0 || !s.is_int() {
+		return def
+	}
+	return s.int()
 }
 
 // open_listeners opens one SO_REUSEPORT socket per worker and listener: row w holds

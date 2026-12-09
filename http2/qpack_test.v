@@ -54,7 +54,88 @@ fn test_qpack_refuses_dynamic() {
 	}
 }
 
+fn test_huff_encode_rfc7541() {
+	// RFC 7541 C.4 and C.6
+	cases := {
+		'www.example.com':               'f1e3c2e5f23a6ba0ab90f4ff'
+		'no-cache':                      'a8eb10649cbf'
+		'custom-key':                    '25a849e95ba97d7f'
+		'custom-value':                  '25a849e95bb8e8b4bf'
+		'302':                           '6402'
+		'private':                       'aec3771a4b'
+		'Mon, 21 Oct 2013 20:13:21 GMT': 'd07abe941054d444a8200595040b8166e082a62d1bff'
+		'https://www.example.com':       '9d29ad171863c78f0b97c8e9ae82ae43d3'
+	}
+	for s, want in cases {
+		mut b := []u8{}
+		huff_encode(mut b, s, false)
+		assert hex.encode(b) == want, s
+		assert huff_size(s, false) == b.len, s
+	}
+	mut b := []u8{}
+	huff_encode(mut b, 'WWW.Example.COM', true)
+	assert hex.encode(b) == 'f1e3c2e5f23a6ba0ab90f4ff'
+}
+
+fn test_huff_encode_every_byte() {
+	mut all := []u8{len: 256, init: u8(index)}
+	s := all.bytestr()
+	mut b := []u8{}
+	huff_encode(mut b, s, false)
+	assert b.len == huff_size(s, false)
+	mut back := []u8{}
+	assert huff_decode(b, 0, b.len, mut back)
+	assert back == all
+}
+
+fn test_qpack_baseline_bytes() {
+	// what /baseline11 answers over HTTP/3: before Huffman and the media type match it
+	// was 65 bytes (content-type a 27-byte literal, date a 31-byte one); the date is now
+	// 24 of the 32
+	mut b := []u8{}
+	qpack_begin(mut b)
+	qpack_field(mut b, ':status', '200')
+	qpack_field(mut b, 'Content-Type', 'text/plain; charset=utf-8')
+	qpack_field(mut b, 'Content-Length', '42')
+	qpack_field(mut b, 'Date', 'Wed, 10 Dec 2026 12:00:00 GMT')
+	got, r := qfields(b)
+	assert r == qpack_ok
+	assert got == [':status: 200', 'content-type: text/plain;charset=utf-8', 'content-length: 42',
+		'date: Wed, 10 Dec 2026 12:00:00 GMT']
+	assert b[3] == 0xc0 | 54 // the static entry, not a literal
+	assert b.len == 32
+	// application/json is static entry 46
+	b.clear()
+	qpack_field(mut b, 'content-type', 'application/json')
+	assert b == [u8(0xc0 | 46)]
+}
+
+fn test_qpack_literal_names_huffman() {
+	mut b := []u8{}
+	qpack_begin(mut b)
+	qpack_field(mut b, 'X-Custom', 'Some Value')
+	qpack_field(mut b, 'x-a', '')
+	assert b[2] & 0xe8 == 0x28 // literal name, Huffman coded
+	got, r := qfields(b)
+	assert r == qpack_ok
+	assert got == ['x-custom: Some Value', 'x-a: ']
+}
+
+fn test_media_eq() {
+	assert media_eq('text/plain; charset=utf-8', 'text/plain;charset=utf-8')
+	assert media_eq('text/html;charset=utf-8', 'text/html; charset=utf-8')
+	assert media_eq('text/plain', 'text/plain')
+	assert !media_eq('text/plain; charset=utf-8', 'text/plain')
+	assert !media_eq('text/plain', 'text/plain;charset=utf-8')
+	assert !media_eq('text/plain ;charset=utf-8', 'text/plain;charset=utf-8')
+	assert !media_eq('text/plain; charset=latin1', 'text/plain;charset=utf-8')
+}
+
 fn test_qpack_static_table() {
+	assert qpack_names[qpack_ct_first] == 'content-type'
+	assert qpack_names[qpack_ct_first - 1] != 'content-type'
+	assert qpack_names[qpack_ct_last] == 'content-type'
+	assert qpack_names[qpack_ct_last + 1] != 'content-type'
 	assert qpack_names.len == qpack_static_len
 	assert qpack_values.len == qpack_static_len
 	assert qpack_names[25] == ':status' && qpack_values[25] == '200'

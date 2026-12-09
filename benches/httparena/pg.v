@@ -58,16 +58,17 @@ fn new_db(mut app viltrum.App, url string, conns int) Db {
 }
 
 // items_done answers async-db from the rows; a failed query answers the empty page.
-fn items_done(mut c viltrum.Ctx, _ u64) {
+// arg is the worker's own page (db_pages), reused as fortunes_done reuses its rows: a
+// page allocates nothing once its items have grown. Behind a pointer: no GC lock
+// around c.json.
+fn items_done(mut c viltrum.Ctx, arg u64) {
 	mut r := c.queried()
 	if r.err != .none {
 		c.json(200, DbPage{})
 		return
 	}
-	// behind a pointer, like fortunes_done's rows: no GC lock around c.json
-	mut page := &DbPage{
-		items: []DbItem{cap: int(r.affected)}
-	}
+	mut page := unsafe { &DbPage(voidptr(arg)) }
+	page.items.clear()
 	for r.next() {
 		page.items << DbItem{
 			id:       r.col_int(0)

@@ -49,7 +49,14 @@ fn main() {
 	}
 	app.get('/baseline11', baseline)
 	app.post('/baseline11', baseline)
-	app.get('/async-db', fn [db] (mut c viltrum.Ctx) {
+	// async-db: like fortunes, each worker fills its own page (items_done)
+	mut db_pages := []&DbPage{}
+	for _ in 0 .. app.worker_count() {
+		db_pages << &DbPage{
+			items: []DbItem{cap: 64}
+		}
+	}
+	app.get('/async-db', fn [db, db_pages] (mut c viltrum.Ctx) {
 		if !db.on {
 			c.json(200, DbPage{})
 			return
@@ -57,7 +64,7 @@ fn main() {
 		c.bind_int(db_i(mut c, 'min', 10))
 		c.bind_int(db_i(mut c, 'max', 50))
 		c.bind_int(db_limit(mut c))
-		c.db_query(db.items, items_done, 0)
+		c.db_query(db.items, items_done, u64(voidptr(db_pages[c.worker_id()])))
 	})
 	// fortunes: the page is rendered on the worker when the rows are in (fortunes_done),
 	// into that worker's own page

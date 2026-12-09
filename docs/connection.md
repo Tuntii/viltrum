@@ -7,8 +7,10 @@
   request is answered and the response is out. A connection waiting on its client (keep-alive), on a timer
   (`c.after`), or on a topic costs its `Conn` alone, a few hundred bytes, and the kernel's socket. Under load
   the pools stay at a few buffers per worker. A read buffer one request grew stays in the pool up to 64 KiB.
-  A write buffer one response grew, up to 256 KiB, is kept apart, at most 32 per worker, for HTTP/2, whose
-  connections take one before they answer; the rest go back to the GC. TLS sessions borrow their record
+  A write buffer one response grew, up to 256 KiB, is kept apart, at most 32 per worker, for HTTP/2
+  connections and for HTTP/1.1 connections that have answered with a response that large before: they take
+  one before they answer, so a page past 16 KiB does not grow a new buffer each time. The rest go back to
+  the GC. TLS sessions borrow their record
   buffers the same way, and mbedtls' context exists only while mbedtls has the session (TLS 1.2, or a
   handshake viltrum's own TLS 1.3 code passes on).
 - Every complete request in a read is served, and the responses go out in one `send`. On cleartext

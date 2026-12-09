@@ -401,7 +401,9 @@ fn test_quiet_connection_holds_no_buffers() {
 	w.settle(mut c)
 	assert c.wbuf.cap == 0 && w.wpool.n == pooled && w.bpool.n == 0
 	// one it grew less is kept apart, a limited number of them, for lend_big
+	assert !c.big_out
 	for i in 0 .. big_pool_max + 2 {
+		c = &Conn{}
 		w.lend(mut c)
 		unsafe { c.wbuf.grow_cap(4 * write_buf_size) }
 		w.settle(mut c)
@@ -409,11 +411,25 @@ fn test_quiet_connection_holds_no_buffers() {
 		want := if i < big_pool_max { i + 1 } else { big_pool_max }
 		assert w.bpool.n == want
 	}
+	// a connection whose responses grew wbuf gets a grown one the next time
+	assert c.big_out
+	w.lend(mut c)
+	assert c.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1
+	w.settle(mut c)
+	assert w.bpool.n == big_pool_max
+	// any other gets a small one, which lend_big swaps for a grown one
+	mut d := &Conn{}
+	w.lend(mut d)
+	assert d.wbuf.cap == write_buf_size
+	small := w.wpool.n
+	w.lend_big(mut d)
+	assert d.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1 && w.wpool.n == small + 1
+	// and with no grown one left, a small one
+	for w.bpool.n > 0 {
+		_ = w.bpool.take(0)
+	}
 	w.lend(mut c)
 	assert c.wbuf.cap == write_buf_size
-	small := w.wpool.n
-	w.lend_big(mut c)
-	assert c.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1 && w.wpool.n == small + 1
 }
 
 // Many quiet connections share a few buffers: served one after another, they never

@@ -710,6 +710,9 @@ fn fake_redis_conn(conn &net.TcpConn, password string) {
 	mut db := 0
 	mut counter := 0
 	mut store := map[string]string{}
+	// one per connection: V master moves a local Queried a method mutates to the heap,
+	// once per command, which the zero-allocation test would count against the client
+	mut q := &http1.Queried{}
 	for {
 		mut p := 0
 		for {
@@ -718,7 +721,9 @@ fn fake_redis_conn(conn &net.TcpConn, password string) {
 				assert end == -1
 				break
 			}
-			mut q := http1.replied_from(http1.view(f.rbuf, p, end - p))
+			unsafe {
+				*q = http1.replied_from(http1.view(f.rbuf, p, end - p))
+			}
 			mut args := [4]string{}
 			mut n := 0
 			for q.next() && n < 4 {

@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.0](https://github.com/Tuntii/viltrum/compare/v2.3.0...v2.4.0) (2026-12-09)
+
+### Features
+
+* **json:** @[raw] string fields are written as the JSON text they hold ([#188](https://github.com/Tuntii/viltrum/issues/188)) ([12543ad](https://github.com/Tuntii/viltrum/commit/12543ad8d18ef6770242c7fdbaa11222d490567c))
+* **redis:** c.redis sends Redis commands on the workers' database pools ([#182](https://github.com/Tuntii/viltrum/issues/182)) ([cfacbb2](https://github.com/Tuntii/viltrum/commit/cfacbb22c90cd6a2bbf4f4d39bcd9db2c3ee9ca1)), closes [#180](https://github.com/Tuntii/viltrum/issues/180)
+
+### Performance Improvements
+
+* **engine:** grow the GC heap when collections come more than 10 a second ([#187](https://github.com/Tuntii/viltrum/issues/187)) ([63c6a37](https://github.com/Tuntii/viltrum/commit/63c6a378d40eab7010bca351e5ce7353ae07ba12))
+* **engine:** HTTP/1.1 connections with large responses reuse grown write buffers ([#183](https://github.com/Tuntii/viltrum/issues/183)) ([e4c0a17](https://github.com/Tuntii/viltrum/commit/e4c0a1736dceb244b0d3e3db57372a2c87580f61))
+
 ## [2.3.0](https://github.com/Tuntii/viltrum/compare/v2.2.1...v2.3.0) (2026-12-08)
 
 ### Features

@@ -504,11 +504,17 @@ fn get(mut c net.TcpConn, mut r Reader, path string) (int, string) {
 	return r.response(mut c) or { panic(err) }
 }
 
+// roundtrip sends req on fd and reads one response of want bytes into buf. The GC's
+// stop-the-world signal can interrupt the blocking calls on V master (#178): EINTR is
+// tried again, not the connection closing.
 fn roundtrip(fd int, req string, mut buf []u8, want int) {
-	C.send(fd, req.str, req.len, 0)
+	for C.send(fd, req.str, req.len, 0) < 0 && C.errno == C.EINTR {}
 	mut got := 0
 	for got < want {
 		n := int(C.recv(fd, unsafe { &u8(buf.data) + got }, buf.len - got, 0))
+		if n < 0 && C.errno == C.EINTR {
+			continue
+		}
 		assert n > 0
 		got += n
 	}

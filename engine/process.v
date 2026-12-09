@@ -35,6 +35,7 @@ pub mut:
 	counted     bool // holds a max_conns slot
 	gen         u32  // per worker, unique per connection, so a stale timer cannot answer a newer one
 	waiting     bool // a deferred response is pending; requests behind it wait
+	big_out     bool // a response grew wbuf: lend gives it a grown one from bpool first
 	pending     Pending
 	tls         &TlsConn = unsafe { nil } // the TLS session while this connection is TLS
 	tls_keep    &TlsConn = unsafe { nil } // kept across connections so mbedtls' buffers are reused
@@ -112,6 +113,7 @@ pub fn (mut c Conn) reset(fd int) {
 	c.reading = false
 	c.counted = false
 	c.waiting = false
+	c.big_out = false
 	c.tls = unsafe { nil }
 	c.hs_queued = false
 	c.h2 = unsafe { nil }
@@ -263,7 +265,13 @@ pub fn (mut w Worker) lend(mut c Conn) {
 		c.rbuf = w.rpool.take(read_buf_size)
 	}
 	if c.wbuf.cap == 0 {
-		c.wbuf = w.wpool.take(write_buf_size)
+		// a connection whose responses outgrow write_buf_size (a large page, from a
+		// deferred callback too) would grow a fresh one every time
+		c.wbuf = if c.big_out && w.bpool.n > 0 {
+			w.bpool.take(0)
+		} else {
+			w.wpool.take(write_buf_size)
+		}
 	}
 	if !isnil(c.tls) {
 		mut t := c.tls
@@ -308,8 +316,11 @@ fn (mut w Worker) give_back(mut c Conn, read bool) {
 		}
 		if c.wbuf.cap <= write_buf_size {
 			w.wpool.put(c.wbuf)
-		} else if c.wbuf.cap <= shrink_wbuf_above && w.bpool.n < big_pool_max {
-			w.bpool.put(c.wbuf)
+		} else if c.wbuf.cap <= shrink_wbuf_above {
+			c.big_out = true
+			if w.bpool.n < big_pool_max {
+				w.bpool.put(c.wbuf)
+			}
 		}
 		c.wbuf = unsafe { w.wpool.empty }
 		c.woff = 0

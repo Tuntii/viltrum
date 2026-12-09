@@ -25,6 +25,8 @@ fn C.viltrum_ring_free(r voidptr)
 fn C.viltrum_ring_batch(r voidptr, q &C.viltrum_send, n int, slab &u8) int
 fn C.GC_get_heap_size() usize
 fn C.GC_get_free_bytes() usize
+fn C.GC_get_gc_no() usize
+fn C.GC_get_unmapped_bytes() usize
 
 @[typedef]
 union C.epoll_data_t {
@@ -49,6 +51,8 @@ const linger_idle_ms = 5000 // a lingering client quiet this long is closed
 const linger_max_ms = 30000 // and any lingering client after this long
 const linger_rcvbuf = 16 * 1024 // the socket's receive buffer while lingering
 const ring_entries = 512 // sends a batch at most (as many as the events of one wait); past it, send()
+const gc_max_per_sec = usize(10) // collections a second past which gc_pace grows the heap
+const gc_heap_max = usize(1) << 30 // gc_pace grows the GC heap up to this
 const send_slab = 64 * 1024 // the batch's output, copied out of the write buffers; it grows to
 const send_slab_max = 1024 * 1024 // this at most, the output of the busiest turn
 const send_copy_max = 4 * 1024 // larger output, and what does not fit, is sent at once
@@ -79,6 +83,8 @@ mut:
 	peers      []&Peer   // connections to upstreams (client_linux.c.v), indexed by fd
 	pgpeers    []&PgPeer // connections to databases (pg_linux.c.v), indexed by fd
 	made       int       // Conns this worker allocated (conn_for)
+	gc_watch   bool      // worker 0: grows the GC heap when collections come too often (gc_pace)
+	gc_no      usize     // the collection count at the last sweep
 	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
 	sendq      []C.viltrum_send // the output waiting for send_batch: the first nsend
@@ -110,14 +116,15 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 	// pinned (walked, and past 32 conns locked) around every call in the event loop
 	// by V's -prod Boehm codegen; see jsonenc.encode_into.
 	mut l := &Loop{
-		w:     new_worker(r, opts, index)
-		epfd:  C.epoll_create1(0)
-		lfds:  lfds
-		opts:  opts
-		stop:  stop
-		count: count
-		inbox: hub.boxes[index]
-		ring:  C.viltrum_ring_new(ring_entries)
+		w:        new_worker(r, opts, index)
+		epfd:     C.epoll_create1(0)
+		lfds:     lfds
+		opts:     opts
+		stop:     stop
+		count:    count
+		inbox:    hub.boxes[index]
+		ring:     C.viltrum_ring_new(ring_entries)
+		gc_watch: index == 0
 	}
 	l.w.hub = hub
 	if !isnil(l.ring) {
@@ -667,6 +674,34 @@ fn gc_headroom() {
 			_ = C.GC_expand_hp(heap / 2)
 		}
 	}
+}
+
+// gc_pace doubles the GC heap, up to gc_heap_max, when more than gc_max_per_sec
+// collections ran since the last call (a second ago); it returns the count now. Boehm
+// collects every few MiB allocated on its 8 MiB starting heap, and each collection
+// stops every worker while one thread marks: handlers allocating ~7 KB a request
+// (async-db, fortunes) at 32 workers spent half the time stopped. Marking costs what
+// is live, not the heap's size, so a larger heap only makes collections rarer.
+// Handlers that allocate little never reach the rate, and their heap stays small.
+fn gc_pace(last usize) usize {
+	$if gcboehm ? {
+		n := C.GC_get_gc_no()
+		heap := gc_heap()
+		if last > 0 && n - last > gc_max_per_sec && heap < gc_heap_max {
+			_ = C.GC_expand_hp(heap)
+		}
+		return n
+	}
+	return 0
+}
+
+// gc_heap is the GC heap's size with the free blocks Boehm gave back to the system,
+// which it maps again before it collects for want of them.
+fn gc_heap() usize {
+	$if gcboehm ? {
+		return C.GC_get_heap_size() + C.GC_get_unmapped_bytes()
+	}
+	return 0
 }
 
 fn (mut l Loop) on_event(fd int, ev u32) {
@@ -1312,6 +1347,9 @@ fn (mut l Loop) close(mut c Conn) {
 }
 
 fn (mut l Loop) sweep() {
+	if l.gc_watch {
+		l.gc_no = gc_pace(l.gc_no)
+	}
 	if l.paused {
 		// a failed re-add leaves paused set so the next sweep retries
 		l.paused = false

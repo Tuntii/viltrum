@@ -1459,6 +1459,23 @@ fn test_failed_listen_leaves_nothing_open() {
 	taken.close() or {}
 }
 
+fn test_gc_pace_grows_the_heap_only_when_collections_come_often() {
+	$if gcboehm ? {
+		mut n := gc_pace(0)
+		heap := gc_heap()
+		for _ in 0 .. 3 {
+			gc_collect()
+		}
+		n = gc_pace(n)
+		assert gc_heap() == heap
+		for _ in 0 .. 12 {
+			gc_collect()
+		}
+		gc_pace(n)
+		assert gc_heap() >= 2 * heap
+	}
+}
+
 // sh runs cmd through /bin/sh like os.execute, which V master deprecates.
 fn sh(cmd string) os.Result {
 	return os.exec(['/bin/sh', '-c', cmd])

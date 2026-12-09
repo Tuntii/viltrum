@@ -133,6 +133,7 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 | Deferred responses | `c.after(ms, cb, arg)`: answer later from a per-worker timer without holding a thread |
 | HTTP client | `c.fetch(upstream, method, target, cb, arg)`: call another HTTP service from a handler without holding the worker; keep-alive pools per worker, no allocation per fetch ([Client](docs/client.md)) |
 | Postgres | `app.postgres`, `app.prepare`, `c.db_query(stmt, cb, arg)`: the protocol on the workers, no libpq; queries pipelined on a few connections per worker, bound parameters, rows read in place ([Postgres](docs/postgres.md)) |
+| Redis | `app.redis`, `c.redis(db, cb, arg)`: RESP on the same per-worker pools, commands pipelined, arguments bound, replies read in place ([Redis](docs/redis.md)) |
 | Testing | `app.handle_raw(raw)` serves a raw request in-process |
 
 > **Panics.** V cannot catch a panic: it exits the process. `recover` turns a handler that wrote nothing into a 500

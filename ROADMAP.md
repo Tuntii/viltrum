@@ -193,7 +193,8 @@ A query builder or ORM stays out (see Non-goals); it can be a module on top.
 
 - [x] 10a: Postgres: `app.postgres`, `app.prepare`, `c.db_query`, bound parameters, rows read in place or decoded into a struct,
       queries pipelined on per-worker pooled connections, SCRAM-SHA-256. The HttpArena entry moves to it
-- [ ] 10b: Redis: RESP on the same pool and pipelining
+- [x] 10b: Redis: `app.redis`, `c.redis`, RESP2 on the same pools and pipelining, AUTH and SELECT, replies read
+      as rows ([docs/redis.md](docs/redis.md))
 - [ ] 10c: TLS to the database, with 9b
 
 ## Feature backlog

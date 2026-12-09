@@ -79,8 +79,15 @@ fn (mut l Loop) on_pgpeer(mut peer PgPeer, ev u32) {
 		if ev & u32(C.EPOLLOUT) == 0 {
 			return
 		}
-		peer.state = .login
-		l.pg_send(mut peer) // the StartupMessage
+		mut pool := &l.w.pgpools[peer.pool]
+		if pool.spec.redis {
+			peer.state = .open
+			pool.prepare(mut peer)
+			pool.fill(mut peer)
+		} else {
+			peer.state = .login
+		}
+		l.pg_send(mut peer) // the StartupMessage, or AUTH, SELECT and the first commands
 		return
 	}
 	if peer.out_armed && ev & u32(C.EPOLLOUT) != 0 {
@@ -168,6 +175,10 @@ fn (mut l Loop) pg_read(mut peer PgPeer) {
 // pg_frames reads the whole backend messages in rbuf. A ReadyForQuery ends the oldest
 // query in flight: everything since the one before is its result.
 fn (mut l Loop) pg_frames(mut peer PgPeer) {
+	if l.w.pgpools[peer.pool].spec.redis {
+		l.rd_frames(mut peer)
+		return
+	}
 	for peer.fd >= 0 && peer.scan + 5 <= peer.rbuf.len {
 		p := peer.scan
 		n := http1.pg_be32(peer.rbuf, p + 1)
@@ -190,35 +201,79 @@ fn (mut l Loop) pg_frames(mut peer PgPeer) {
 		if t == `Z` && peer.nwait == 0 {
 			peer.qstart = end // not asked for: nothing waits on it
 		} else if t == `Z` {
-			wt := peer.pop()
-			mut pool := &l.w.pgpools[peer.pool]
-			// a result that came whole in one read is checked against max_result here
-			if p - peer.qstart > pool.spec.opts.max_result {
-				l.w.ctx.qres = http1.Queried{
-					err: .too_big
-				}
-			} else {
-				l.w.ctx.qres = http1.queried_from(http1.view(peer.rbuf, peer.qstart,
-					p - peer.qstart))
-			}
+			start := peer.qstart
 			peer.qstart = end
-			if wt.waiter.fd >= 0 {
-				l.pg_answer(wt.waiter)
-			} else {
-				if l.w.ctx.qres.err != .none && !pool.warned {
-					pool.warned = true
-					eprintln('[viltrum] postgres: a statement did not prepare: ' +
-						l.w.ctx.qres.message) // cold: once per worker and database
-				}
-				l.w.ctx.qres = http1.Queried{}
-			}
-			// room for one more: the oldest queued query takes it
-			if pool.queued() > 0 && peer.fd >= 0 {
-				pool.fill(mut peer)
-				l.w.pg_flag(mut peer)
-			}
+			l.pg_result(mut peer, start, p)
 		}
 	}
+	l.pg_tail(mut peer)
+}
+
+// rd_frames reads the whole Redis replies in rbuf: each answers the oldest command in
+// flight.
+fn (mut l Loop) rd_frames(mut peer PgPeer) {
+	for peer.fd >= 0 && peer.scan < peer.rbuf.len {
+		end := http1.resp_end(peer.rbuf, peer.scan)
+		if end == -1 {
+			break
+		}
+		if end < 0 || peer.nwait == 0 {
+			l.pg_lost(mut peer, .closed) // not RESP, or a reply nobody asked for
+			return
+		}
+		start := peer.qstart
+		peer.scan = end
+		peer.qstart = end
+		l.pg_result(mut peer, start, end)
+	}
+	l.pg_tail(mut peer)
+}
+
+// pg_result answers the oldest query in flight on peer with its result, rbuf[start..end].
+fn (mut l Loop) pg_result(mut peer PgPeer, start int, end int) {
+	wt := peer.pop()
+	mut pool := &l.w.pgpools[peer.pool]
+	// a result that came whole in one read is checked against max_result here
+	if end - start > pool.spec.opts.max_result {
+		l.w.ctx.qres = http1.Queried{
+			err: .too_big
+		}
+	} else if pool.spec.redis {
+		l.w.ctx.qres = http1.replied_from(http1.view(peer.rbuf, start, end - start))
+	} else {
+		l.w.ctx.qres = http1.queried_from(http1.view(peer.rbuf, start, end - start))
+	}
+	if wt.waiter.fd >= 0 {
+		l.pg_answer(wt.waiter)
+	} else if l.w.ctx.qres.err != .none {
+		if !pool.warned {
+			pool.warned = true
+			what := if pool.spec.redis {
+				'redis: AUTH or SELECT was refused: '
+			} else {
+				'postgres: a statement did not prepare: '
+			}
+			eprintln('[viltrum] ' + what + l.w.ctx.qres.message) // cold: once per worker and database
+		}
+		l.w.ctx.qres = http1.Queried{}
+		if pool.spec.redis {
+			// every command after it would be refused too
+			l.pg_lost(mut peer, .connect)
+			return
+		}
+	} else {
+		l.w.ctx.qres = http1.Queried{}
+	}
+	// room for one more: the oldest queued query takes it
+	if pool.queued() > 0 && peer.fd >= 0 {
+		pool.fill(mut peer)
+		l.w.pg_flag(mut peer)
+	}
+}
+
+// pg_tail ends the read: a result past max_result before it is whole fails its query,
+// and what was read is moved to the start of rbuf.
+fn (mut l Loop) pg_tail(mut peer PgPeer) {
 	// the oldest query's result so far, unanswered, past what it may take
 	if peer.fd >= 0 && peer.state == .open
 		&& peer.rbuf.len - peer.qstart > l.w.pgpools[peer.pool].spec.opts.max_result {

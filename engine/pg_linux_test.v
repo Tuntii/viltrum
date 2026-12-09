@@ -415,6 +415,10 @@ fn q_router() &router.Router {
 fn start_q(pg_addr string, password string, po PgOptions, h2 bool) (string, &Stop) {
 	mut spec := new_postgres('postgres://bench:${password}@${pg_addr}/bench', po) or { panic(err) }
 	spec.stmts << ['SELECT $1, $2, $3', 'FAIL', 'ROWS', 'HANG']
+	return start_db(spec, q_router(), h2)
+}
+
+fn start_db(spec PgSpec, r &router.Router, h2 bool) (string, &Stop) {
 	addr := free_addr()
 	mut stop := new_stop()
 	o := Options{
@@ -428,7 +432,6 @@ fn start_q(pg_addr string, password string, po PgOptions, h2 bool) (string, &Sto
 		addr:  addr
 		http2: h2
 	}]
-	r := q_router()
 	spawn fn [ls, r, o] () {
 		serve_listeners(ls, r, o) or { eprintln(err) }
 	}()
@@ -501,11 +504,21 @@ fn get(mut c net.TcpConn, mut r Reader, path string) (int, string) {
 	return r.response(mut c) or { panic(err) }
 }
 
+// roundtrip sends req on fd and reads one response of want bytes into buf. The GC's
+// stop-the-world signal can interrupt the blocking calls on V master (#178): EINTR is
+// tried again, not the connection closing.
 fn roundtrip(fd int, req string, mut buf []u8, want int) {
-	C.send(fd, req.str, req.len, 0)
+	for {
+		if C.send(fd, req.str, req.len, 0) >= 0 || C.errno != C.EINTR {
+			break
+		}
+	}
 	mut got := 0
 	for got < want {
 		n := int(C.recv(fd, unsafe { &u8(buf.data) + got }, buf.len - got, 0))
+		if n < 0 && C.errno == C.EINTR {
+			continue
+		}
 		assert n > 0
 		got += n
 	}
@@ -662,4 +675,365 @@ fn test_h2c_query() {
 	}
 	r := os.execute('curl -s --http2-prior-knowledge http://${front}/q/9/h2 http://${front}/rows/3')
 	assert r.output == '9|h2|~3 3 3', r.output
+}
+
+// --- Ctx.redis against a scripted Redis (fake_redis): RESP2, AUTH and SELECT, no
+// allocation per command for ECHO ---
+
+fn fake_redis(password string) string {
+	mut l := net.listen_tcp(.ip, '127.0.0.1:0') or { panic(err) }
+	addr := (l.addr() or { panic(err) }).str()
+	spawn fn [l, password] () {
+		mut ln := l
+		for {
+			conn := ln.accept() or { return }
+			spawn fake_redis_conn(conn, password)
+		}
+	}()
+	return addr
+}
+
+// fake_redis_conn answers ECHO, SET, GET, INCR, SELECT, AUTH and a few made up for the
+// tests: DB (the database SELECT picked), LIST n (n integers), PAIRS n (n arrays of a
+// key and a number), BIG n (a string of n bytes), ERR, and HANG (never answers).
+fn fake_redis_conn(conn &net.TcpConn, password string) {
+	mut c := unsafe { conn }
+	mut f := FakePg{
+		fd:   c.sock.handle
+		rbuf: []u8{cap: 1 << 20}
+		wbuf: []u8{cap: 1 << 20}
+	}
+	defer {
+		c.close() or {}
+	}
+	mut authed := password == ''
+	mut db := 0
+	mut counter := 0
+	mut store := map[string]string{}
+	// one per connection: V master moves a local Queried a method mutates to the heap,
+	// once per command, which the zero-allocation test would count against the client
+	mut q := &http1.Queried{}
+	for {
+		mut p := 0
+		for {
+			end := http1.resp_end(f.rbuf, p)
+			if end < 0 {
+				assert end == -1
+				break
+			}
+			unsafe {
+				*q = http1.replied_from(http1.view(f.rbuf, p, end - p))
+			}
+			mut args := [4]string{}
+			mut n := 0
+			for q.next() && n < 4 {
+				args[n] = q.col_text(0)
+				n++
+			}
+			p = end
+			if !authed && args[0] != 'AUTH' {
+				http1.append_str(mut f.wbuf, '-NOAUTH Authentication required.\r\n')
+				continue
+			}
+			match args[0] {
+				'ECHO' {
+					rd_put_arg(mut f.wbuf, args[1])
+				}
+				'AUTH' {
+					if args[n - 1] == password {
+						authed = true
+						http1.append_str(mut f.wbuf, '+OK\r\n')
+					} else {
+						http1.append_str(mut f.wbuf,
+							'-WRONGPASS invalid username-password pair\r\n')
+					}
+				}
+				'SELECT' {
+					db = args[1].int()
+					http1.append_str(mut f.wbuf, '+OK\r\n')
+				}
+				'DB' {
+					rd_put_len(mut f.wbuf, `:`, db)
+				}
+				'SET' {
+					store[args[1].clone()] = args[2].clone()
+					http1.append_str(mut f.wbuf, '+OK\r\n')
+				}
+				'GET' {
+					if v := store[args[1]] {
+						rd_put_arg(mut f.wbuf, v)
+					} else {
+						http1.append_str(mut f.wbuf, '$-1\r\n')
+					}
+				}
+				'INCR' {
+					counter++
+					rd_put_len(mut f.wbuf, `:`, counter)
+				}
+				'LIST' {
+					k := args[1].int()
+					rd_put_len(mut f.wbuf, `*`, k)
+					for i in 0 .. k {
+						rd_put_len(mut f.wbuf, `:`, i)
+					}
+				}
+				'PAIRS' {
+					k := args[1].int()
+					rd_put_len(mut f.wbuf, `*`, k)
+					for i in 0 .. k {
+						rd_put_len(mut f.wbuf, `*`, 2)
+						rd_put_arg(mut f.wbuf, 'k')
+						rd_put_len(mut f.wbuf, `:`, i)
+					}
+				}
+				'BIG' {
+					k := args[1].int()
+					rd_put_len(mut f.wbuf, `$`, k)
+					for _ in 0 .. k {
+						f.wbuf << `x`
+					}
+					http1.append_str(mut f.wbuf, '\r\n')
+				}
+				'ERR' {
+					http1.append_str(mut f.wbuf, '-ERR boom\r\n')
+				}
+				'HANG' {}
+				else {
+					http1.append_str(mut f.wbuf, '-ERR unknown command\r\n')
+				}
+			}
+		}
+		f.flush()
+		rest := f.rbuf.len - p
+		unsafe {
+			C.memmove(f.rbuf.data, &u8(f.rbuf.data) + p, rest)
+			f.rbuf.len = rest
+		}
+		if !f.recv_more() {
+			return
+		}
+	}
+}
+
+const rd = http1.Redis{
+	id: 0
+}
+
+// r_cmd sends the command named by the path, its arguments the path's other segments.
+fn r_cmd(mut c http1.Ctx) {
+	c.bind_str(c.param('cmd') or { '' })
+	if a := c.param('a') {
+		c.bind_str(a)
+	}
+	if b := c.param('b') {
+		c.bind_str(b)
+	}
+	c.redis(rd, q_answer, 0)
+}
+
+fn r_fast(mut c http1.Ctx) {
+	c.bind_str('ECHO')
+	c.bind_str(c.param('v') or { '' })
+	c.redis(rd, q_one, 0)
+}
+
+fn r_pairs_done(mut c http1.Ctx, arg u64) {
+	mut r := c.queried()
+	if r.err != .none {
+		c.text(599, '${r.err}')
+		return
+	}
+	mut sum := 0
+	mut rows := 0
+	for r.next() {
+		mut p := RowPair{}
+		r.decode(mut p) // fields in order: n takes the key 'k' (0), text the number
+		sum += p.text.int()
+		rows++
+	}
+	c.text(200, '${rows} ${sum}')
+}
+
+fn r_pairs(mut c http1.Ctx) {
+	c.bind_str('PAIRS')
+	c.bind_str(c.param('n') or { '0' })
+	c.redis(rd, r_pairs_done, 0)
+}
+
+// r_incr answers the integer reply's affected, then a second command from the callback.
+fn r_incr(mut c http1.Ctx) {
+	c.bind_str('INCR')
+	c.redis(rd, r_incr_2, 0)
+}
+
+fn r_incr_2(mut c http1.Ctx, arg u64) {
+	r := c.queried()
+	if r.err != .none {
+		c.text(599, 'first')
+		return
+	}
+	c.bind_str('ECHO')
+	c.bind_int(r.affected * 10)
+	c.redis(rd, q_answer, 0)
+}
+
+fn r_empty(mut c http1.Ctx) {
+	c.redis(rd, q_answer, 0)
+}
+
+fn r_router() &router.Router {
+	mut r := &router.Router{}
+	r.add(.get, '/r/:cmd', [http1.Handler(r_cmd)]) or { panic(err) }
+	r.add(.get, '/r/:cmd/:a', [http1.Handler(r_cmd)]) or { panic(err) }
+	r.add(.get, '/r/:cmd/:a/:b', [http1.Handler(r_cmd)]) or { panic(err) }
+	r.add(.get, '/fast/:v', [http1.Handler(r_fast)]) or { panic(err) }
+	r.add(.get, '/pairs/:n', [http1.Handler(r_pairs)]) or { panic(err) }
+	r.add(.get, '/incr', [http1.Handler(r_incr)]) or { panic(err) }
+	r.add(.get, '/empty', [http1.Handler(r_empty)]) or { panic(err) }
+	return r
+}
+
+fn start_r(url string, po PgOptions, h2 bool) (string, &Stop) {
+	spec := new_redis(url, po) or { panic(err) }
+	return start_db(spec, r_router(), h2)
+}
+
+fn test_redis_allocates_nothing() {
+	front, mut stop := start_r('redis://${fake_redis('')}', PgOptions{}, false)
+	defer {
+		stop.request()
+	}
+	mut c := dial(front)
+	mut r := Reader{}
+	st, body := get(mut c, mut r, '/fast/7')
+	assert st == 200 && body == '7'
+	want := 'HTTP/1.1 200 OK\r\nContent-Type: ${http1.ct_text}\r\nContent-Length: 1\r\n\r\n7'.len
+	req := 'GET /fast/7 HTTP/1.1\r\nHost: x\r\n\r\n'
+	mut buf := []u8{len: 4096}
+	fd := c.sock.handle
+	for _ in 0 .. 500 {
+		roundtrip(fd, req, mut buf, want)
+	}
+	before := http1.allocated_bytes()
+	for _ in 0 .. 3000 {
+		roundtrip(fd, req, mut buf, want)
+	}
+	assert http1.allocated_bytes() - before == 0
+	c.close() or {}
+}
+
+fn test_redis_commands() {
+	front, mut stop := start_r('redis://:pw@${fake_redis('pw')}/3', PgOptions{}, false)
+	defer {
+		stop.request()
+	}
+	mut c := dial(front)
+	mut r := Reader{}
+	// AUTH and SELECT went first
+	st, body := get(mut c, mut r, '/r/DB')
+	assert st == 200 && body == '3', body
+	st2, body2 := get(mut c, mut r, '/r/SET/k/hello')
+	assert st2 == 200 && body2 == 'OK', body2
+	st3, body3 := get(mut c, mut r, '/r/GET/k')
+	assert st3 == 200 && body3 == 'hello', body3
+	// a nil reply has no rows
+	st4, body4 := get(mut c, mut r, '/r/GET/missing')
+	assert st4 == 200 && body4 == '', body4
+	st5, body5 := get(mut c, mut r, '/r/LIST/4')
+	assert st5 == 200 && body5 == '0|1|2|3', body5
+	st6, body6 := get(mut c, mut r, '/pairs/100')
+	assert st6 == 200 && body6 == '100 4950', body6
+	// an error reply ends that command alone
+	st7, body7 := get(mut c, mut r, '/r/ERR')
+	assert st7 == 599 && body7 == 'query:ERR boom', body7
+	st8, body8 := get(mut c, mut r, '/incr')
+	assert st8 == 200 && body8 == '10', body8
+	st9, body9 := get(mut c, mut r, '/incr')
+	assert st9 == 200 && body9 == '20', body9
+	// no command at all
+	st10, body10 := get(mut c, mut r, '/empty')
+	assert st10 == 599 && body10 == 'invalid:', body10
+	c.close() or {}
+}
+
+fn test_redis_pipelined() {
+	front, mut stop := start_r('redis://${fake_redis('')}', PgOptions{
+		max_conns:    1
+		max_pipeline: 4
+	}, false)
+	defer {
+		stop.request()
+	}
+	mut threads := []thread{}
+	for t in 0 .. 16 {
+		threads << spawn fn [front, t] () {
+			mut c := dial(front)
+			mut r := Reader{}
+			mut reqs := ''
+			for i in 0 .. 20 {
+				reqs += 'GET /r/ECHO/${t * 100 + i} HTTP/1.1\r\nHost: x\r\n\r\n'
+			}
+			c.write_string(reqs) or { panic(err) }
+			for i in 0 .. 20 {
+				st, body := r.response(mut c) or { panic(err) }
+				assert st == 200 && body == '${t * 100 + i}', body
+			}
+			c.close() or {}
+		}()
+	}
+	threads.wait()
+}
+
+fn test_redis_failures() {
+	front, mut stop := start_r('redis://${fake_redis('')}', PgOptions{
+		timeout:    time.second
+		max_result: 1000
+	}, false)
+	defer {
+		stop.request()
+	}
+	mut c := dial(front)
+	mut r := Reader{}
+	st, body := get(mut c, mut r, '/r/HANG')
+	assert st == 599 && body == 'timeout:', body
+	st2, body2 := get(mut c, mut r, '/r/ECHO/ok')
+	assert st2 == 200 && body2 == 'ok', body2
+	st3, body3 := get(mut c, mut r, '/r/BIG/2000')
+	assert st3 == 599 && body3 == 'too_big:', body3
+	st4, body4 := get(mut c, mut r, '/r/BIG/10')
+	assert st4 == 200 && body4 == 'xxxxxxxxxx', body4
+	c.close() or {}
+	// nobody listening
+	front2, mut stop2 := start_r('redis://${free_addr()}', PgOptions{}, false)
+	defer {
+		stop2.request()
+	}
+	mut c2 := dial(front2)
+	mut r2 := Reader{}
+	st5, body5 := get(mut c2, mut r2, '/r/ECHO/x')
+	assert st5 == 599 && body5 == 'connect:', body5
+	c2.close() or {}
+	// a wrong password
+	front3, mut stop3 := start_r('redis://:wrong@${fake_redis('right')}', PgOptions{}, false)
+	defer {
+		stop3.request()
+	}
+	mut c3 := dial(front3)
+	mut r3 := Reader{}
+	st6, body6 := get(mut c3, mut r3, '/r/ECHO/x')
+	assert st6 == 599 && body6 == 'connect:', body6
+	c3.close() or {}
+}
+
+fn test_redis_url() {
+	s := new_redis('redis://u:p@127.0.0.1:7000/2', PgOptions{}) or { panic(err) }
+	assert s.redis && s.user == 'u' && s.password == 'p' && s.database == '2'
+	s2 := new_redis('redis://127.0.0.1', PgOptions{}) or { panic(err) }
+	assert s2.password == '' && s2.database == ''
+	if _ := new_redis('rediss://127.0.0.1', PgOptions{}) {
+		assert false
+	}
+	if _ := new_redis('redis://127.0.0.1/x', PgOptions{}) {
+		assert false
+	}
 }

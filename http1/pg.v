@@ -45,6 +45,8 @@ pub:
 mut:
 	buf   []u8 // the query's messages, a view of the connection's buffer
 	pos   int
+	resp  bool // a Redis reply (redis.v): buf is RESP, left its rows not read yet
+	left  int
 	ncols int
 	off   [pg_max_cols]int
 	len   [pg_max_cols]int // -1 is NULL
@@ -122,6 +124,9 @@ fn pg_tag_count(b []u8, p int, end int) i64 {
 
 // next moves to the next row; false past the last one.
 pub fn (mut r Queried) next() bool {
+	if r.resp {
+		return r.resp_next()
+	}
 	for r.pos + 5 <= r.buf.len {
 		n := pg_be32(r.buf, r.pos + 1)
 		end := r.pos + 1 + n

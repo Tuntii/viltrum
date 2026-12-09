@@ -8,6 +8,11 @@ import viltrum.http1
 // is docs/design/2.x-postgres.md. This file touches no socket: pools, picking a
 // connection, writing protocol messages. The event loop drives the sockets
 // (pg_linux.c.v); declaring a database and logging in is pg_setup.v.
+//
+// Redis (Ctx.redis) runs on the same pools and peers: only the bytes differ. A command
+// is RESP instead of Bind/Execute/Sync, AUTH and SELECT take the place of the login and
+// the prepared statements, and a reply is one RESP value instead of messages up to a
+// ReadyForQuery (Loop.rd_frames).
 
 enum PgState {
 	connecting // TCP connect in progress; the StartupMessage waits in wbuf
@@ -66,7 +71,25 @@ mut:
 }
 
 fn (p &PgPool) ring_len() int {
-	return p.spec.opts.max_pipeline + p.spec.stmts.len
+	return p.spec.opts.max_pipeline + p.spec.stmts.len + 2 // Redis: AUTH and SELECT
+}
+
+// takes is whether statement idx with nq parameters is something p can run: a
+// prepared statement on a Postgres, a command of at least its name on a Redis (idx -1).
+fn (p &PgPool) takes(idx int, nq int) bool {
+	if p.spec.redis {
+		return idx == -1 && nq > 0
+	}
+	return idx >= 0 && idx < p.spec.stmts.len
+}
+
+// put appends the command or query x asks for; idx is its statement (Postgres).
+fn (p &PgPool) put(mut b []u8, x &http1.Ctx, idx int) {
+	if p.spec.redis {
+		rd_put_cmd(mut b, x)
+	} else {
+		pg_put_query(mut b, x, idx)
+	}
 }
 
 // pick is the open connection with the fewest queries in flight and room for one
@@ -89,8 +112,8 @@ fn (p &PgPool) pick() &PgPeer {
 fn (mut w Worker) pg_start(wt Waiter) {
 	mut x := &w.ctx
 	st := x.query_stmt
-	if st.db < 0 || st.db >= w.pgpools.len || st.idx < 0
-		|| st.idx >= w.pgpools[st.db].spec.stmts.len || x.nq > http1.pg_max_params {
+	if st.db < 0 || st.db >= w.pgpools.len || x.nq > http1.pg_max_params
+		|| !w.pgpools[st.db].takes(st.idx, x.nq) {
 		x.query_done()
 		w.pg_fails << PgFail{wt, .invalid}
 		return
@@ -100,7 +123,7 @@ fn (mut w Worker) pg_start(wt Waiter) {
 	mut peer := p.pick()
 	busy := isnil(peer) || peer.nwait > 0
 	if !isnil(peer) {
-		pg_put_query(mut peer.wbuf, x, st.idx)
+		p.put(mut peer.wbuf, x, st.idx)
 		peer.push(wt, deadline)
 		w.pg_flag(mut peer)
 	} else if p.queued() >= p.spec.opts.max_queue
@@ -108,7 +131,7 @@ fn (mut w Worker) pg_start(wt Waiter) {
 		w.pg_fails << PgFail{wt, .busy}
 	} else {
 		off := p.q.len
-		pg_put_query(mut p.q, x, st.idx)
+		p.put(mut p.q, x, st.idx)
 		p.items << Queued{
 			waiter:      wt
 			off:         off
@@ -140,7 +163,9 @@ fn (mut w Worker) pg_open(mut p PgPool, id int) {
 	peer.pool = id
 	peer.state = .connecting
 	peer.deadline_ms = time.ticks() + p.spec.opts.timeout.milliseconds()
-	pg_put_startup(mut peer.wbuf, &p.spec)
+	if !p.spec.redis {
+		pg_put_startup(mut peer.wbuf, &p.spec)
+	}
 	p.peers << peer // cold: grows to max_conns once
 	w.pg_flag(mut peer)
 }
@@ -180,6 +205,25 @@ fn (mut p PgPool) fill(mut peer PgPeer) {
 // the server refuses does not take the others with it.
 fn (mut p PgPool) prepare(mut peer PgPeer) {
 	deadline := time.ticks() + p.spec.opts.timeout.milliseconds()
+	if p.spec.redis {
+		// a Redis connection is open once connected: AUTH and SELECT go first in its pipeline
+		if p.spec.password != '' {
+			rd_put_len(mut peer.wbuf, `*`, if p.spec.user != '' { 3 } else { 2 })
+			rd_put_arg(mut peer.wbuf, 'AUTH')
+			if p.spec.user != '' {
+				rd_put_arg(mut peer.wbuf, p.spec.user)
+			}
+			rd_put_arg(mut peer.wbuf, p.spec.password)
+			peer.push(Waiter{}, deadline)
+		}
+		if p.spec.database != '' {
+			rd_put_len(mut peer.wbuf, `*`, 2)
+			rd_put_arg(mut peer.wbuf, 'SELECT')
+			rd_put_arg(mut peer.wbuf, p.spec.database)
+			peer.push(Waiter{}, deadline)
+		}
+		return
+	}
 	for i, text in p.spec.stmts {
 		at := pg_msg(mut peer.wbuf, `P`)
 		pg_put_name(mut peer.wbuf, i)
@@ -272,4 +316,36 @@ fn pg_put_query(mut b []u8, x &http1.Ctx, idx int) {
 	pg_put32(mut b, 0) // every row
 	pg_seal(mut b, at)
 	pg_seal(mut b, pg_msg(mut b, `S`))
+}
+
+// rd_put_cmd appends the command x bound as a RESP array of bulk strings; a NULL
+// argument goes as an empty string.
+fn rd_put_cmd(mut b []u8, x &http1.Ctx) {
+	rd_put_len(mut b, `*`, x.nq)
+	mut off := 0
+	for i in 0 .. x.nq {
+		l := if x.qlens[i] < 0 { 0 } else { x.qlens[i] }
+		rd_put_len(mut b, `$`, l)
+		if l > 0 {
+			http1.put(mut b, unsafe { &u8(x.qparams.data) + off }, l)
+			off += l
+		}
+		b << `\r`
+		b << `\n`
+	}
+}
+
+// rd_put_len appends a RESP type line: `*` and an array's length, or `$` and a string's.
+fn rd_put_len(mut b []u8, t u8, n int) {
+	b << t
+	http1.append_int(mut b, n)
+	b << `\r`
+	b << `\n`
+}
+
+fn rd_put_arg(mut b []u8, s string) {
+	rd_put_len(mut b, `$`, s.len)
+	http1.append_str(mut b, s)
+	b << `\r`
+	b << `\n`
 }

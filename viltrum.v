@@ -120,8 +120,14 @@ pub type Statement = http1.Statement
 // one connection per worker, the result timeout, the largest result.
 pub type PgOptions = engine.PgOptions
 
-// Queried is the result in a query callback (Ctx.queried); QueryError says how the
-// query ended.
+// Redis names a Redis server (App.redis), which Ctx.redis sends commands to.
+pub type Redis = http1.Redis
+
+// RedisOptions tunes a Redis server, with the same fields as PgOptions.
+pub type RedisOptions = engine.PgOptions
+
+// Queried is the result in a query callback (Ctx.queried), and the reply in a Redis
+// callback; QueryError says how the query ended.
 pub type Queried = http1.Queried
 pub type QueryError = http1.QueryError
 
@@ -245,10 +251,21 @@ pub fn (mut app App) postgres(url string, opts PgOptions) !Postgres {
 	}
 }
 
+// redis declares a Redis server handlers can send commands to (Ctx.redis), as
+// `redis://[[user]:password@]host[:port][/db]`, before the app serves. As with
+// postgres, the host is resolved now and every worker keeps its own pool of
+// connections, opened when the first command needs one.
+pub fn (mut app App) redis(url string, opts RedisOptions) !Redis {
+	app.databases << engine.new_redis(url, opts)!
+	return Redis{
+		id: app.databases.len - 1
+	}
+}
+
 // prepare declares a query on db, with parameters $1, $2, ... Every connection to db
 // parses it when it opens; Ctx.db_query then sends only the parameters.
 pub fn (mut app App) prepare(db Postgres, text string) !Statement {
-	if db.id < 0 || db.id >= app.databases.len {
+	if db.id < 0 || db.id >= app.databases.len || app.databases[db.id].redis {
 		return error('viltrum: prepare on a database App.postgres did not declare')
 	}
 	if text.trim_space() == '' || text.contains_u8(0) {

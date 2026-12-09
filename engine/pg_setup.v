@@ -24,15 +24,16 @@ pub:
 	max_result   int           = 1024 * 1024      // a query's result; past it the query answers .too_big
 }
 
-// PgSpec is a database resolved at startup (new_postgres), and the statements every
-// connection to it prepares (App.prepare).
+// PgSpec is a database resolved at startup (new_postgres, new_redis), and the
+// statements every connection to a Postgres prepares (App.prepare).
 pub struct PgSpec {
 pub:
 	addr     net.Addr
 	user     string
 	password string
-	database string
+	database string // Redis: the database number SELECT picks, '' for 0
 	opts     PgOptions
+	redis    bool
 pub mut:
 	stmts []string
 }
@@ -67,6 +68,48 @@ pub fn new_postgres(url string, opts PgOptions) !PgSpec {
 		password: who.password
 		database: if db == '' { who.username } else { db }
 		opts:     opts
+	}
+}
+
+// new_redis resolves a `redis://[[user]:password@]host[:port][/db]` URL once, at
+// startup. Each connection sends AUTH and SELECT first, when the URL asks for them.
+pub fn new_redis(url string, opts PgOptions) !PgSpec {
+	if url.starts_with('rediss://') {
+		return error('viltrum: TLS to Redis is not supported yet (${url})')
+	}
+	if !url.starts_with('redis://') {
+		return error('viltrum: a Redis URL starts with redis:// (${url})')
+	}
+	u := urllib.parse(url)!
+	if u.hostname() == '' {
+		return error('viltrum: a Redis URL is redis://[[user]:password@]host[:port][/db]')
+	}
+	db := u.path.trim_left('/')
+	if db != '' && (db.int() < 0 || db.int().str() != db) {
+		return error('viltrum: the Redis database is a number (${url})')
+	}
+	port := if u.port() == '' { '6379' } else { u.port() }
+	host := if u.hostname().contains(':') { '[${u.hostname()}]' } else { u.hostname() }
+	addrs := net.resolve_addrs('${host}:${port}', .unspec, .tcp)!
+	if addrs.len == 0 {
+		return error('viltrum: ${u.hostname()} did not resolve')
+	}
+	if opts.max_conns < 1 || opts.max_queue < 0 || opts.max_pipeline < 1 || opts.max_result < 1 {
+		return error('viltrum: Redis ${u.hostname()}: max_conns, max_pipeline and max_result must be positive')
+	}
+	mut user := ''
+	mut password := ''
+	if who := u.user {
+		user = who.username
+		password = who.password
+	}
+	return PgSpec{
+		addr:     addrs[0]
+		user:     user
+		password: password
+		database: if db == '0' { '' } else { db }
+		opts:     opts
+		redis:    true
 	}
 }
 

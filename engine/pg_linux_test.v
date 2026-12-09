@@ -508,7 +508,11 @@ fn get(mut c net.TcpConn, mut r Reader, path string) (int, string) {
 // stop-the-world signal can interrupt the blocking calls on V master (#178): EINTR is
 // tried again, not the connection closing.
 fn roundtrip(fd int, req string, mut buf []u8, want int) {
-	for C.send(fd, req.str, req.len, 0) < 0 && C.errno == C.EINTR {}
+	for {
+		if C.send(fd, req.str, req.len, 0) >= 0 || C.errno != C.EINTR {
+			break
+		}
+	}
 	mut got := 0
 	for got < want {
 		n := int(C.recv(fd, unsafe { &u8(buf.data) + got }, buf.len - got, 0))

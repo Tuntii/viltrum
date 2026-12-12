@@ -40,6 +40,9 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             # Info-ZIP unzip on the runner image fails on the zip's symlinks ("symlink error")
             tar -xf "$RUNNER_TEMP/v.zip" -C "$RUNNER_TEMP"
+          elif [ "$RUNNER_OS" = Windows ]; then
+            # the Windows image has no unzip since 2026-12; it has 7-Zip
+            7z x -y -bd -o"$RUNNER_TEMP" "$RUNNER_TEMP/v.zip" > /dev/null
           else
             unzip -q "$RUNNER_TEMP/v.zip" -d "$RUNNER_TEMP"
           fi
@@ -134,3 +137,4 @@ jobs:
           VILTRUM_FUZZ_ITERS=500000 v test engine/hs13_linux_test.v
           VILTRUM_FUZZ_ITERS=500000 v test http2/hpack_test.v
           VILTRUM_FUZZ_ITERS=500000 v test engine/h2_test.v
+          VILTRUM_FUZZ_ITERS=500000 v test jsonenc/doc_test.v

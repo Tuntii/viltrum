@@ -11,6 +11,7 @@
 | `c.header('name')`, `c.header_values('name')` | first field (any case) / iterator over repeated fields |
 | `c.cookie('name')` | a request cookie's value (every `Cookie` header searched, quotes removed) |
 | `c.body()`, `c.body_text()`, `c.body_int()` | body bytes (chunked bodies arrive decoded) / the same as a string view, for decoders: `json2.decode[User](c.body_text())` (`import x.json2`; V master's json2 slices map keys out of its input, so decode `c.body().bytestr()` when a decoded map outlives the handler) |
+| `c.body_json()` | the body parsed as JSON of any shape into the worker's `jsondoc.Value`, none when it is not JSON (see below) |
 | `c.form_value('f')`, `c.form_int('n')`, `c.form_file('doc')`, `c.form_parts()` | urlencoded and multipart forms ([forms.md](./forms.md)) |
 | `c.worker_id()` | index of the worker thread |
 
@@ -33,6 +34,31 @@ and `time.Time` as RFC 3339. None and nil fields are left out; `@[json: 'name']`
 `@[omitempty]` and `@[json_null]` work as in `x.json2`. A string field marked `@[raw]` holds JSON text, as vlib
 `json` decodes into one, and is written as it is (`null` when empty): a `jsonb` column from `c.db_query` goes
 out without being decoded.
+
+### JSON of unknown shape
+
+`c.body_json()` reads a body with no struct to go into (`import viltrum.jsondoc`). The parser is strict
+RFC 8259 (no trailing commas, comments, leading zeros or lone surrogates; nesting up to 512) and allocates
+nothing once the worker's document has grown to the largest body seen. Strings without escapes stay views
+into the body, so the value is valid until the handler returns.
+
+```v
+app.post('/orders', fn (mut c viltrum.Ctx) {
+	doc := c.body_json() or {
+		c.text(400, 'invalid JSON')
+		return
+	}
+	// doc.kind(): .null .bool .int .float .string .array .object
+	// arrays: len(), at(i), swap(i, j) (false when out of range); objects: len(), key(i), value(i), get('name')
+	// scalars: as_int(), as_f64(), as_bool(), as_string()
+	c.json(200, doc)
+})
+```
+
+`c.json` writes a `jsondoc.Value` back as the document it is: integers as integers (`i64`), floats as text
+that reads back as the same double (plain decimals when they have few, else 17 significant digits; a `.0`
+when whole), members in the order they came.
+Outside a handler, `mut d := jsondoc.Doc{}` then `d.parse(bytes)` does the same. Design: [design/2.x-json-doc.md](design/2.x-json-doc.md).
 
 The framework writes `Content-Length`, `Date` (on by default) and `Server` (if `Options.server_header` is set).
 HEAD answers keep `Content-Length` and drop the body. A 405 carries `Allow` with the methods the path has.

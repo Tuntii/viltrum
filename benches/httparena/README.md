@@ -9,6 +9,7 @@ This entry runs viltrum with its default configuration (standard mode).
 |---------|----------|-------|
 | baseline, limited-conn | `GET/POST /baseline11` | `c.query_int`, `c.body_int` (Content-Length or chunked) |
 | pipelined | `GET /pipeline` | the engine batches pipelined responses into one write |
+| json | `POST /json?k=` | `c.body_json()` (viltrum's strict parser into its per-worker `jsondoc` document), every array reversed and rotated right by `k` with `swap`, written back by `c.json` |
 | json-comp | `GET /json/:count?m=` | `c.json` per request, `viltrum.gzip` middleware |
 | async | `GET /delay/:ms` | `c.after` answers from a per-worker timer; the worker is not held while the request waits |
 | connections-1m | `GET /baseline11` on 8080 | the baseline handler; nothing is tuned for the fleet (see below) |

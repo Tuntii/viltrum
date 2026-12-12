@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.0](https://github.com/Tuntii/viltrum/compare/v2.4.0...v2.5.0) (2026-12-12)
+
+### Features
+
+* **json:** c.body_json parses JSON of any shape into a per-worker document ([#194](https://github.com/Tuntii/viltrum/issues/194)) ([ac2fd1b](https://github.com/Tuntii/viltrum/commit/ac2fd1bba800168456ab8787a0c161cc13e5d67b))
+
 ## [2.4.0](https://github.com/Tuntii/viltrum/compare/v2.3.0...v2.4.0) (2026-12-09)
 
 ### Features

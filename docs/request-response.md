@@ -49,7 +49,7 @@ app.post('/orders', fn (mut c viltrum.Ctx) {
 		return
 	}
 	// doc.kind(): .null .bool .int .float .string .array .object
-	// arrays: len(), at(i), swap(i, j); objects: len(), key(i), value(i), get('name')
+	// arrays: len(), at(i), swap(i, j) (false when out of range); objects: len(), key(i), value(i), get('name')
 	// scalars: as_int(), as_f64(), as_bool(), as_string()
 	c.json(200, doc)
 })

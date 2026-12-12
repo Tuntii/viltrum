@@ -41,7 +41,7 @@ fn reverse(v jsondoc.Value, from int, to int) {
 	mut i := from
 	mut j := to - 1
 	for i < j {
-		v.swap(i, j)
+		assert v.swap(i, j)
 		i++
 		j--
 	}
@@ -104,6 +104,10 @@ fn test_doc_reorders_arrays_by_k() {
 	out.clear()
 	encode_into(mut out, root1)
 	assert out.bytestr() == '[1,4,3,2]'
+	// out of range, or not an array: nothing changes
+	assert !root1.swap(0, 4)
+	assert !root1.swap(-1, 0)
+	assert !root1.at(0).swap(0, 0)
 }
 
 const doc_seeds = [

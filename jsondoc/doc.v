@@ -731,13 +731,13 @@ pub fn (v Value) as_bool() bool {
 	return n.kind == .bool && n.num == 1
 }
 
-// swap exchanges items i and j of an array; both must be below len.
-pub fn (v Value) swap(i int, j int) {
+// swap exchanges items i and j of an array; false, changing nothing, when v is not an
+// array or i or j is not below its len. It returns a value so that callers can write it
+// `_ = v.swap(i, j)`, which V -prod does not pin v around (see jsonenc.encode_into).
+pub fn (v Value) swap(i int, j int) bool {
 	n := v.node()
-	$if viltrum_debug ? {
-		if n.kind != .array || i < 0 || j < 0 || i >= int(n.n) || j >= int(n.n) {
-			panic('jsondoc: swap(${i}, ${j}) on a ${n.kind} of ${n.n}') // cold: debug builds only
-		}
+	if n.kind != .array || i < 0 || j < 0 || i >= int(n.n) || j >= int(n.n) {
+		return false
 	}
 	unsafe {
 		mut k := &u32(v.doc.kids.data) + n.off
@@ -745,4 +745,5 @@ pub fn (v Value) swap(i int, j int) {
 		k[i] = k[j]
 		k[j] = t
 	}
+	return true
 }

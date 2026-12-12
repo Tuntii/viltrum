@@ -269,7 +269,7 @@ fn reverse(v jsondoc.Value, from int, to int) bool {
 	mut i := from
 	mut j := to - 1
 	for i < j {
-		v.swap(i, j)
+		_ = v.swap(i, j)
 		i++
 		j--
 	}

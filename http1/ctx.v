@@ -1,6 +1,7 @@
 module http1
 
 import viltrum.jsonenc
+import viltrum.jsondoc
 import viltrum.driver
 
 pub type Handler = fn (mut c Ctx)
@@ -104,10 +105,11 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
-	qbuf   []u8   // percent-decoded query values
-	cbuf   []u8   // decoded chunked bodies
-	jbuf   []u8   // JSON bodies and captured bodies
-	ws_acc [28]u8 // Sec-WebSocket-Accept until the 101 is written
+	qbuf   []u8        // percent-decoded query values
+	cbuf   []u8        // decoded chunked bodies
+	jbuf   []u8        // JSON bodies and captured bodies
+	jdoc   jsondoc.Doc // the body body_json parsed
+	ws_acc [28]u8      // Sec-WebSocket-Accept until the 101 is written
 	// trailer fields (set_trailer), sent after the body on HTTP/2
 	trailers  [4]HeaderPair
 	ntrailers int
@@ -318,6 +320,12 @@ pub fn (c &Context) body_int() ?i64 {
 		return none
 	}
 	return parse_i64(unsafe { tos(&u8(b.data), b.len) })
+}
+
+// body_json parses the body into the worker's JSON document (viltrum.jsondoc); none when
+// it is not JSON. The value is valid until the handler returns, as the body is.
+pub fn (mut c Context) body_json() ?jsondoc.Value {
+	return c.jdoc.parse(c.body_bytes)
 }
 
 // worker_id is the index of the worker serving this request (0 .. workers-1), for

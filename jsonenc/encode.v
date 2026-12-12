@@ -2,6 +2,7 @@ module jsonenc
 
 import math
 import time
+import viltrum.jsondoc
 
 // encode_into appends the JSON encoding of val to out without allocating and returns
 // the number of bytes appended. It is generated per type at compile time, so there is
@@ -105,6 +106,8 @@ fn encode[T](mut out []u8, val T) bool {
 	} $else $if T.unaliased_typ is time.Time {
 		// As vlib json does. Walking its fields fails on V master, where Time holds a &Location.
 		_ = write_string(mut out, time.Time(val).format_rfc3339())
+	} $else $if T.unaliased_typ is jsondoc.Value {
+		_ = write_doc(mut out, jsondoc.Value(val))
 	} $else $if T.unaliased_typ is $struct {
 		_ = put(mut out, `{`)
 		_ = fields(mut out, val, true)
@@ -113,6 +116,112 @@ fn encode[T](mut out []u8, val T) bool {
 		$compile_error('viltrum.jsonenc: unsupported type')
 	}
 	return true
+}
+
+// write_doc writes a parsed document's value as it is. A float keeps a fraction or an
+// exponent, so it does not read back as an int.
+fn write_doc(mut out []u8, v jsondoc.Value) bool {
+	match v.kind() {
+		.null {
+			_ = push(mut out, 'null')
+		}
+		.bool {
+			if v.as_bool() {
+				_ = push(mut out, 'true')
+			} else {
+				_ = push(mut out, 'false')
+			}
+		}
+		.int {
+			_ = write_i64(mut out, v.as_int())
+		}
+		.float {
+			_ = write_doc_float(mut out, v.as_f64())
+		}
+		.string {
+			_ = write_string(mut out, v.as_string())
+		}
+		.array {
+			_ = put(mut out, `[`)
+			for i in 0 .. v.len() {
+				if i > 0 {
+					_ = put(mut out, `,`)
+				}
+				_ = write_doc(mut out, v.at(i))
+			}
+			_ = put(mut out, `]`)
+		}
+		.object {
+			_ = put(mut out, `{`)
+			for i in 0 .. v.len() {
+				if i > 0 {
+					_ = put(mut out, `,`)
+				}
+				_ = write_string(mut out, v.key(i))
+				_ = put(mut out, `:`)
+				_ = write_doc(mut out, v.value(i))
+			}
+			_ = put(mut out, `}`)
+		}
+	}
+
+	return true
+}
+
+const pow10_f64 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
+	1e15, 1e16, 1e17]!
+const pow10_u64 = [u64(1), 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
+	10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000,
+	10000000000000000, 100000000000000000]!
+
+// write_doc_float writes a document's float as plain decimals when it has few: the first
+// p for which f * 10^p is a whole number x below 2^53 with x / 10^p == f, where both are
+// exact doubles, so the text reads back as f (its reader rounds x / 10^p correctly too).
+// That takes no printf for the fractions JSON bodies carry. Others are written with 17
+// significant digits. Either way the text keeps a fraction or an exponent: it reads
+// back as a float, not an int.
+@[direct_array_access]
+fn write_doc_float(mut out []u8, f f64) bool {
+	a := math.abs(f)
+	for p in 0 .. pow10_f64.len {
+		x := a * pow10_f64[p]
+		if x >= 9007199254740992.0 {
+			break
+		}
+		if x == math.floor(x) && x / pow10_f64[p] == a {
+			if math.signbit(f) {
+				_ = put(mut out, `-`)
+			}
+			n := u64(x)
+			_ = write_u64(mut out, n / pow10_u64[p])
+			_ = put(mut out, `.`)
+			if p == 0 {
+				return put(mut out, `0`)
+			}
+			frac := n % pow10_u64[p]
+			mut q := p - 1
+			for q > 0 && frac < pow10_u64[q] {
+				_ = put(mut out, `0`)
+				q--
+			}
+			return write_u64(mut out, frac)
+		}
+	}
+	if math.is_nan(f) || math.is_inf(f, 0) {
+		return push(mut out, 'null')
+	}
+	// 17 significant digits always read back as the same double: not always the
+	// shortest text, but one printf instead of write_float's search with strtod
+	mut tmp := [32]u8{}
+	start := out.len
+	_ = put_many(mut out, &tmp[0], unsafe { C.snprintf(&char(&tmp[0]), 32, c'%.17g', f) })
+	for i in start .. out.len {
+		c := out[i]
+		if c == `.` || c == `e` || c == `n` {
+			return true
+		}
+	}
+	return push(mut out, '.0')
 }
 
 // encode_variant writes a sum type's value; a struct gets a `"_type"` member naming

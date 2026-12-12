@@ -13,6 +13,7 @@ non-goals before proposing a feature; each feature gets a design note in `docs/d
 | `http2/` | HPACK, Huffman, frames |
 | `engine/` | the event loop (`worker_linux.c.v`), request processing, HTTP/2, TLS, the client; crypto in `*.h` |
 | `router/`, `jsonenc/`, `protobuf/` | the router, the compile-time JSON and protobuf encoders |
+| `jsondoc/` | the strict JSON parser into a flat document, for bodies of unknown shape (`c.body_json`) |
 | `tests/` | app-level tests; unit tests sit beside their source as `*_test.v` |
 | `benches/fast/` | the instruction-count measurement the PR perf gate uses |
 

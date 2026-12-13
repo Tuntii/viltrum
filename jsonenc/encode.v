@@ -460,25 +460,31 @@ fn push(mut out []u8, s string) bool {
 	return put_many(mut out, s.str, s.len)
 }
 
-// key writes a struct field's separator and `"name":` behind one capacity check.
+// key writes a struct field's separator and `"name":` behind one capacity check. Kept
+// this small so it inlines into every field: as one function with the slow path, its
+// call and register saves cost more than the bytes it writes.
+@[inline]
 fn key(mut out []u8, name string, first bool) bool {
-	n := name.len + 4
-	if room(out, n) {
-		unsafe {
-			mut p := &u8(out.data) + out.len
-			mut k := 0
-			if !first {
-				p[0] = `,`
-				k = 1
-			}
-			p[k] = `"`
-			C.memcpy(p + k + 1, name.str, name.len)
-			p[k + 1 + name.len] = `"`
-			p[k + 2 + name.len] = `:`
-			out.len += k + 3 + name.len
-		}
-		return true
+	if !room(out, name.len + 4) {
+		return key_slow(mut out, name, first)
 	}
+	unsafe {
+		mut p := &u8(out.data) + out.len
+		if !first {
+			*p = `,`
+			p++
+		}
+		*p = `"`
+		C.memcpy(p + 1, name.str, name.len)
+		p[name.len + 1] = `"`
+		p[name.len + 2] = `:`
+		out.len = int(p + name.len + 3 - &u8(out.data))
+	}
+	return true
+}
+
+@[noinline]
+fn key_slow(mut out []u8, name string, first bool) bool {
 	if !first {
 		_ = put(mut out, `,`)
 	}

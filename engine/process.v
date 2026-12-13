@@ -404,6 +404,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 			}
 		}
 		msg := http1.view(c.rbuf, off, c.rbuf.len - off)
+		resumed := c.frame.head_end != 0
 		n := http1.frame_fast(msg, mut c.frame, mut w.ctx.head, w.opts.limits) or {
 			w.refuse(mut c, err)
 			off = c.rbuf.len
@@ -415,6 +416,13 @@ pub fn (mut w Worker) process(mut c Conn) {
 				c.frame.continue_sent = true
 			}
 			break
+		}
+		if resumed {
+			http1.parse_head(msg, c.frame.head_end, mut w.ctx.head) or {
+				w.refuse(mut c, err)
+				off = c.rbuf.len
+				break
+			}
 		}
 		w.serve(mut c, http1.view(msg, 0, n))
 		off += n

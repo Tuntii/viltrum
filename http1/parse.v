@@ -319,6 +319,8 @@ pub fn parse_head(buf []u8, head_end int, mut h Head) ! {
 				if buf[j] < `0` || buf[j] > `9` {
 					return refuse(400, 'bad content-length')
 				}
+			}
+			for j in vs .. ve {
 				cl = cl * 10 + int(buf[j] - `0`)
 				if cl > 1 << 30 {
 					return refuse(413, 'content-length too large')
@@ -527,9 +529,16 @@ fn parse_request_line(buf []u8, limit int, mut h Head) !int {
 		ver := str_view(buf, sp2 + 1, le - sp2 - 1)
 		if ver.len == 8 && ver.starts_with('HTTP/') && ver[5].is_digit() && ver[6] == `.`
 			&& ver[7].is_digit() {
-			return refuse(505, 'http version not supported')
+			if ver[5] == `1` {
+				// RFC 9110 2.5: 1.x served as 1.1
+				h.minor = 1
+				vok = true
+			} else {
+				return refuse(505, 'http version not supported')
+			}
+		} else {
+			return refuse(400, 'bad version')
 		}
-		return refuse(400, 'bad version')
 	}
 	ts := sp1 + 1
 	h.target = Span{
@@ -845,6 +854,8 @@ pub fn parse_head_fast(buf []u8, mut h Head) !int {
 					if buf[j] < `0` || buf[j] > `9` {
 						return refuse(400, 'bad content-length')
 					}
+				}
+				for j in vs .. ve {
 					cl = cl * 10 + int(buf[j] - `0`)
 					if cl > 1 << 30 {
 						return refuse(413, 'content-length too large')

@@ -242,3 +242,44 @@ fn test_dx_helpers_and_allow_on_405() {
 		assert r5.contains('\r\nAllow: HEAD, OPTIONS\r\n'), 'global=${global}'
 	}
 }
+
+struct NewNote {
+	title string
+	tags  []string
+}
+
+struct NoteQuery {
+	page int
+	q    string
+}
+
+struct NotePath {
+	id i64
+}
+
+// read_json, read_query and read_params through viltrum.Ctx and the router: generic
+// methods through the alias (see json_msg)
+fn add_note(mut c viltrum.Ctx) {
+	mut path := NotePath{}
+	c.read_params(mut path) or { return }
+	mut q := NoteQuery{}
+	c.read_query(mut q) or { return }
+	mut n := NewNote{}
+	c.read_json(mut n) or { return }
+	c.text(201, '${path.id}|${q.page}|${q.q}|${n.title}|${n.tags}')
+}
+
+fn test_typed_reads_through_the_app() {
+	mut a := viltrum.new()
+	a.post('/boards/:id/notes', add_note)
+	body := '{"title":"buy milk","tags":["home"]}'
+	r :=
+		a.handle_raw('POST /boards/9/notes?page=2&q=a+b HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ${body.len}\r\n\r\n${body}')!
+	assert r.starts_with('HTTP/1.1 201 ') && r.ends_with("\r\n\r\n9|2|a b|buy milk|['home']")
+	bad := '{"title":["x"]}'
+	r2 :=
+		a.handle_raw('POST /boards/9/notes HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ${bad.len}\r\n\r\n${bad}')!
+	assert r2.starts_with('HTTP/1.1 400 ') && r2.ends_with('title: expected a string, got array')
+	r3 := a.handle_raw('POST /boards/x/notes HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}')!
+	assert r3.starts_with('HTTP/1.1 400 ') && r3.ends_with('id: expected an integer')
+}

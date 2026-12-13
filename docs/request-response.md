@@ -13,11 +13,51 @@
 | `c.body()`, `c.body_text()`, `c.body_int()` | body bytes (chunked bodies arrive decoded) / the same as a string view, for decoders: `json2.decode[User](c.body_text())` (`import x.json2`; V master's json2 slices map keys out of its input, so decode `c.body().bytestr()` when a decoded map outlives the handler) |
 | `c.body_json()` | the body parsed as JSON of any shape into the worker's `jsondoc.Value`, none when it is not JSON (see below) |
 | `c.form_value('f')`, `c.form_int('n')`, `c.form_file('doc')`, `c.form_parts()` | urlencoded and multipart forms ([forms.md](./forms.md)) |
+| `c.read_json(mut v)`, `c.read_query(mut v)`, `c.read_form(mut v)`, `c.read_params(mut v)` | fill a struct from the request, or answer 400 naming the field that did not fit (see below) |
 | `c.worker_id()` | index of the worker thread |
 
 Every string and slice above is a view into connection buffers, valid until the handler returns. Clone what
 you keep. Build with `-d viltrum_debug` to overwrite request bytes after each request, so a kept view shows up
 as garbage in tests.
+
+### Typed input
+
+The `read_*` calls fill a struct from the request in one line. When the request does not fit they answer 400
+with what was wrong, such as `tags[1]: expected a string, got int`, and return the error, so the handler only
+returns. Fields the request leaves out keep what the struct had: set defaults where you make it.
+
+```v
+struct NewIssue {
+	title string
+	tags  []string
+	prio  u8 = 3
+}
+
+struct IssuePath {
+	board i64
+}
+
+app.post('/boards/:board/issues', fn (mut c viltrum.Ctx) {
+	mut path := IssuePath{}
+	c.read_params(mut path) or { return }
+	mut issue := NewIssue{}
+	c.read_json(mut issue) or { return }
+	c.json(201, issue)
+})
+```
+
+| Call | Reads |
+|------|-------|
+| `c.read_json(mut v)` | the JSON body: fields by name or `@[json: 'name']` (`@[skip]` leaves one alone), nested structs, arrays; unknown members ignored, `null` leaves a field as it was |
+| `c.read_query(mut v)` | the query string, each field from the parameter of its name |
+| `c.read_form(mut v)` | a urlencoded or multipart form body, the same way |
+| `c.read_params(mut v)` | the route's `:params`, the same way |
+
+Query, form and params fill strings, bools (`true`, `false`, `1`, `0`, `on`, `off`), integers and floats.
+Integers are checked against the field's type: `300` for a `u8` is a 400, not a wrapped number. Strings are
+copied, so the struct is safe to keep after the handler returns. These calls allocate, unlike the views above;
+a route that does not call them pays nothing. They take the struct as an argument because V master does not
+resolve `c.read_json[T]()` through the `viltrum.Ctx` alias.
 
 ## Response
 

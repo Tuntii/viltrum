@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.5](https://github.com/Tuntii/viltrum/compare/v2.5.4...v2.5.5) (2026-12-13)
+
+### Performance Improvements
+
+* **engine:** 1 ns timer slack so deferred responses are not woken up to 50 us late ([#197](https://github.com/Tuntii/viltrum/issues/197)) ([ba02933](https://github.com/Tuntii/viltrum/commit/ba02933ad8aad61f57b47108d23f8cc6ceb1b854))
+
 ## [2.5.4](https://github.com/Tuntii/viltrum/compare/v2.5.3...v2.5.4) (2026-12-13)
 
 ### Performance Improvements

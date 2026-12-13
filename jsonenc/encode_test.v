@@ -239,11 +239,11 @@ fn test_strings_are_escaped() {
 // found at every offset, and bytes at or just past the edges of the tests must pass.
 fn test_escapes_are_found_at_every_offset() {
 	escapes := {
-		u8(`"`): '\\"'
-		`\\`:    '\\\\'
-		`\n`:    '\\n'
-		0x01:    '\\u0001'
-		0x1f:    '\\u001f'
+		u8(`"`):  '\\"'
+		u8(`\\`): '\\\\'
+		u8(`\n`): '\\n'
+		u8(0x01): '\\u0001'
+		u8(0x1f): '\\u001f'
 	}
 	for c, want in escapes {
 		for at in 0 .. 20 {

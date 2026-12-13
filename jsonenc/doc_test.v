@@ -97,7 +97,7 @@ fn test_doc_strings_at_every_offset() {
 					'\n'
 				}) + a + want + z
 			}
-			plain := d.parse(('["' + lead + a + '"]').bytes()) or { panic(err) }
+			plain := d.parse(('["' + lead + a + '"]').bytes()) or { panic('refused plain') }
 			assert plain.at(0).as_string() == (if lead == '' {
 				''
 			} else {

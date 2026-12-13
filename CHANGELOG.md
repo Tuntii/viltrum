@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.4](https://github.com/Tuntii/viltrum/compare/v2.5.3...v2.5.4) (2026-12-13)
+
+### Performance Improvements
+
+* **jsonenc:** inline the field key's fast path ([#200](https://github.com/Tuntii/viltrum/issues/200)) ([de4cf76](https://github.com/Tuntii/viltrum/commit/de4cf7621b9dc2e170490913b75b809ed1cc54ba))
+
 ## [2.5.3](https://github.com/Tuntii/viltrum/compare/v2.5.2...v2.5.3) (2026-12-13)
 
 ### Performance Improvements

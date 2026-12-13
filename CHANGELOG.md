@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.1](https://github.com/Tuntii/viltrum/compare/v2.5.0...v2.5.1) (2026-12-13)
+
+### Performance Improvements
+
+* **http1:** SSE2 and fast-path header parsing, fused parse_head_fast ([#193](https://github.com/Tuntii/viltrum/issues/193)) ([6d66afc](https://github.com/Tuntii/viltrum/commit/6d66afc766b86f00847809cea00902850d683cac))
+
 ## [2.5.0](https://github.com/Tuntii/viltrum/compare/v2.4.0...v2.5.0) (2026-12-12)
 
 ### Features

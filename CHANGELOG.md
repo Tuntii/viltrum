@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.3](https://github.com/Tuntii/viltrum/compare/v2.5.2...v2.5.3) (2026-12-13)
+
+### Performance Improvements
+
+* **json:** scan strings for escapes eight bytes at a time ([#198](https://github.com/Tuntii/viltrum/issues/198)) ([0ec5a83](https://github.com/Tuntii/viltrum/commit/0ec5a835d22eac94c8b5a1a24ee6754a56ce2428))
+
 ## [2.5.2](https://github.com/Tuntii/viltrum/compare/v2.5.1...v2.5.2) (2026-12-13)
 
 ### Bug Fixes

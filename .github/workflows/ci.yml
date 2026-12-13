@@ -74,6 +74,10 @@ jobs:
           make -C /tmp/v
           echo /tmp/v >> "$GITHUB_PATH"
           /tmp/v/v version
+          # V ships a synced copy at vlib/viltrum (vlang/v#34097), and vlib wins over
+          # ~/.vmodules: put this checkout there so the job tests the branch, not the copy
+          rm -rf /tmp/v/vlib/viltrum
+          ln -sfn "$GITHUB_WORKSPACE" /tmp/v/vlib/viltrum
           mkdir -p ~/.vmodules
           ln -sfn "$GITHUB_WORKSPACE" ~/.vmodules/viltrum
 

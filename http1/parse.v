@@ -314,19 +314,20 @@ pub fn parse_head(buf []u8, head_end int, mut h Head) ! {
 			if ve - vs == 0 {
 				return refuse(400, 'empty content-length')
 			}
-			mut cl := 0
+			mut cl := i64(0)
 			for j in vs .. ve {
 				if buf[j] < `0` || buf[j] > `9` {
 					return refuse(400, 'bad content-length')
 				}
 			}
 			for j in vs .. ve {
-				cl = cl * 10 + int(buf[j] - `0`)
+				// i64, checked every digit: in an int, 42949672965 wraps to 5
+				cl = cl * 10 + i64(buf[j] - `0`)
 				if cl > 1 << 30 {
 					return refuse(413, 'content-length too large')
 				}
 			}
-			h.content_length = cl
+			h.content_length = int(cl)
 		} else if kind == 3 {
 			if h.chunked {
 				return refuse(400, 'duplicate transfer-encoding')
@@ -855,12 +856,16 @@ pub fn parse_head_fast(buf []u8, mut h Head) !int {
 						return refuse(400, 'bad content-length')
 					}
 				}
+				// i64, checked every digit: in an int, 42949672965 wraps to 5, and this path
+				// has no frame() in front to refuse it
+				mut big := i64(0)
 				for j in vs .. ve {
-					cl = cl * 10 + int(buf[j] - `0`)
-					if cl > 1 << 30 {
+					big = big * 10 + i64(buf[j] - `0`)
+					if big > 1 << 30 {
 						return refuse(413, 'content-length too large')
 					}
 				}
+				cl = int(big)
 			}
 			h.content_length = cl
 		} else if kind == 3 {

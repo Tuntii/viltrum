@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.2](https://github.com/Tuntii/viltrum/compare/v2.5.1...v2.5.2) (2026-12-13)
+
+### Bug Fixes
+
+* **http1:** refuse a Content-Length past 2^30 on the fast path instead of wrapping it ([#199](https://github.com/Tuntii/viltrum/issues/199)) ([9cae318](https://github.com/Tuntii/viltrum/commit/9cae3181d43d7397fcaf36d75632e7ecb3ae06a1)), closes [vlang/v#34097](https://github.com/vlang/v/issues/34097)
+
 ## [2.5.1](https://github.com/Tuntii/viltrum/compare/v2.5.0...v2.5.1) (2026-12-13)
 
 ### Performance Improvements

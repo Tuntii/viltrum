@@ -497,12 +497,26 @@ const hex_digits = '0123456789abcdef'
 fn write_string(mut out []u8, s string) bool {
 	if room(out, s.len + 2) {
 		mut clean := true
-		for i in 0 .. s.len {
-			c := s[i]
-			if c < 0x20 || c == `"` || c == `\\` {
+		mut i := 0
+		// eight bytes a turn: whether any is below 0x20, a quote or a backslash (the
+		// has-less and has-zero word tests: they can misreport which byte, never whether)
+		for i + 8 <= s.len {
+			mut w := u64(0)
+			unsafe { C.memcpy(&w, s.str + i, 8) }
+			q := w ^ 0x2222222222222222
+			b := w ^ 0x5c5c5c5c5c5c5c5c
+			if ((w - 0x2020202020202020) & ~w | (q - 0x0101010101010101) & ~q | (b - 0x0101010101010101) & ~b) & 0x8080808080808080 != 0 {
 				clean = false
 				break
 			}
+			i += 8
+		}
+		for clean && i < s.len {
+			c := s[i]
+			if c < 0x20 || c == `"` || c == `\\` {
+				clean = false
+			}
+			i++
 		}
 		if clean {
 			unsafe {

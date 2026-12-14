@@ -194,6 +194,24 @@ the same rules as `after` above.
 
 `recover`, `gzip`, `cors` and `logger` are plain `fn (mut c Ctx)` middleware. `gzip` compresses text and JSON bodies of 256 bytes or more with viltrum's own DEFLATE encoder (`http1/deflate.v`, no C library), tuned for response-sized bodies. V cannot catch panics: a panic exits the process. `recover` only turns a handler that wrote no response into 500 and closes the connection. Run the server under a supervisor (e.g. systemd `Restart=always`).
 
+`cors(origin)` allows one origin with the defaults below. `cors_with` takes the rest:
+
+```v
+app.use(viltrum.cors_with(
+	origins:     ['https://app.example', 'https://admin.example']
+	methods:     ['GET', 'POST'] // default: GET, POST, PUT, PATCH, DELETE, OPTIONS
+	headers:     ['Content-Type', 'X-Token'] // default: Content-Type, Authorization
+	credentials: true // sends Access-Control-Allow-Credentials: true
+	max_age:     600 // seconds a preflight is cached; default 86400
+))
+```
+
+With one origin, or `'*'` among them, that value goes in `Access-Control-Allow-Origin` on every response.
+With several, the request's `Origin` is echoed only when it is in the list, and every response carries
+`Vary: Origin` so caches keep them apart. Browsers refuse credentials with `'*'`. A preflight (`OPTIONS`
+with `Access-Control-Request-Method`) is answered 204 without running the routes; any other `OPTIONS`
+reaches them. The header values are joined once, when the middleware is built.
+
 ### Passing values to handlers
 
 Middleware leaves a value for the handlers after it with `c.set_local(name, value)`; they read it with

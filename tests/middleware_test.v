@@ -61,6 +61,48 @@ fn test_cors() {
 	assert r3.starts_with('HTTP/1.1 200 ') && calls.n == 2
 }
 
+fn test_cors_with_several_origins() {
+	calls := &Calls{}
+	a := counting_app(viltrum.cors_with(
+		origins:     ['https://a.example', 'https://b.example']
+		methods:     ['GET', 'POST']
+		headers:     ['X-Token']
+		credentials: true
+		max_age:     600
+	), calls)
+	r1 := a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\nOrigin: https://b.example\r\n\r\n')!
+	assert r1.contains('Access-Control-Allow-Origin: https://b.example\r\n')
+	assert r1.contains('Vary: Origin\r\n')
+	assert r1.contains('Access-Control-Allow-Credentials: true\r\n')
+	r2 := a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\n\r\n')!
+	assert r2.starts_with('HTTP/1.1 200 ') && r2.contains('Vary: Origin\r\n')
+	assert !r2.contains('Access-Control-Allow-Origin')
+	r3 := a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\n\r\n')!
+	assert !r3.contains('Access-Control-Allow-Origin') && r3.contains('Vary: Origin\r\n')
+	r4 :=
+		a.handle_raw('OPTIONS /x HTTP/1.1\r\nHost: x\r\nOrigin: https://a.example\r\nAccess-Control-Request-Method: POST\r\n\r\n')!
+	assert r4.starts_with('HTTP/1.1 204 ')
+	assert r4.contains('Access-Control-Allow-Origin: https://a.example\r\n')
+	assert r4.contains('Access-Control-Allow-Methods: GET, POST\r\n')
+	assert r4.contains('Access-Control-Allow-Headers: X-Token\r\n')
+	assert r4.contains('Access-Control-Max-Age: 600\r\n')
+	assert r4.contains('Access-Control-Allow-Credentials: true\r\n')
+	assert calls.n == 3
+}
+
+fn test_cors_with_defaults_and_star() {
+	calls := &Calls{}
+	a := counting_app(viltrum.cors_with(origins: ['https://a.example', '*']), calls)
+	r := a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\nOrigin: https://z.example\r\n\r\n')!
+	assert r.contains('Access-Control-Allow-Origin: *\r\n') && !r.contains('Vary')
+	assert !r.contains('Access-Control-Allow-Credentials')
+	d := counting_app(viltrum.cors_with(), calls)
+	p :=
+		d.handle_raw('OPTIONS /x HTTP/1.1\r\nHost: x\r\nAccess-Control-Request-Method: PUT\r\n\r\n')!
+	assert p.starts_with('HTTP/1.1 204 ') && p.contains('Access-Control-Allow-Origin: *\r\n')
+	assert p.contains('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n')
+}
+
 fn test_logger_leaves_the_response_alone() {
 	mut plain := viltrum.new()
 	plain.get('/ok', mw_ok)

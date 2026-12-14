@@ -12,6 +12,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 | `ws_chat` | 8084 | WebSocket rooms: `:param` and query in `on_open`, state in `s.data`, `subscribe` / `publish` across workers, publishing from another thread |
 | `sse` | 8085 | Server-Sent Events: a clock from a timer on each stream, a chat topic published from a handler, a CSV body generated as the client takes it (`on_drain`) |
 | `grpc` | 50051 | a unary gRPC service over cleartext HTTP/2 (`helloworld.Greeter/SayHello`), messages as V structs, `helloworld.proto` beside it, `handle_raw` tests |
+| `gateway` | 8090 | calling another service from a handler with `c.fetch`: `/profile/:id` asks `/users/:id` at `UPSTREAM` (default: itself) and answers with a field of the reply, 502 when the upstream does not answer |
 
 ```bash
 v run examples/features
@@ -48,4 +49,13 @@ v run examples/grpc
 cd examples/grpc && grpcurl -plaintext -d '{"name":"ada"}' -import-path . -proto helloworld.proto 127.0.0.1:50051 helloworld.Greeter/SayHello
 ```
 
-Calling another service from a handler (`c.fetch`) is in [docs/client.md](../docs/client.md); there is no example app for it yet.
+```bash
+v run examples/gateway
+curl -s http://127.0.0.1:8090/users/1     # {"id":1,"name":"ada"}
+curl -s http://127.0.0.1:8090/profile/1   # ada, fetched from /users/1
+curl -i http://127.0.0.1:8090/profile/3   # 404 from the upstream, passed on
+UPSTREAM=http://127.0.0.1:9 v run examples/gateway   # nothing listens on port 9
+curl -i http://127.0.0.1:8090/profile/1   # 502 users service: connect
+```
+
+Calling another service from a handler (`c.fetch`) is in [docs/client.md](../docs/client.md); `gateway` runs it.

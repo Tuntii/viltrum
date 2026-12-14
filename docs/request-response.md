@@ -48,12 +48,14 @@ app.post('/boards/:board/issues', fn (mut c viltrum.Ctx) {
 
 | Call | Reads |
 |------|-------|
-| `c.read_json(mut v)` | the JSON body: fields by name or `@[json: 'name']` (`@[skip]` leaves one alone), nested structs, arrays; unknown members ignored, `null` leaves a field as it was |
-| `c.read_query(mut v)` | the query string, each field from the parameter of its name |
+| `c.read_json(mut v)` | the JSON body, as `c.json` writes it: fields by name or `@[json: 'name']` (`@[skip]` leaves one alone, `@[required]` makes a missing member a 400), embedded and nested structs, arrays, maps with string or integer keys, options (`null` is none), enums by name or number, sum types (an object by its `"_type"`), `time.Time` as RFC 3339; unknown members ignored, `null` leaves other fields as they were |
+| `c.read_query(mut v)` | the query string, each field from the parameter of its name; an array field takes every value of a repeated parameter (`?tag=a&tag=b`) |
 | `c.read_form(mut v)` | a urlencoded or multipart form body, the same way |
 | `c.read_params(mut v)` | the route's `:params`, the same way |
 
-Query, form and params fill strings, bools (`true`, `false`, `1`, `0`, `on`, `off`), integers and floats.
+Query, form and params fill strings, bools (`true`, `false`, `1`, `0`, `on`, `off`), integers, floats, enums by
+name, `time.Time` (RFC 3339), aliases and options of these (none when absent), and arrays of them. They do not
+fill nested structs: urlencoded pairs have no standard way to nest.
 Integers are checked against the field's type: `300` for a `u8` is a 400, not a wrapped number. Strings are
 copied, so the struct is safe to keep after the handler returns. These calls allocate, unlike the views above;
 a route that does not call them pays nothing. They take the struct as an argument because V master does not

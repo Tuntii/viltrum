@@ -1,5 +1,7 @@
 module http1
 
+import time
+
 struct NewIssue {
 	title string
 	tags  []string
@@ -119,4 +121,68 @@ fn test_read_strings_outlive_the_request() {
 		c.buf[i] = `x`
 	}
 	assert got.title == 'keep me'
+}
+
+enum Sort {
+	newest
+	top_rated
+}
+
+type Page = int
+
+struct ListQuery {
+	tag   []string
+	ids   []u16
+	sort  Sort
+	page  Page
+	limit ?int
+	after ?time.Time
+	q     ?string
+}
+
+fn test_read_query_lists_options_enums() {
+	mut c :=
+		test_ctx('GET /i?tag=a&ids=3&tag=b+c&ids=4&sort=top_rated&page=2&after=2026-12-14T10:00:00Z HTTP/1.1\r\nHost: h\r\n\r\n')!
+	mut got := ListQuery{}
+	c.read_query(mut got)!
+	assert got.tag == ['a', 'b c']
+	assert got.ids == [u16(3), 4]
+	assert got.sort == .top_rated
+	assert got.page == 2
+	assert got.after?.unix() == 1797242400
+	if _ := got.limit {
+		assert false, 'an absent parameter leaves an option none'
+	}
+	for q, want in {
+		'ids=1&ids=x':  'ids[1]: expected an integer'
+		'ids=70000':    'ids[0]: integer out of range'
+		'sort=oldest':  'sort: unknown value "oldest"'
+		'limit=many':   'limit: expected an integer'
+		'after=monday': 'after: expected an RFC 3339 time'
+	} {
+		mut b := test_ctx('GET /i?${q} HTTP/1.1\r\nHost: h\r\n\r\n')!
+		mut bad := ListQuery{}
+		if _ := b.read_query(mut bad) {
+			assert false, '${q} read as ${bad}'
+		} else {
+			assert err.msg() == want
+		}
+	}
+}
+
+fn test_read_form_lists() {
+	// urlencoded and multipart both give every value of a repeated field
+	body := 'tag=x&q=hi&tag=y'
+	mut c :=
+		test_ctx('POST /i HTTP/1.1\r\nHost: h\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.len}\r\n\r\n${body}')!
+	mut got := ListQuery{}
+	c.read_form(mut got)!
+	assert got.tag == ['x', 'y']
+	assert got.q? == 'hi'
+	mp := '--b\r\nContent-Disposition: form-data; name="tag"\r\n\r\nm1\r\n--b\r\nContent-Disposition: form-data; name="tag"\r\n\r\nm2\r\n--b--\r\n'
+	mut m :=
+		test_ctx('POST /i HTTP/1.1\r\nHost: h\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: ${mp.len}\r\n\r\n${mp}')!
+	mut mg := ListQuery{}
+	m.read_form(mut mg)!
+	assert mg.tag == ['m1', 'm2']
 }

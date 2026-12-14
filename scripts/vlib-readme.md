@@ -57,12 +57,25 @@ struct User {
 	name string
 }
 
+struct NewUser {
+	name string
+}
+
 fn main() {
 	mut app := viltrum.new()
 	app.get('/users/:id', fn (mut c viltrum.Ctx) {
 		c.json(200, User{
 			id:   int(c.param_int('id') or { 0 })
 			name: 'ada'
+		})
+	})
+	// read_json fills a struct from the body, or answers 400 naming the bad field
+	app.post('/users', fn (mut c viltrum.Ctx) {
+		mut u := NewUser{}
+		c.read_json(mut u) or { return }
+		c.json(201, User{
+			id:   1
+			name: u.name
 		})
 	})
 	app.listen('127.0.0.1:8080') or { panic(err) }

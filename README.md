@@ -135,6 +135,7 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 | Streaming and SSE | `c.stream`, `c.sse`: bodies written from timers, from any thread, or as the client reads them (`on_drain`); many streams per HTTP/2 connection ([Streaming](docs/streaming.md)) |
 | Static files | `app.static_files`, `c.file`: ETag, Last-Modified, 304, byte ranges, precompressed `.br`/`.gz`, `sendfile` ([Static files](docs/files.md)) |
 | Forms | `c.form_value`, `c.form_file`, `c.form_parts`: urlencoded and multipart, parsed in place ([Forms](docs/forms.md)) |
+| Typed input | `c.read_json(mut v)`, `c.read_query`, `c.read_form`, `c.read_params`: fill a struct, or answer 400 naming the field that did not fit ([Typed input](docs/request-response.md#typed-input)) |
 | Deferred responses | `c.after(ms, cb, arg)`: answer later from a per-worker timer without holding a thread |
 | HTTP client | `c.fetch(upstream, method, target, cb, arg)`: call another HTTP service from a handler without holding the worker; keep-alive pools per worker, no allocation per fetch ([Client](docs/client.md)) |
 | Postgres | `app.postgres`, `app.prepare`, `c.db_query(stmt, cb, arg)`: the protocol on the workers, no libpq; queries pipelined on a few connections per worker, bound parameters, rows read in place ([Postgres](docs/postgres.md)) |

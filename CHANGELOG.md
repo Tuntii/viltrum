@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.0](https://github.com/Tuntii/viltrum/compare/v2.6.0...v2.7.0) (2026-12-14)
+
+### Features
+
+* c.set_local and c.local pass values from middleware to handlers ([#203](https://github.com/Tuntii/viltrum/issues/203)) ([618e456](https://github.com/Tuntii/viltrum/commit/618e456a5ee62c49db60c5d79b8de1f9ffde3d11))
+
 ## [2.6.0](https://github.com/Tuntii/viltrum/compare/v2.5.5...v2.6.0) (2026-12-14)
 
 ### Features

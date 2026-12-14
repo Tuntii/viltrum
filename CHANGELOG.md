@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.9.0](https://github.com/Tuntii/viltrum/compare/v2.8.0...v2.9.0) (2026-12-14)
+
+### Features
+
+* request_id middleware reuses or generates X-Request-Id ([#209](https://github.com/Tuntii/viltrum/issues/209)) ([c63a630](https://github.com/Tuntii/viltrum/commit/c63a630f8cb3d2d1e6c1d21bec68e3f0f24beba4))
+
 ## [2.8.0](https://github.com/Tuntii/viltrum/compare/v2.7.0...v2.8.0) (2026-12-14)
 
 ### Features

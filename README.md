@@ -12,10 +12,13 @@
   Its own HTTP/1.1, HTTP/2, HTTP/3, WebSocket and TLS 1.3 engine. One epoll worker per CPU. No allocation per request.
 </p>
 
+> viltrum is part of V's standard library as [vlib/viltrum](https://github.com/vlang/v/tree/master/vlib/viltrum) since December 13, 2026 ([vlang/v#34097](https://github.com/vlang/v/pull/34097)). On a recent V, `import viltrum` works without installing anything.
+
 <p align="center">
   <a href="https://github.com/Tuntii/viltrum/actions/workflows/ci.yml"><img src="https://github.com/Tuntii/viltrum/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/Tuntii/viltrum/releases"><img src="https://img.shields.io/github/v/release/Tuntii/viltrum" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Tuntii/viltrum" alt="MIT license"></a>
+  <a href="https://github.com/vlang/v/tree/master/vlib/viltrum"><img src="https://img.shields.io/badge/vlib-viltrum-5d87ff" alt="in vlib"></a>
   <a href="https://http-arena.com/frameworks/viltrum/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/viltrum/h1.json" alt="HttpArena HTTP/1.1"></a>
   <a href="https://http-arena.com/frameworks/viltrum/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/viltrum/h2.json" alt="HttpArena HTTP/2"></a>
   <a href="https://http-arena.com/frameworks/viltrum/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/viltrum/ws.json" alt="HttpArena WebSocket"></a>
@@ -45,6 +48,8 @@ request allocates a single byte.
 </p>
 
 ## Quick start
+
+On V master, `import viltrum` is enough and nothing needs installing. On V 0.5.2:
 
 ```bash
 v install Tuntii.Viltrum

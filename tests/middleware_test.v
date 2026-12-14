@@ -103,6 +103,36 @@ fn test_cors_with_defaults_and_star() {
 	assert p.contains('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n')
 }
 
+fn rid_of(r string) string {
+	i := r.index('X-Request-Id: ') or { return '' }
+	j := r.index_after('\r\n', i) or { return '' }
+	return r[i + 14..j]
+}
+
+fn test_request_id() {
+	calls := &Calls{}
+	a := counting_app(viltrum.request_id, calls)
+	r1 := a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id: abc-123_~!\r\n\r\n')!
+	assert r1.starts_with('HTTP/1.1 200 ') && rid_of(r1) == 'abc-123_~!'
+	long := 'a'.repeat(128)
+	assert rid_of(a.handle_raw('GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id: ${long}\r\n\r\n')!) == long
+	mut seen := map[string]bool{}
+	for req in ['GET /x HTTP/1.1\r\nHost: x\r\n\r\n',
+		'GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id: ${long}a\r\n\r\n',
+		'GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id: has space\r\n\r\n',
+		'GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id: caf\xc3\xa9\r\n\r\n',
+		'GET /x HTTP/1.1\r\nHost: x\r\nX-Request-Id:\r\n\r\n', 'GET /x HTTP/1.1\r\nHost: x\r\n\r\n'] {
+		id := rid_of(a.handle_raw(req)!)
+		assert id.len == 33 && id[16] == `-`, req
+		for b in id {
+			assert (b >= `0` && b <= `9`) || (b >= `a` && b <= `f`) || b == `-`
+		}
+		assert id !in seen
+		seen[id] = true
+	}
+	assert calls.n == 8
+}
+
 fn test_logger_leaves_the_response_alone() {
 	mut plain := viltrum.new()
 	plain.get('/ok', mw_ok)

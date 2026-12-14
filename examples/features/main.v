@@ -16,6 +16,7 @@ const upload_form = '<form method="post" enctype="multipart/form-data">
 fn main() {
 	mut app := viltrum.new()
 	app.use(viltrum.logger)
+	app.use(viltrum.request_id)
 	app.use(viltrum.cors('*'))
 	app.get('/', fn (mut c viltrum.Ctx) {
 		c.text(200, 'try /search?q=caf%C3%A9, /api/ping, /big, /static/, /upload\n')

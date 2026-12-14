@@ -1,5 +1,7 @@
 module viltrum
 
+import rand
+import sync.stdatomic
 import time
 import viltrum.http1
 
@@ -80,6 +82,57 @@ pub fn cors_with(opts CorsOptions) Handler {
 			}
 		}
 		c.next()
+	}
+}
+
+// a random prefix per process keeps generated ids apart across restarts and instances
+const rid_prefix = rand.u64()
+const rid_count = stdatomic.new_atomic(u64(0))
+const hex_digits = '0123456789abcdef'
+
+// request_id echoes the request's X-Request-Id in the response when it is 1 to 128
+// printable ASCII characters (0x21..0x7e); otherwise it generates one: a per-process
+// random prefix and a counter, 16 hex digits each ("5f1c...-000000000000002a").
+// Echoing allocates nothing (the value is a view into the request); a generated id
+// allocates one 33-byte string and bumps one counter shared by all workers.
+pub fn request_id(mut c Ctx) {
+	if id := c.header('X-Request-Id') {
+		if valid_request_id(id) {
+			c.set_header('X-Request-Id', id)
+			c.next()
+			return
+		}
+	}
+	mut count := unsafe { rid_count }
+	n := count.add(1)
+	p := unsafe { malloc_noscan(33) }
+	put_hex(p, rid_prefix)
+	unsafe {
+		p[16] = `-`
+	}
+	put_hex(unsafe { p + 17 }, n)
+	c.set_header('X-Request-Id', unsafe { tos(p, 33) })
+	c.next()
+}
+
+fn valid_request_id(id string) bool {
+	if id.len == 0 || id.len > 128 {
+		return false
+	}
+	for b in id {
+		if b < 0x21 || b > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// put_hex writes v as 16 lowercase hex digits at p.
+fn put_hex(p &u8, v u64) {
+	for k in 0 .. 16 {
+		unsafe {
+			p[k] = hex_digits[int((v >> (60 - 4 * k)) & 0xf)]
+		}
 	}
 }
 

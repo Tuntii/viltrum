@@ -6,7 +6,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 |---------|------|-------|
 | `hello` | 8080 | text responses, a `:param` |
 | `rest` | 8081 | JSON in and out, shared state behind a mutex (handlers run on every worker thread) |
-| `features` | 8082 | global middleware (logger, cors), groups, decoded query params, gzip, `worker_id`, static files (`/static/`), a form with a file upload (`/upload`) |
+| `features` | 8082 | global middleware (logger, request_id, cors), groups, decoded query params, gzip, `worker_id`, static files (`/static/`), a form with a file upload (`/upload`) |
 | `todo_api` | 8086 | CRUD JSON API, grouped routes, status codes, mutex-protected in-memory state, `handle_raw` tests |
 | `https` | 8080, 8443 | cleartext and HTTPS listeners on the same workers (`bash scripts/dev-cert.sh` first) |
 | `ws_chat` | 8084 | WebSocket rooms: `:param` and query in `on_open`, state in `s.data`, `subscribe` / `publish` across workers, publishing from another thread |

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head><title>{{title}}</title></head>
+<body>
+<h1>{{title}}</h1>
+<ul>
+{{#items}}
+<li><a href="/items/{{id}}">{{name}}</a>: {{price}} EUR</li>
+{{/items}}
+</ul>
+{{^items}}<p>Nothing yet.</p>{{/items}}
+</body>
+</html>

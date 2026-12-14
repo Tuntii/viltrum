@@ -192,7 +192,7 @@ the same rules as `after` above.
 
 ## Middleware
 
-`recover`, `gzip`, `cors` and `logger` are plain `fn (mut c Ctx)` middleware. `gzip` compresses text and JSON bodies of 256 bytes or more with viltrum's own DEFLATE encoder (`http1/deflate.v`, no C library), tuned for response-sized bodies. V cannot catch panics: a panic exits the process. `recover` only turns a handler that wrote no response into 500 and closes the connection. Run the server under a supervisor (e.g. systemd `Restart=always`).
+`recover`, `gzip`, `request_id`, `cors` and `logger` are plain `fn (mut c Ctx)` middleware. `gzip` compresses text and JSON bodies of 256 bytes or more with viltrum's own DEFLATE encoder (`http1/deflate.v`, no C library), tuned for response-sized bodies. V cannot catch panics: a panic exits the process. `recover` only turns a handler that wrote no response into 500 and closes the connection. Run the server under a supervisor (e.g. systemd `Restart=always`).
 
 `cors(origin)` allows one origin with the defaults below. `cors_with` takes the rest:
 
@@ -212,6 +212,9 @@ With several, the request's `Origin` is echoed only when it is in the list, and 
 with `Access-Control-Request-Method`) is answered 204 without running the routes; any other `OPTIONS`
 reaches them. The header values are joined once, when the middleware is built.
 
+`request_id` puts an `X-Request-Id` on every response. A request that brings one of 1 to 128 printable ASCII
+characters (0x21 to 0x7e) gets it back; any other gets a new id, a random per-process prefix and a counter
+(`5f1c0e9a2b7d4c31-000000000000002a`). Echoing allocates nothing; a new id allocates one 33-byte string.
 ### Passing values to handlers
 
 Middleware leaves a value for the handlers after it with `c.set_local(name, value)`; they read it with

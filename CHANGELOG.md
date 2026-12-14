@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.8.0](https://github.com/Tuntii/viltrum/compare/v2.7.0...v2.8.0) (2026-12-14)
+
+### Features
+
+* cors_with takes methods, headers, credentials and several origins ([#206](https://github.com/Tuntii/viltrum/issues/206)) ([70dd15b](https://github.com/Tuntii/viltrum/commit/70dd15b5d21cba37115c57a70e61025a0b314c4b))
+
 ## [2.7.0](https://github.com/Tuntii/viltrum/compare/v2.6.0...v2.7.0) (2026-12-14)
 
 ### Features

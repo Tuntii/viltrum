@@ -11,6 +11,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 | `https` | 8080, 8443 | cleartext and HTTPS listeners on the same workers (`bash scripts/dev-cert.sh` first) |
 | `ws_chat` | 8084 | WebSocket rooms: `:param` and query in `on_open`, state in `s.data`, `subscribe` / `publish` across workers, publishing from another thread |
 | `sse` | 8085 | Server-Sent Events: a clock from a timer on each stream, a chat topic published from a handler, a CSV body generated as the client takes it (`on_drain`) |
+| `grpc` | 50051 | a unary gRPC service over cleartext HTTP/2 (`helloworld.Greeter/SayHello`), messages as V structs, `helloworld.proto` beside it, `handle_raw` tests |
 
 ```bash
 v run examples/features
@@ -40,6 +41,11 @@ websocat 'ws://127.0.0.1:8084/chat/lobby?name=ada'   # and a second one as someo
 v run examples/sse                      # then open http://127.0.0.1:8085/ in two tabs
 curl -N http://127.0.0.1:8085/events
 curl -s http://127.0.0.1:8085/export.csv | tail -1
+```
+
+```bash
+v run examples/grpc
+cd examples/grpc && grpcurl -plaintext -d '{"name":"ada"}' -import-path . -proto helloworld.proto 127.0.0.1:50051 helloworld.Greeter/SayHello
 ```
 
 Calling another service from a handler (`c.fetch`) is in [docs/client.md](../docs/client.md); there is no example app for it yet.

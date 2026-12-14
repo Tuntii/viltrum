@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.6.0](https://github.com/Tuntii/viltrum/compare/v2.5.5...v2.6.0) (2026-12-14)
+
+### Features
+
+* typed input with c.read_json, read_query, read_form and read_params ([#202](https://github.com/Tuntii/viltrum/issues/202)) ([a356281](https://github.com/Tuntii/viltrum/commit/a356281c045472f9b726a1f13236abe5ddbaf537))
+
 ## [2.5.5](https://github.com/Tuntii/viltrum/compare/v2.5.4...v2.5.5) (2026-12-13)
 
 ### Performance Improvements

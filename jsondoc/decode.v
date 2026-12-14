@@ -39,7 +39,9 @@ fn decode_value[T](v Value, mut out T, path string) ! {
 		if k != .string {
 			return mismatch(path, 'a string', k)
 		}
-		out = T(v.as_string().clone()) // cold: decode copies, so the value outlives the Doc
+		// a local first: V casts T(call) by taking the call's address, which clang rejects
+		s := v.as_string().clone() // cold: decode copies, so the value outlives the Doc
+		out = T(s)
 	} $else $if T.unaliased_typ is bool {
 		if k != .bool {
 			return mismatch(path, 'true or false', k)

@@ -166,7 +166,9 @@ fn scalar[T](mut out T, s string) ! {
 	} $else $if T is time.Time {
 		out = time.parse_rfc3339(s) or { return error('expected an RFC 3339 time') }
 	} $else $if T.unaliased_typ is string {
-		out = T(s.clone()) // cold: read copies, so the value outlives the request
+		// a local first: V casts T(call) by taking the call's address, which clang rejects
+		x := s.clone() // cold: read copies, so the value outlives the request
+		out = T(x)
 	} $else $if T.unaliased_typ is bool {
 		out = T(match s {
 			'true', '1', 'on' { true }

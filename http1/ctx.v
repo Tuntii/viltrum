@@ -105,14 +105,16 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
-	// values middleware leaves for the handlers after it (set_local, locals.v)
-	locals  [8]HeaderPair
+	// right after nextra: begin zeroes both in one store, so a request pays nothing
+	// for locals it does not use (the #123 gate counts instructions)
 	nlocals int
-	qbuf    []u8        // percent-decoded query values
-	cbuf    []u8        // decoded chunked bodies
-	jbuf    []u8        // JSON bodies and captured bodies
-	jdoc    jsondoc.Doc // the body body_json parsed
-	ws_acc  [28]u8      // Sec-WebSocket-Accept until the 101 is written
+	// values middleware leaves for the handlers after it (set_local, locals.v)
+	locals [8]HeaderPair
+	qbuf   []u8        // percent-decoded query values
+	cbuf   []u8        // decoded chunked bodies
+	jbuf   []u8        // JSON bodies and captured bodies
+	jdoc   jsondoc.Doc // the body body_json parsed
+	ws_acc [28]u8      // Sec-WebSocket-Accept until the 101 is written
 	// trailer fields (set_trailer), sent after the body on HTTP/2
 	trailers  [4]HeaderPair
 	ntrailers int

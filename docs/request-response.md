@@ -194,6 +194,35 @@ the same rules as `after` above.
 
 `recover`, `gzip`, `cors` and `logger` are plain `fn (mut c Ctx)` middleware. `gzip` compresses text and JSON bodies of 256 bytes or more with viltrum's own DEFLATE encoder (`http1/deflate.v`, no C library), tuned for response-sized bodies. V cannot catch panics: a panic exits the process. `recover` only turns a handler that wrote no response into 500 and closes the connection. Run the server under a supervisor (e.g. systemd `Restart=always`).
 
+### Passing values to handlers
+
+Middleware leaves a value for the handlers after it with `c.set_local(name, value)`; they read it with
+`c.local(name)`, none when nothing set it. Up to 8 names per request, kept in the worker's context, so nothing is
+allocated. The value must stay valid until the response is written, as with `set_header`. Values last for one
+request: `after` and `fetch` callbacks see none.
+
+State shared by every request, such as a configuration or a cache, needs no API: a closure captures it.
+
+```v
+fn auth(mut c viltrum.Ctx) {
+	token := c.header('authorization') or {
+		c.text(401, 'no token')
+		return
+	}
+	c.set_local('user', user_for(token) or { 'guest' })
+	c.next()
+}
+
+mut api := app.group('/api', auth)
+api.get('/me', fn (mut c viltrum.Ctx) {
+	c.text(200, c.local('user') or { '' })
+})
+cfg := Config{ greeting: 'hi' }
+app.get('/hello', fn [cfg] (mut c viltrum.Ctx) {
+	c.text(200, cfg.greeting)
+})
+```
+
 ## Handlers and `-prod`
 
 V 0.5.2 `-prod` builds (with the default Boehm GC) wrap every call statement in a walk over each local struct

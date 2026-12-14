@@ -105,6 +105,11 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
+	// right after nextra: begin zeroes both in one store, so a request pays nothing
+	// for locals it does not use (the #123 gate counts instructions)
+	nlocals int
+	// values middleware leaves for the handlers after it (set_local, locals.v)
+	locals [8]HeaderPair
 	qbuf   []u8        // percent-decoded query values
 	cbuf   []u8        // decoded chunked bodies
 	jbuf   []u8        // JSON bodies and captured bodies
@@ -166,6 +171,7 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.close_after = !c.head.keep_alive
 	c.idx = 0
 	c.nextra = 0
+	c.nlocals = 0
 	c.ntrailers = 0
 	unsafe {
 		c.qbuf.len = 0

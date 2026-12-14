@@ -105,11 +105,14 @@ pub mut:
 mut:
 	extra  [16]HeaderPair
 	nextra int
-	qbuf   []u8        // percent-decoded query values
-	cbuf   []u8        // decoded chunked bodies
-	jbuf   []u8        // JSON bodies and captured bodies
-	jdoc   jsondoc.Doc // the body body_json parsed
-	ws_acc [28]u8      // Sec-WebSocket-Accept until the 101 is written
+	// values middleware leaves for the handlers after it (set_local, locals.v)
+	locals  [8]HeaderPair
+	nlocals int
+	qbuf    []u8        // percent-decoded query values
+	cbuf    []u8        // decoded chunked bodies
+	jbuf    []u8        // JSON bodies and captured bodies
+	jdoc    jsondoc.Doc // the body body_json parsed
+	ws_acc  [28]u8      // Sec-WebSocket-Accept until the 101 is written
 	// trailer fields (set_trailer), sent after the body on HTTP/2
 	trailers  [4]HeaderPair
 	ntrailers int
@@ -166,6 +169,7 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.close_after = !c.head.keep_alive
 	c.idx = 0
 	c.nextra = 0
+	c.nlocals = 0
 	c.ntrailers = 0
 	unsafe {
 		c.qbuf.len = 0

@@ -13,6 +13,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 | `sse` | 8085 | Server-Sent Events: a clock from a timer on each stream, a chat topic published from a handler, a CSV body generated as the client takes it (`on_drain`) |
 | `grpc` | 50051 | a unary gRPC service over cleartext HTTP/2 (`helloworld.Greeter/SayHello`), messages as V structs, `helloworld.proto` beside it, `handle_raw` tests |
 | `gateway` | 8090 | calling another service from a handler with `c.fetch`: `/profile/:id` asks `/users/:id` at `UPSTREAM` (default: itself) and answers with a field of the reply, 502 when the upstream does not answer |
+| `templates` | 8087 | HTML pages from Mustache templates with `c.render`: a list (a section over an array of structs), a detail page with a `:param`, a `<script>` field that comes out escaped, `handle_raw` tests |
 
 ```bash
 v run examples/features
@@ -56,6 +57,11 @@ curl -s http://127.0.0.1:8090/profile/1   # ada, fetched from /users/1
 curl -i http://127.0.0.1:8090/profile/3   # 404 from the upstream, passed on
 UPSTREAM=http://127.0.0.1:9 v run examples/gateway   # nothing listens on port 9
 curl -i http://127.0.0.1:8090/profile/1   # 502 users service: connect
+```
+
+```bash
+v run examples/templates                # then open http://127.0.0.1:8087/
+curl -s http://127.0.0.1:8087/items/3 | grep script   # &lt;script&gt;..., escaped
 ```
 
 Calling another service from a handler (`c.fetch`) is in [docs/client.md](../docs/client.md); `gateway` runs it.

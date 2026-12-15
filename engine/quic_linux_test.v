@@ -193,6 +193,9 @@ fn test_h3_control_stream_settings() {
 
 // RFC 9001 A.4: the Retry packet and its Integrity Tag for the DCID of Appendix A.
 fn test_retry_integrity_tag() {
+	if !aesgcm_supported {
+		return
+	}
 	pkt := qhex('ff000000010008f067a5502a4262b5746f6b656e')
 	mut tag := []u8{len: 16}
 	assert C.viltrum_quic_retry_tag(quic_dcid.data, u64(quic_dcid.len), pkt.data, u64(pkt.len),

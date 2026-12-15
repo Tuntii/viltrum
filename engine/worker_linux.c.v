@@ -177,7 +177,7 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 	}
 	for ln in listeners {
 		if ln.http3 && ok {
-			mut q := new_quic(l.w)
+			mut q := new_quic(l.w, l.count, index)
 			ok = q.open(listeners, l.srvs)
 			for fd in q.fds {
 				ok = ok && l.ctl(C.EPOLL_CTL_ADD, fd, u32(C.EPOLLIN))

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.9.2](https://github.com/Tuntii/viltrum/compare/v2.9.1...v2.9.2) (2026-12-15)
+
+### Performance Improvements
+
+* **h3:** Huffman-code QPACK literals and send text/plain; charset=utf-8 as its static entry ([#215](https://github.com/Tuntii/viltrum/issues/215)) ([cde4a42](https://github.com/Tuntii/viltrum/commit/cde4a42cb3f3f50485ea218926c52cf7bd82c855))
+
 ## [2.9.1](https://github.com/Tuntii/viltrum/compare/v2.9.0...v2.9.1) (2026-12-15)
 
 ### Performance Improvements

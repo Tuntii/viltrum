@@ -135,6 +135,62 @@ fn test_stream_ack_moves_base() {
 	assert st.tx_base == 2100 && st.acked.len == 0 && st.fin_ack
 }
 
+// A response head goes out with literals while its content-type and Date entries are
+// only inserted; once the client's decoder stream acknowledges them, the same head
+// refers to them in a byte each (RFC 9204 4.5).
+fn test_h3_head_uses_acknowledged_entries() {
+	mut q := &Quic{
+		w: unsafe { nil }
+	}
+	mut c := &QuicConn{
+		qp_peer_cap:  4096
+		peer_max_uni: 3
+		ctl:          &QStream{}
+	}
+	date := 'Tue, 15 Dec 2026 10:39:29 GMT'
+	head :=
+		'HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nContent-Length: 2\r\nDate: ${date}\r\n\r\nhi'.bytes()
+	hend := head.len - 6
+	p1, n1 := q.h3_block(mut c, head, hend)
+	mut want := [u8(0), 0, 0xd9, 0x54, 1, `2`, 0x5f, 0x1d, 13]
+	want << 'text/markdown'.bytes()
+	want << [u8(0x56), 29]
+	want << date.bytes()
+	assert unsafe { p1.vbytes(n1) } == want
+	assert c.qp_ins == 2 && c.qp_krc == 0
+	mut enc := [u8(0x02), 0x3f, 0xe1, 0x1f, 0xec, 13]
+	enc << 'text/markdown'.bytes()
+	enc << [u8(0xc6), 29]
+	enc << date.bytes()
+	assert c.qenc.tx == enc
+	// an Insert Count Increment of 2, after a Section Acknowledgment for stream 4
+	assert q.h3_decoder(mut c, [u8(0x84), 0x02], 0) == 2
+	assert c.qp_krc == 2
+	p2, n2 := q.h3_block(mut c, head, hend)
+	assert unsafe { p2.vbytes(n2) } == [u8(3), 0, 0xd9, 0x54, 1, `2`, 0x81, 0x80]
+	assert c.qp_ins == 2 // nothing inserted twice
+	// a cut-short instruction waits for the rest
+	assert q.h3_decoder(mut c, [u8(0x3f)], 0) == 0
+}
+
+// The client's control stream: its SETTINGS give the table capacity, other frames are
+// skipped however they are cut up.
+fn test_h3_control_stream_settings() {
+	mut q := &Quic{
+		w: unsafe { nil }
+	}
+	mut c := &QuicConn{}
+	mut st := &QStream{}
+	// stream type 0, then an unknown frame (0x21, 3 bytes) split across two STREAM frames
+	st.rx << [u8(0x00), 0x21, 0x03, 0xaa]
+	assert q.h3_uni(mut c, 0, mut st)
+	assert c.uni_kind[0] == h3_uni_control && st.rx.len == 0 && c.uni_skip[0] == 2
+	// the rest of it, then SETTINGS: QPACK_MAX_TABLE_CAPACITY 4096, BLOCKED_STREAMS 100
+	st.rx << [u8(0xbb), 0xcc, 0x04, 0x06, 0x01, 0x50, 0x00, 0x07, 0x40, 0x64]
+	assert q.h3_uni(mut c, 0, mut st)
+	assert c.qp_peer_cap == 4096 && st.rx.len == 0
+}
+
 fn test_range_add_merges() {
 	mut a := []QRange{}
 	range_add(mut a, 10, 20)

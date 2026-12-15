@@ -44,7 +44,7 @@ streamed responses (`c.stream`, SSE) and WebSocket. Clients reach those routes o
 | Flow control | 16 MiB per connection, 1 MiB per request stream |
 | Idle timeout | 30 s |
 | Response memory | a connection stops taking new requests while 512 KiB of answers wait to be sent; they are served as the client reads |
-| QPACK | static table only (dynamic table capacity 0) |
+| QPACK | requests: static table only (we announce capacity 0). Responses: when the client allows a dynamic table, up to 4 KiB of it holds `content-type` and `Date`, and a head refers to them in one byte each once the client has acknowledged them |
 
 ## Not yet
 

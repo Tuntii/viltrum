@@ -2,6 +2,7 @@ module engine
 
 import encoding.hex
 import os
+import viltrum.http2
 
 // RFC 9001 Appendix A: the Initial packets of a client and a server whose client
 // chose the Destination Connection ID 8394c8f03e515708.
@@ -152,10 +153,9 @@ fn test_h3_head_uses_acknowledged_entries() {
 		'HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nContent-Length: 2\r\nDate: ${date}\r\n\r\nhi'.bytes()
 	hend := head.len - 6
 	p1, n1 := q.h3_block(mut c, head, hend)
-	mut want := [u8(0), 0, 0xd9, 0x54, 1, `2`, 0x5f, 0x1d, 13]
-	want << 'text/markdown'.bytes()
-	want << [u8(0x56), 29]
-	want << date.bytes()
+	mut want := [u8(0), 0, 0xd9, 0x54, 1, `2`]
+	http2.qpack_field(mut want, 'content-type', 'text/markdown')
+	http2.qpack_field(mut want, 'date', date)
 	assert unsafe { p1.vbytes(n1) } == want
 	assert c.qp_ins == 2 && c.qp_krc == 0
 	mut enc := [u8(0x02), 0x3f, 0xe1, 0x1f, 0xec, 13]

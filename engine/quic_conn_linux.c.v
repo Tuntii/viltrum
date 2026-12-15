@@ -77,6 +77,7 @@ const qf_max_data = u8(4)
 const qf_max_streams = u8(5)
 const qf_reset = u8(6) // RESET_STREAM
 const qf_ping = u8(7)
+const qf_max_sd = u8(8) // MAX_STREAM_DATA for a client unidirectional stream
 
 struct QRange {
 mut:
@@ -228,6 +229,20 @@ mut:
 	held         []&QStream // requests waiting while unsent is past quic_unsent_max
 	unsent       i64        // response bytes queued and not yet sent once
 	ctl          &QStream = unsafe { nil } // our HTTP/3 control stream
+	// QPACK (h3_linux.c.v): the dynamic table our response heads refer to, and what
+	// the client's unidirectional streams are
+	qenc        &QStream = unsafe { nil } // our encoder stream
+	qp_peer_cap u32 // the client's SETTINGS_QPACK_MAX_TABLE_CAPACITY
+	qp_cap      u32 // the capacity we set: 0 until the table is in use
+	qp_used     u32 // bytes of it the entries take
+	qp_ins      u32 // entries inserted
+	qp_krc      u32 // Known Received Count: inserts the client has acknowledged
+	qp_date_seq u32 // the date (Quic.date_seq) the newest date entry holds, 0 none
+	qp_date_abs u32
+	qp_ct       [h3_ct_max]u32 // content-type entries by Quic.cts index: absolute index + 1
+	uni_kind    [3]u8
+	uni_skip    [3]u64 // control stream bytes to drop: the rest of a frame we do not read
+	uni_due     u8     // bits: the client's unidirectional streams owed a MAX_STREAM_DATA
 	// recovery and congestion control
 	srtt      i64
 	rttvar    i64
@@ -269,6 +284,12 @@ mut:
 	now    i64
 	memo   [h3_memo_slots]H3Memo // HTTP/3 response heads (h3_linux.c.v)
 	blk    []u8
+	// content-type values seen in response heads, each a dynamic table entry per
+	// connection; the date in heads, numbered as it changes
+	cts       [h3_ct_max]string
+	ncts      int
+	date_seq  u32
+	last_date [29]u8
 	// a datagram being built: its packets are sealed together at its end
 	pk_at  [3]int
 	pk_hdr [3]int
@@ -1231,7 +1252,13 @@ fn (c &QuicConn) stream(id u64) &QStream {
 			if id >> 2 < quic_max_uni { c.uni[id >> 2] } else { unsafe { &QStream(nil) } }
 		}
 		3 {
-			if id == 3 { c.ctl } else { unsafe { &QStream(nil) } }
+			if id == 3 {
+				c.ctl
+			} else if id == 7 {
+				c.qenc
+			} else {
+				unsafe { &QStream(nil) }
+			}
 		}
 		else {
 			unsafe { &QStream(nil) }
@@ -1346,7 +1373,7 @@ fn (mut q Quic) on_stream(mut c QuicConn, t int, p &u8, n int, i int) int {
 		st = q.open_stream(mut c, id)
 		if id & 2 != 0 {
 			st.rx_max = quic_uni_window
-			st.served = true // shortcut: the client's control and QPACK streams are read and dropped
+			st.served = true // the client's control and QPACK streams: h3_uni reads them
 		} else {
 			st.tx_max = c.peer_bidi_local
 		}
@@ -1378,10 +1405,16 @@ fn (mut q Quic) on_stream(mut c QuicConn, t int, p &u8, n int, i int) int {
 		}
 	}
 	if id & 2 != 0 {
-		// discarded, but counted in order so its offsets add up
+		// read as it comes (h3_uni keeps only an instruction or frame cut short), the
+		// window moved on as it is
 		st.rx_off = reasm(mut st.rx, st.rx_off, mut st.ooo, off, unsafe { p + k }, int(l))
-		unsafe {
-			st.rx.len = 0
+		if !q.h3_uni(mut c, int(id >> 2), mut st) {
+			return -1
+		}
+		used := st.rx_off - u64(st.rx.len)
+		if st.rx_max - used < quic_uni_window / 2 {
+			st.rx_max = used + quic_uni_window
+			c.uni_due |= u8(1) << (id >> 2)
 		}
 		return end
 	}
@@ -1727,6 +1760,11 @@ fn (mut q Quic) frames_lost(mut c QuicConn, mut sp QuicSpace, pk &QSent) {
 			qf_max_streams {
 				c.max_strm_due = true
 			}
+			qf_max_sd {
+				if !isnil(c.stream(fr.id)) {
+					c.uni_due |= u8(1) << (fr.id >> 2)
+				}
+			}
 			else {}
 		}
 	}
@@ -1918,6 +1956,8 @@ fn (mut q Quic) kill(mut c QuicConn) {
 	}
 	q.give_back(c.ctl)
 	c.ctl = unsafe { nil }
+	q.give_back(c.qenc)
+	c.qenc = unsafe { nil }
 	unsafe {
 		c.sendq.len = 0
 		c.held.len = 0
@@ -2341,6 +2381,28 @@ fn (mut q Quic) put_data(mut c QuicConn, s int, p &u8, room int) int {
 		c.max_data_due = false
 		sp.frames << QFrame{
 			kind: qf_max_data
+		}
+	}
+	if c.uni_due != 0 {
+		for k in 0 .. c.uni.len {
+			if c.uni_due & (u8(1) << k) == 0 || room - n < 17 {
+				continue
+			}
+			c.uni_due &= ~(u8(1) << k)
+			st := c.uni[k]
+			if isnil(st) || st.gone {
+				continue
+			}
+			unsafe {
+				p[n] = 0x11
+			}
+			n++
+			n += qv_put(unsafe { p + n }, st.id)
+			n += qv_put(unsafe { p + n }, st.rx_max)
+			sp.frames << QFrame{
+				kind: qf_max_sd
+				id:   st.id
+			}
 		}
 	}
 	if c.max_strm_due && room - n > 9 {

@@ -149,6 +149,18 @@ pub fn qpack_decode(src []u8, mut out []u8, mut fs Fields, max_size int) int {
 	return if over { qpack_too_large } else { qpack_ok }
 }
 
+// qpack_int appends v as a QPACK prefixed integer (n prefix bits, the high bits of the
+// first byte from flags), for the encoder stream and dynamic table references.
+pub fn qpack_int(mut out []u8, flags u8, n int, v int) {
+	write_int(mut out, flags, n, v)
+}
+
+// qpack_read_int reads a prefixed integer at src[p]: its value and the position after
+// it, or -1 when it is cut short or too large.
+pub fn qpack_read_int(src []u8, p int, n int) (int, int) {
+	return read_int(src, p, n)
+}
+
 // qpack_begin starts a field section: Required Insert Count 0 and Base 0.
 pub fn qpack_begin(mut out []u8) {
 	out << u8(0)

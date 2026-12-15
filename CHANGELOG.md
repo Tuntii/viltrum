@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.9.1](https://github.com/Tuntii/viltrum/compare/v2.9.0...v2.9.1) (2026-12-15)
+
+### Performance Improvements
+
+* **h3:** QPACK dynamic table for content-type and Date in response heads ([#211](https://github.com/Tuntii/viltrum/issues/211)) ([5573b51](https://github.com/Tuntii/viltrum/commit/5573b51bde34c7413376d510056f669cb7aa6052))
+
 ## [2.9.0](https://github.com/Tuntii/viltrum/compare/v2.8.0...v2.9.0) (2026-12-14)
 
 ### Features

@@ -91,11 +91,40 @@ app.post('/orders', fn (mut c viltrum.Ctx) {
 		return
 	}
 	// doc.kind(): .null .bool .int .float .string .array .object
-	// arrays: len(), at(i), swap(i, j) (false when out of range); objects: len(), key(i), value(i), get('name')
+	// arrays: len(), at(i); objects: len(), key(i), value(i), get('name') (changing: below)
 	// scalars: as_int(), as_f64(), as_bool(), as_string()
 	c.json(200, doc)
 })
 ```
+
+A document can be changed like any JSON value. New values are made in the document the value lives in
+(`root.doc()`), and every change returns `false`, changing nothing, when it does not apply (wrong kind, index
+out of range, a value of another document, or a container put inside itself):
+
+```v
+app.post('/orders', fn (mut c viltrum.Ctx) {
+	root := c.body_json() or {
+		c.text(400, 'invalid JSON')
+		return
+	}
+	mut d := root.doc()
+	_ = root.set('status', d.new_string('accepted')) // replaces "status" (and any duplicate), or appends it
+	_ = root.delete('draft') // removes every "draft"
+	items := root.get('items') or { d.new_array() }
+	_ = items.push(d.new_int(42))
+	_ = items.insert(0, d.new_bool(true))
+	_ = items.remove(1)
+	_ = root.set('items', items)
+	c.json(200, root)
+})
+```
+
+| Make (on `Doc`) | Change objects | Change arrays |
+|-----------------|----------------|---------------|
+| `new_null()`, `new_bool(b)`, `new_int(i)`, `new_float(f)` (NaN and infinities become `null`), `new_string(s)` (copied), `new_array()`, `new_object()` | `set(name, x)`, `delete(name)` | `set_at(i, x)`, `push(x)`, `insert(i, x)` (`i` up to `len`), `remove(i)`, `swap(i, j)` |
+
+A value put in two places is shared, as a reference is. Changes need no allocation once the worker's
+document has grown to the largest one seen; the next request's parse resets them.
 
 `c.json` writes a `jsondoc.Value` back as the document it is: integers as integers (`i64`), floats as text
 that reads back as the same double (plain decimals when they have few, else 17 significant digits; a `.0`

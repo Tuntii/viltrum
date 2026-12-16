@@ -191,6 +191,36 @@ fn test_h3_control_stream_settings() {
 	assert c.qp_peer_cap == 4096 && st.rx.len == 0
 }
 
+// RFC 9001 A.4: the Retry packet and its Integrity Tag for the DCID of Appendix A.
+fn test_retry_integrity_tag() {
+	if !aesgcm_supported {
+		return
+	}
+	pkt := qhex('ff000000010008f067a5502a4262b5746f6b656e')
+	mut tag := []u8{len: 16}
+	assert C.viltrum_quic_retry_tag(quic_dcid.data, u64(quic_dcid.len), pkt.data, u64(pkt.len),
+		tag.data) == 0
+	assert tag == qhex('04a265ba2eff4d829058fb3f0f2496ba')
+}
+
+// A new connection goes to the worker with the fewest, which is counted for it at once,
+// so the next one picks another; a worker as low as any keeps it.
+fn test_target_spreads_connections() {
+	mut share := &ConnCount{
+		quic_load: [i64(2), 0, 0, 1]
+	}
+	mut q := &Quic{
+		w:     unsafe { nil }
+		share: share
+		index: 0
+	}
+	assert q.target() == 1
+	assert q.target() == 2
+	assert share.quic_load == [i64(2), 1, 1, 1]
+	q.index = 1
+	assert q.target() == 1 // as low as any
+}
+
 fn test_range_add_merges() {
 	mut a := []QRange{}
 	range_add(mut a, 10, 20)

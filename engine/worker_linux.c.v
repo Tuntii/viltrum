@@ -15,6 +15,10 @@ import viltrum.driver
 #include "@VMODROOT/engine/wait_linux.h"
 #include "@VMODROOT/engine/ring_linux.h"
 
+$if gcboehm ? {
+	#include <gc/gc.h>
+}
+
 fn C.epoll_create1(flags int) int
 fn C.prctl(option int, arg2 u64, arg3 u64, arg4 u64, arg5 u64) int
 fn C.epoll_ctl(epfd int, op int, fd int, event &C.epoll_event) int
@@ -152,6 +156,13 @@ fn run_worker(index int, lfds []int, listeners []Listener, r &router.Router, opt
 	}
 	l.w.ctx.drivers = l.drivers
 	ok = ok && l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
+	defer {
+		for mut srv in l.srvs {
+			if !isnil(srv) {
+				srv.free()
+			}
+		}
+	}
 	for i, ln in listeners {
 		mut h2c := ln.http2
 		if t := ln.tls {

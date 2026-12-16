@@ -96,8 +96,8 @@ pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 		cpu := if pin { nth_cpu(mask, i) } else { -1 }
 		threads << spawn run_worker(i, cpu, lfds[i], lns, r, opts, hub, mut stop, mut count)
 	}
-	run_worker(0, if pin { nth_cpu(mask, 0) } else { -1 }, lfds[0], lns, r, opts, hub, mut
-		stop, mut count)
+	cpu0 := if pin { nth_cpu(mask, 0) } else { -1 }
+	run_worker(0, cpu0, lfds[0], lns, r, opts, hub, mut stop, mut count)
 	if pin {
 		set_affinity(mask) // worker 0 ran on the caller's thread: give it its CPUs back
 	}

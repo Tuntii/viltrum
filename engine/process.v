@@ -551,6 +551,7 @@ fn (mut w Worker) park_names(mut c Conn) {
 	w.ctx.fd = c.fd
 	w.ctx.gen = c.gen
 	w.ctx.stream_id = 0
+	w.ctx.proto = 0
 	w.ctx.park_serial = next_serial(c.pending.serial)
 }
 

@@ -38,6 +38,16 @@ fn test_request_accessors() {
 	assert test_ctx('GET HTTP://h HTTP/1.1\r\nHost: h\r\n\r\n')!.path() == '/'
 }
 
+fn test_protocol() {
+	mut c := test_ctx('GET / HTTP/1.1\r\nHost: h\r\n\r\n')!
+	assert c.protocol() == 'HTTP/1.1'
+	assert test_ctx('GET / HTTP/1.0\r\n\r\n')!.protocol() == 'HTTP/1.0'
+	c.proto = 2 // set by the engine for HTTP/2 and HTTP/3 requests
+	assert c.protocol() == 'HTTP/2'
+	c.proto = 3
+	assert c.protocol() == 'HTTP/3'
+}
+
 fn test_params() {
 	mut c := test_ctx('GET /u/42 HTTP/1.1\r\nHost: h\r\n\r\n')!
 	c.param_names = ['id']

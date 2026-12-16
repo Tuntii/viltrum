@@ -15,6 +15,7 @@
 | `c.form_value('f')`, `c.form_int('n')`, `c.form_file('doc')`, `c.form_parts()` | urlencoded and multipart forms ([forms.md](./forms.md)) |
 | `c.read_json(mut v)`, `c.read_query(mut v)`, `c.read_form(mut v)`, `c.read_params(mut v)` | fill a struct from the request, or answer 400 naming the field that did not fit (see below) |
 | `c.worker_id()` | index of the worker thread |
+| `c.protocol()` | the HTTP version the request came over: `HTTP/1.0`, `HTTP/1.1`, `HTTP/2` or `HTTP/3` |
 
 Every string and slice above is a view into connection buffers, valid until the handler returns. Clone what
 you keep. Build with `-d viltrum_debug` to overwrite request bytes after each request, so a kept view shows up

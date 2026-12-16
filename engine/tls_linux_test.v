@@ -97,7 +97,7 @@ fn free_addr() string {
 
 // start_tls serves one listener per entry (cleartext for an empty TlsOptions) and
 // returns their addresses.
-fn start_tls(kinds []TlsOptions, opts Options) ([]string, TlsTestStop) {
+fn start_tls(kinds []TlsOptions, opts Options) ([]string, &Stop) {
 	mut addrs := []string{}
 	mut ls := []Listener{}
 	for k in kinds {
@@ -117,20 +117,9 @@ fn start_tls(kinds []TlsOptions, opts Options) ([]string, TlsTestStop) {
 	return addrs, serve_test(ls, opts)
 }
 
-struct TlsTestStop {
-mut:
-	signal &Stop
-	server thread
-}
-
-// Wait for both workers to release their TLS state before the next test.
-fn (mut t TlsTestStop) request() {
-	t.signal.request()
-	t.server.wait()
-}
-
-// serve_test starts two workers and waits for the listeners to accept connections.
-fn serve_test(ls []Listener, opts Options) TlsTestStop {
+// serve_test serves ls with the test router on two workers until the Stop it
+// returns is requested; every address takes connections when it returns.
+fn serve_test(ls []Listener, opts Options) &Stop {
 	mut stop := new_stop()
 	o := Options{
 		...opts
@@ -140,7 +129,7 @@ fn serve_test(ls []Listener, opts Options) TlsTestStop {
 		send_date:      false
 	}
 	r := make_router()
-	server := spawn fn [ls, r, o] () {
+	spawn fn [ls, r, o] () {
 		serve_listeners(ls, r, o) or { eprintln(err) }
 	}()
 	for l in ls {
@@ -155,10 +144,7 @@ fn serve_test(ls []Listener, opts Options) TlsTestStop {
 		}
 	}
 	time.sleep(50 * time.millisecond)
-	return TlsTestStop{
-		signal: stop
-		server: server
-	}
+	return stop
 }
 
 fn dial(addr string) &net.TcpConn {
@@ -207,8 +193,6 @@ fn parse_response(buf []u8) (int, string, int) {
 }
 
 // TlsReader buffers a TLS client's reads so pipelined responses can be split.
-// Keep its growing buffer visible to Boehm even on ASan's fake stack.
-@[heap]
 struct TlsReader {
 mut:
 	buf []u8
@@ -514,12 +498,16 @@ fn test_alpn_h2() {
 	assert post.output == '200000 2', post.output
 	// a stream over h2: the generated body whole and in order, then a request on the
 	// same connection
+	gen := sh('curl -sk --http2 https://${a}/gen | md5sum')
+	mut want := []u8{}
+	for _ in 0 .. 80 {
+		want << gen_piece
+	}
 	path := os.join_path(os.temp_dir(), 'viltrum-h2-gen-${os.getpid()}')
-	os.write_file_array(path, gen_piece.repeat(80)) or { panic(err) }
+	os.write_file_array(path, want) or { panic(err) }
 	defer {
 		os.rm(path) or {}
 	}
-	gen := sh('curl -sk --http2 https://${a}/gen | md5sum')
 	assert gen.output == sh('md5sum < ${path}').output
 	two :=
 		sh('curl -sk --http2 -o /dev/null -o /dev/null -w "%{num_connects}/%{http_version} " https://${a}/gen https://${a}/p/x')
@@ -545,12 +533,16 @@ fn test_stream_over_tls() {
 		stop.request()
 	}
 	a := addrs[0]
+	sum := sh('curl -sk https://${a}/gen https://${a}/gen | md5sum')
+	mut want := []u8{}
+	for _ in 0 .. 160 {
+		want << gen_piece
+	}
 	path := os.join_path(os.temp_dir(), 'viltrum-tls-gen-${os.getpid()}')
-	os.write_file_array(path, gen_piece.repeat(160)) or { panic(err) }
+	os.write_file_array(path, want) or { panic(err) }
 	defer {
 		os.rm(path) or {}
 	}
-	sum := sh('curl -sk https://${a}/gen https://${a}/gen | md5sum')
 	assert sum.output == sh('md5sum < ${path}').output
 	n :=
 		sh('curl -sk -o /dev/null -o /dev/null -w "%{num_connects}" https://${a}/gen https://${a}/p/x')
@@ -649,38 +641,17 @@ fn test_websocket_over_tls() {
 	s.close() or {}
 }
 
-const echo_req = 'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nhello\n'
-const echo_last = 'POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n'
-
-// s_client interprets K and k only at the start of a stdin read. Wait for each
-// reply before writing again so a slow handshake cannot combine the commands.
-fn key_update_session(addr string, cmd string) string {
-	mut client := os.new_process(os.find_abs_path_of_executable('timeout') or { panic(err) })
-	client.set_args(['15', 'openssl', 's_client', '-connect', addr, '-tls1_3'])
-	client.set_redirect_stdio_merged()
-	client.run()
-	defer {
-		client.wait()
-		client.close()
-	}
-	mut output := ''
-	for i, input in [echo_req, cmd + '\n', echo_req, cmd + '\n'] {
-		client.stdin_write(input)
-		marker := if i % 2 == 0 { '\nhello\n' } else { 'KEYUPDATE' }
-		for output.count(marker) <= i / 2 {
-			chunk := client.stdout_read()
-			if chunk.len > 0 {
-				output += chunk.replace('\r', '')
-			} else if !client.is_alive() {
-				return output
-			} else {
-				time.sleep(5 * time.millisecond)
-			}
-		}
-	}
-	client.stdin_write(echo_last)
-	return output + client.stdout_slurp().replace('\r', '')
+// openssl_session pipes script into `openssl s_client` against addr and returns what
+// it printed. The script is shell: printf requests, sleep, and s_client's K / k lines.
+fn openssl_session(addr string, args string, script string) string {
+	r := sh('(${script}) | timeout 10 openssl s_client -connect ${addr} ${args} 2>&1')
+	return r.output.replace('\r', '')
 }
+
+const echo_req = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nhello\n"'
+
+// echo_last asks the server to close after answering, so s_client ends there
+const echo_last = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n"'
 
 // TLS 1.3 with AES-GCM moves to tls13 after the handshake. mbedtls answers a client's
 // KeyUpdate with an error, so this passing is also what shows the move happened.
@@ -695,7 +666,8 @@ fn test_tls13_records_with_openssl() {
 	}
 	// K: the client updates and asks us to update as well; k: it only updates
 	for cmd in ['K', 'k'] {
-		out := key_update_session(addrs[0], cmd)
+		out := openssl_session(addrs[0], '-tls1_3',
+			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_last}; sleep 0.5')
 		assert out.count('KEYUPDATE') == 2, out
 		assert out.count('\nhello\n') == 3, out
 	}
@@ -703,8 +675,7 @@ fn test_tls13_records_with_openssl() {
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
 		'-tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384',
 		'-tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256', '-tls1_2'] {
-		out :=
-			sh('printf "${echo_last}" | timeout 10 openssl s_client -connect ${addrs[0]} ${args} -quiet -ign_eof 2>&1').output.replace('\r', '')
+		out := openssl_session(addrs[0], '${args} -quiet -ign_eof', '${echo_last}; sleep 0.4')
 		assert out.ends_with('hello\n'), '${args}: ${out}'
 	}
 }

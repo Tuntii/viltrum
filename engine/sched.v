@@ -5,7 +5,9 @@ module engine
 // serve_linux.c.v); they are plain code so the tests run everywhere.
 
 const turn_slice = 64 // events between the timer and send checks inside a long turn (VILTRUM_SLICE)
-const spin_window_ns = i64(50_000) // the adaptive busy-poll window (VILTRUM_SPIN_US)
+// The adaptive busy-poll window (VILTRUM_SPIN_US). Off by default: it costs ~2.3% more
+// instructions per request at one connection, and its latency gain is not measured yet.
+const spin_window_ns = i64(0)
 
 // mask_cpus counts the CPUs set in an affinity mask.
 fn mask_cpus(mask []u64) int {

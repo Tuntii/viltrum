@@ -8,10 +8,10 @@
 - A worker that handles many events in one turn of its loop stops every 64 of them to answer the deferred
   responses (`c.after`) that are due and to send what it has written so far (`VILTRUM_SLICE=n` changes the
   count, `0` waits for the end of the turn).
-- A busy worker polls before it sleeps: after two waits in a row that found events within 50 µs, it asks
-  epoll again with no timeout for up to 50 µs before it blocks, so the next burst does not find it in a deep
-  sleep state. One wait that sleeps longer ends it, so an idle worker, or one at a low request rate, never
-  spins. `VILTRUM_SPIN_US=n` sets the window, `0` turns it off.
+- With `VILTRUM_SPIN_US=n` (off by default) a busy worker polls before it sleeps: after two waits in a row
+  that found events within n µs, it asks epoll again with no timeout for up to n µs before it blocks, so the
+  next burst does not find it in a deep sleep state. One wait that sleeps longer ends it, so an idle worker,
+  or one at a low request rate, never spins. It trades CPU for latency; `50` is a starting point to measure.
 - A connection holds buffers only while something is in them. The worker lends it an 8 KiB read and a 16 KiB
   write buffer when there is something to read or write, and takes each back once it is empty: once the
   request is answered and the response is out. A connection waiting on its client (keep-alive), on a timer

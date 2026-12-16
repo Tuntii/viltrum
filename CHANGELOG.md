@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.9.3](https://github.com/Tuntii/viltrum/compare/v2.9.2...v2.9.3) (2026-12-16)
+
+### Performance Improvements
+
+* **h2:** grow the GC heap ahead of HTTP/2 connections ([#213](https://github.com/Tuntii/viltrum/issues/213)) ([712dcd1](https://github.com/Tuntii/viltrum/commit/712dcd1266b072578226059d12739fa62e8b5f2f))
+* **h3:** spread QUIC connections evenly over workers ([#214](https://github.com/Tuntii/viltrum/issues/214)) ([35c3045](https://github.com/Tuntii/viltrum/commit/35c304529146c5d23bbefc9ffad2b24a17767137))
+
 ## [2.9.2](https://github.com/Tuntii/viltrum/compare/v2.9.1...v2.9.2) (2026-12-15)
 
 ### Performance Improvements

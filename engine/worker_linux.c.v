@@ -21,12 +21,9 @@ fn C.epoll_ctl(epfd int, op int, fd int, event &C.epoll_event) int
 fn C.viltrum_epoll_wait(epfd int, events &C.epoll_event, maxevents int, timeout_ns i64) int
 fn C.accept4(sockfd int, addr voidptr, addrlen voidptr, flags int) int
 fn C.sendfile(out_fd int, in_fd int, offset &i64, count u64) i64
-fn C.GC_expand_hp(n usize) int
 fn C.viltrum_ring_new(entries u32) voidptr
 fn C.viltrum_ring_free(r voidptr)
 fn C.viltrum_ring_batch(r voidptr, q &C.viltrum_send, n int, slab &u8) int
-fn C.GC_get_heap_size() usize
-fn C.GC_get_free_bytes() usize
 fn C.GC_get_gc_no() usize
 fn C.GC_get_unmapped_bytes() usize
 
@@ -666,21 +663,6 @@ fn (mut l Loop) new_conn() &Conn {
 		gc_headroom()
 	}
 	return &Conn{}
-}
-
-// gc_headroom grows the GC heap by half when it is three quarters full. Boehm grows it
-// 8 MiB at a time and, with nothing to free, marks the whole heap before each step:
-// pooled connections are all live, so at hundreds of thousands of them every few
-// thousand connects stopped every worker for a mark that grew with the heap, and at
-// ~250K TLS connections (2.6 KB each) it gave up ("Too many retries in GC_allocobj").
-// Grown by half, the collections stay logarithmic in the connection count.
-fn gc_headroom() {
-	$if gcboehm ? {
-		heap := C.GC_get_heap_size()
-		if C.GC_get_free_bytes() < heap / 4 {
-			_ = C.GC_expand_hp(heap / 2)
-		}
-	}
 }
 
 // gc_pace doubles the GC heap, up to gc_heap_max, when more than gc_max_per_sec

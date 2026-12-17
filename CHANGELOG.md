@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.9.4](https://github.com/Tuntii/viltrum/compare/v2.9.3...v2.9.4) (2026-12-17)
+
+### Bug Fixes
+
+* bring V's vlib/viltrum fixes back to the repo; vlib-sync keeps V's own changes ([#219](https://github.com/Tuntii/viltrum/issues/219)) ([7e8c75e](https://github.com/Tuntii/viltrum/commit/7e8c75e65c37198229dd75ba3b1a472e99ddb837)), closes [vlang/v#34111](https://github.com/vlang/v/issues/34111)
+
 ## [2.9.3](https://github.com/Tuntii/viltrum/compare/v2.9.2...v2.9.3) (2026-12-16)
 
 ### Performance Improvements

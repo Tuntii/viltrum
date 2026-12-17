@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.11.0](https://github.com/Tuntii/viltrum/compare/v2.10.0...v2.11.0) (2026-12-17)
+
+### Features
+
+* c.protocol() tells HTTP/1.x, HTTP/2 and HTTP/3 requests apart; examples/http3 ([#220](https://github.com/Tuntii/viltrum/issues/220)) ([dd09458](https://github.com/Tuntii/viltrum/commit/dd0945838435e2e0b95dd96f49cd120c16d5245c)), closes [#165](https://github.com/Tuntii/viltrum/issues/165)
+
+## [2.10.0](https://github.com/Tuntii/viltrum/compare/v2.9.4...v2.10.0) (2026-12-17)
+
+### Features
+
+* **jsondoc:** set, add and remove members and array elements ([#218](https://github.com/Tuntii/viltrum/issues/218)) ([1cd56db](https://github.com/Tuntii/viltrum/commit/1cd56db6bf24b7accd98150bd225d03ad585c7ab))
+
+## [2.9.4](https://github.com/Tuntii/viltrum/compare/v2.9.3...v2.9.4) (2026-12-17)
+
+### Bug Fixes
+
+* bring V's vlib/viltrum fixes back to the repo; vlib-sync keeps V's own changes ([#219](https://github.com/Tuntii/viltrum/issues/219)) ([7e8c75e](https://github.com/Tuntii/viltrum/commit/7e8c75e65c37198229dd75ba3b1a472e99ddb837)), closes [vlang/v#34111](https://github.com/vlang/v/issues/34111)
+
+## [2.9.3](https://github.com/Tuntii/viltrum/compare/v2.9.2...v2.9.3) (2026-12-16)
+
+### Performance Improvements
+
+* **h2:** grow the GC heap ahead of HTTP/2 connections ([#213](https://github.com/Tuntii/viltrum/issues/213)) ([712dcd1](https://github.com/Tuntii/viltrum/commit/712dcd1266b072578226059d12739fa62e8b5f2f))
+* **h3:** spread QUIC connections evenly over workers ([#214](https://github.com/Tuntii/viltrum/issues/214)) ([35c3045](https://github.com/Tuntii/viltrum/commit/35c304529146c5d23bbefc9ffad2b24a17767137))
+
+## [2.9.2](https://github.com/Tuntii/viltrum/compare/v2.9.1...v2.9.2) (2026-12-15)
+
+### Performance Improvements
+
+* **h3:** Huffman-code QPACK literals and send text/plain; charset=utf-8 as its static entry ([#215](https://github.com/Tuntii/viltrum/issues/215)) ([cde4a42](https://github.com/Tuntii/viltrum/commit/cde4a42cb3f3f50485ea218926c52cf7bd82c855))
+
 ## [2.9.1](https://github.com/Tuntii/viltrum/compare/v2.9.0...v2.9.1) (2026-12-15)
 
 ### Performance Improvements

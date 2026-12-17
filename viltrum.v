@@ -9,7 +9,7 @@ import viltrum.driver
 // Viltrum is an HTTP/1.1 framework for V with its own engine: one epoll worker per
 // CPU, and no allocation per request inside the framework.
 
-pub const version = '2.9.1'
+pub const version = '2.11.0'
 
 pub type Ctx = http1.Context
 pub type Handler = fn (mut Ctx)

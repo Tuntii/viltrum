@@ -24,8 +24,10 @@ pub const max_depth = 512
 
 // Node is one value. For a string, off and n are where its bytes are (in the source when
 // raw, else in strs); for an array or object, where its children are in kids (an
-// object's members as key node, value node pairs) and how many items or members it has.
+// object's members as key node, value node pairs), how many items or members it has, and
+// in num its room in kids once changed (0 from parse: just its children; edit.v).
 struct Node {
+mut:
 	kind Kind
 	raw  bool
 	n    u32
@@ -424,7 +426,11 @@ fn (mut d Doc) string_node() u32 {
 @[inline]
 fn special8(p &u8) u64 {
 	mut w := u64(0)
-	unsafe { C.memcpy(&w, p, 8) }
+	// Callers ensure eight readable bytes. The lowest byte must come first.
+	unsafe { vmemcpy(&w, p, 8) }
+	$if big_endian {
+		w = bits.reverse_bytes_64(w)
+	}
 	q := w ^ 0x2222222222222222
 	b := w ^ 0x5c5c5c5c5c5c5c5c
 	return ((w - 0x2020202020202020) & ~w | (q - 0x0101010101010101) & ~q | (b - 0x0101010101010101) & ~b) & 0x8080808080808080

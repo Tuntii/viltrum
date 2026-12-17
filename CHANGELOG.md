@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.11.0](https://github.com/Tuntii/viltrum/compare/v2.10.0...v2.11.0) (2026-12-17)
+
+### Features
+
+* c.protocol() tells HTTP/1.x, HTTP/2 and HTTP/3 requests apart; examples/http3 ([#220](https://github.com/Tuntii/viltrum/issues/220)) ([dd09458](https://github.com/Tuntii/viltrum/commit/dd0945838435e2e0b95dd96f49cd120c16d5245c)), closes [#165](https://github.com/Tuntii/viltrum/issues/165)
+
 ## [2.10.0](https://github.com/Tuntii/viltrum/compare/v2.9.4...v2.10.0) (2026-12-17)
 
 ### Features

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.11.1](https://github.com/Tuntii/viltrum/compare/v2.11.0...v2.11.1) (2026-12-17)
+
+### Performance Improvements
+
+* **engine:** pin workers, answer timers inside long turns, poll when busy ([#216](https://github.com/Tuntii/viltrum/issues/216)) ([737afd2](https://github.com/Tuntii/viltrum/commit/737afd24adfca063a82114f67af6819fa2506a37))
+
 ## [2.11.0](https://github.com/Tuntii/viltrum/compare/v2.10.0...v2.11.0) (2026-12-17)
 
 ### Features

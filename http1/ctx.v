@@ -101,6 +101,7 @@ pub mut:
 	fd           int
 	gen          u32
 	stream_id    u32 // 0 for HTTP/1.1, else the HTTP/2 stream
+	proto        u8  // 0 HTTP/1.x, 2 HTTP/2, 3 HTTP/3: what protocol() reports
 	park_serial  u32 // the serial this request's wait gets if it parks
 mut:
 	extra  [16]HeaderPair
@@ -338,6 +339,18 @@ pub fn (mut c Context) body_json() ?jsondoc.Value {
 // per-worker state that must not be shared between threads.
 pub fn (c &Context) worker_id() int {
 	return c.worker
+}
+
+// protocol is the HTTP version the request came over: 'HTTP/1.0', 'HTTP/1.1', 'HTTP/2'
+// or 'HTTP/3'. Handlers see every request as an HTTP/1.1 head, so this is how to tell.
+pub fn (c &Context) protocol() string {
+	if c.proto == 2 {
+		return 'HTTP/2'
+	}
+	if c.proto == 3 {
+		return 'HTTP/3'
+	}
+	return if c.head.minor == 0 { 'HTTP/1.0' } else { 'HTTP/1.1' }
 }
 
 fn (mut c Context) key_is(src []u8, s int, e int, name string) bool {

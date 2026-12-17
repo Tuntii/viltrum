@@ -30,8 +30,8 @@ and has no mbedtls to fall back on. The handshake uses `TLS_AES_128_GCM_SHA256` 
 ## What handlers see
 
 The same `Ctx` as for HTTP/1.1: the request's fields arrive as an HTTP/1.1 head, so the same checks run
-(host, header count and size, body limit). `c.file` and `app.static_files` stream from disk as the client
-takes the data.
+(host, header count and size, body limit); `c.protocol()` says `HTTP/3` (`examples/http3`). `c.file` and
+`app.static_files` stream from disk as the client takes the data.
 
 Not served over HTTP/3 yet (answered `501`): deferred responses (`c.after`, `c.suspend`, `c.fetch`),
 streamed responses (`c.stream`, SSE) and WebSocket. Clients reach those routes over HTTP/1.1 or HTTP/2.

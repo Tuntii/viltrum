@@ -188,6 +188,7 @@ fn (mut q Quic) h3_request(mut c QuicConn, mut st QStream) {
 	x.out = w.h2out
 	x.begin(msg)
 	x.set_body(body)
+	x.proto = 3
 	idx := w.run_chain(mut x)
 	w.requests++
 	w.h2out = x.out

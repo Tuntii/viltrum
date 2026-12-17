@@ -1124,6 +1124,7 @@ fn (mut w Worker) h2_park_names(mut c Conn, id u32) {
 	w.ctx.fd = c.fd
 	w.ctx.gen = c.gen
 	w.ctx.stream_id = id
+	w.ctx.proto = 2
 	w.ctx.park_serial = next_serial(c.h2.park_seq)
 }
 

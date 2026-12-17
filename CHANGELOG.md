@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.10.0](https://github.com/Tuntii/viltrum/compare/v2.9.4...v2.10.0) (2026-12-17)
+
+### Features
+
+* **jsondoc:** set, add and remove members and array elements ([#218](https://github.com/Tuntii/viltrum/issues/218)) ([1cd56db](https://github.com/Tuntii/viltrum/commit/1cd56db6bf24b7accd98150bd225d03ad585c7ab))
+
 ## [2.9.4](https://github.com/Tuntii/viltrum/compare/v2.9.3...v2.9.4) (2026-12-17)
 
 ### Bug Fixes

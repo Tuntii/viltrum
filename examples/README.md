@@ -15,6 +15,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 | `grpc` | 50051 | a unary gRPC service over cleartext HTTP/2 (`helloworld.Greeter/SayHello`), messages as V structs, `helloworld.proto` beside it, `handle_raw` tests |
 | `gateway` | 8090 | calling another service from a handler with `c.fetch`: `/profile/:id` asks `/users/:id` at `UPSTREAM` (default: itself) and answers with a field of the reply, 502 when the upstream does not answer |
 | `templates` | 8087 | HTML pages from Mustache templates with `c.render`: a list (a section over an array of structs), a detail page with a `:param`, a `<script>` field that comes out escaped, `handle_raw` tests |
+| `realworld` | 8088 | the [RealWorld](https://realworld-docs.netlify.app/) (Conduit) API on Postgres with `c.db_query`: one SQL statement per endpoint, JWT auth, typed request structs (`c.read_json`, `c.read_query`), `handle_raw` tests; needs a database, see its [README](realworld/README.md) |
 
 ```bash
 v run examples/features

@@ -333,9 +333,20 @@ out:
 	return rc;
 }
 
+// viltrum_ktls_ulp attaches the kernel's TLS layer to fd: 0 done; -3 the kernel has no
+// tls ULP (ENOENT: not built, or the module cannot be loaded), so no socket will get it;
+// -1 this socket was refused for its own state (ENOTCONN: the client left right after
+// its Finished), and the next one may well take it.
+static int viltrum_ktls_ulp(int fd) {
+	if (setsockopt(fd, IPPROTO_TCP, TCP_ULP, "tls", sizeof("tls")) == 0) {
+		return 0;
+	}
+	return errno == ENOENT ? -3 : -1;
+}
+
 // viltrum_ktls_install gives the session's records to the kernel: 0 done; -1 not this
-// session (TLS 1.2, or a suite the kernel headers lack), the socket untouched; -3 the
-// kernel has no kTLS, the socket untouched; -2 the kernel took the socket but not the
+// session (TLS 1.2, a suite the kernel headers lack, a socket the kernel refused), the
+// socket untouched; -3 the kernel has no kTLS, the socket untouched; -2 the kernel took the socket but not the
 // keys, so the connection cannot go on.
 static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_tls_secrets *s) {
 	int suite = mbedtls_ssl_get_ciphersuite_id_from_ssl(ssl);
@@ -351,8 +362,9 @@ static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_
 		return -1;
 #endif
 	}
-	if (setsockopt(fd, IPPROTO_TCP, TCP_ULP, "tls", sizeof("tls")) != 0) {
-		return -3;
+	int ulp = viltrum_ktls_ulp(fd);
+	if (ulp != 0) {
+		return ulp;
 	}
 	// the record numbers mbedtls would use next, each direction's from its own counter
 	unsigned char rx[8], tx[8];

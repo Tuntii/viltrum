@@ -18,6 +18,7 @@ fn C.viltrum_tls_check_pair(crt &C.mbedtls_x509_crt, key &C.mbedtls_pk_context, 
 fn C.viltrum_tls_load_key(key &C.mbedtls_pk_context, path &char, drbg &C.mbedtls_ctr_drbg_context) i32
 fn C.viltrum_tls_seed(drbg &C.mbedtls_ctr_drbg_context, entropy &C.mbedtls_entropy_context) i32
 fn C.viltrum_tls_file_id(path &char, out &C.viltrum_file_id) i32
+fn C.viltrum_ktls_ulp(fd int) int
 fn C.viltrum_ktls_install(fd int, ssl &C.mbedtls_ssl_context, s &C.viltrum_tls_secrets) int
 fn C.viltrum_ktls_recv(fd int, buf &u8, n u64) int
 fn C.viltrum_ktls_send(fd int, buf &u8, n u64) int

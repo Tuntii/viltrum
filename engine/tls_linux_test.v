@@ -801,6 +801,16 @@ fn test_tls_file_is_streamed_in_order() {
 	s.close() or {}
 }
 
+// Only a kernel without the tls ULP turns kTLS off for a listener. A socket the
+// kernel refuses for its own state (a client gone right after Finished: ENOTCONN)
+// leaves that one session on mbedtls; it used to turn kTLS off for every later one.
+fn test_ktls_ulp_refusal_is_per_socket() {
+	fd := C.socket(C.AF_INET, C.SOCK_STREAM, 0)
+	assert fd >= 0
+	assert C.viltrum_ktls_ulp(fd) == -1 // not connected: this socket only
+	C.close(fd)
+}
+
 // A kTLS session counts the records it hands the kernel and stops at 2^24, where
 // AES-GCM's margin ends (RFC 8446 5.5): at least one record a send, one per 16 KiB.
 fn test_ktls_tx_records() {

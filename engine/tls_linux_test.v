@@ -747,11 +747,12 @@ const echo_req = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\
 // echo_last asks the server to close after answering, so s_client ends there
 const echo_last = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n"'
 
-// TLS 1.3 with AES-GCM moves to tls13 after the handshake. mbedtls answers a client's
-// KeyUpdate with an error, so this passing is also what shows the move happened.
+// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. A client's KeyUpdate ends
+// the connection, on the kernel's records (kTLS rekeys only from Linux 6.14) and on
+// mbedtls' alike: the request before it is answered, nothing after it.
 fn test_tls13_records_with_openssl() {
-	if !have_openssl() || !aesgcm_supported {
-		eprintln('skipped: needs openssl and an AES-NI/PCLMUL build')
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
 		return
 	}
 	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
@@ -760,10 +761,11 @@ fn test_tls13_records_with_openssl() {
 	}
 	// K: the client updates and asks us to update as well; k: it only updates
 	for cmd in ['K', 'k'] {
+		t0 := time.now()
 		out := openssl_session(addrs[0], '-tls1_3',
-			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_last}; sleep 0.5')
-		assert out.count('KEYUPDATE') == 2, out
-		assert out.count('\nhello\n') == 3, out
+			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; ${echo_last}; sleep 0.5')
+		assert out.count('\nhello\n') == 1, out
+		assert time.since(t0) < 5 * time.second, out
 	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
@@ -797,6 +799,21 @@ fn test_tls_file_is_streamed_in_order() {
 	st3, b3 := r.response(mut s) or { panic(err) }
 	assert st3 == 200 && b3 == '/p/3'
 	s.close() or {}
+}
+
+// A kTLS session counts the records it hands the kernel and stops at 2^24, where
+// AES-GCM's margin ends (RFC 8446 5.5): at least one record a send, one per 16 KiB.
+fn test_ktls_tx_records() {
+	mut n, mut ok := ktls_tx_spend(0, 1)
+	assert n == 1 && ok
+	n, ok = ktls_tx_spend(0, 16384)
+	assert n == 1 && ok
+	n, ok = ktls_tx_spend(10, 16385)
+	assert n == 12 && ok
+	n, ok = ktls_tx_spend(tls13_rekey_at - 1, 10)
+	assert n == tls13_rekey_at && ok
+	_, ok = ktls_tx_spend(tls13_rekey_at, 10)
+	assert !ok
 }
 
 // sh runs cmd through /bin/sh like os.execute, which V master deprecates.

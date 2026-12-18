@@ -235,6 +235,7 @@ mut:
 	fd          &int = unsafe { nil } // the Conn's fd
 	fast        bool // records are done by tls13 (TLS 1.3 with AES-GCM), not mbedtls
 	ktls        bool // records are done by the kernel: the socket reads and writes plaintext
+	tx_records  u64  // records a kTLS session has handed the kernel (ktls_tx_spend)
 	r13         Tls13
 	hs13        int  // hs13_hello, hs13_flight, hs13_finished, or hs13_off once mbedtls has it
 	hs_out      []u8 // hs13's server flight: TlsServer.flight, or what a slow client left of it
@@ -319,6 +320,7 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	t.fd = &c.fd
 	t.fast = false
 	t.ktls = false
+	t.tx_records = 0
 	t.h2 = false
 	t.hs.hello.h2 = if srv.h2 { 1 } else { 0 }
 	t.handshaking = true
@@ -450,7 +452,16 @@ fn (mut t TlsConn) read(buf &u8, n int) int {
 // writes at most one record; a fast session takes what it seals (write13).
 fn (mut t TlsConn) write(buf &u8, n int) int {
 	if t.ktls {
-		return C.viltrum_ktls_send(*t.fd, buf, u64(n))
+		// shortcut: the kernel rekeys TLS 1.3 only from Linux 6.14, so a session that has
+		// sealed 2^24 records ends instead of sending a KeyUpdate; rekey once kernels have it
+		if t.tx_records >= tls13_rekey_at {
+			return -2
+		}
+		r := C.viltrum_ktls_send(*t.fd, buf, u64(n))
+		if r > 0 {
+			t.tx_records, _ = ktls_tx_spend(t.tx_records, r)
+		}
+		return r
 	}
 	if t.fast {
 		return t.write13(*t.fd, buf, n)
@@ -472,6 +483,16 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 		return -1
 	}
 	return -2
+}
+
+// ktls_tx_spend counts the records a send of n bytes makes, at least one and one per
+// 16 KiB, onto records; false once records has reached tls13_rekey_at.
+fn ktls_tx_spend(records u64, n int) (u64, bool) {
+	if records >= tls13_rekey_at {
+		return records, false
+	}
+	k := if n <= 0 { u64(1) } else { u64(n + tls13_max_plain - 1) / tls13_max_plain }
+	return records + k, true
 }
 
 // go_ktls hands a finished TLS 1.3 session's records to the kernel. A session the

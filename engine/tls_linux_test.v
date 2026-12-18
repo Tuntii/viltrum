@@ -273,6 +273,56 @@ fn test_tls_request_and_alpn() {
 	s.close() or {}
 }
 
+// ktls_on reports whether the server side of the established connections on addr's port
+// has its records in the kernel: `ss` names the socket's upper-layer protocol.
+fn ktls_on(addr string) bool {
+	port := addr.all_after_last(':')
+	return sh('ss -tniHe state established "( sport = :${port} )"').output.contains('tcp-ulp-tls')
+}
+
+// ktls_host is whether this kernel has kTLS loaded, as it is once any socket used it.
+fn ktls_host() bool {
+	return os.exists('/sys/module/tls')
+}
+
+// After mbedtls' handshake a TLS 1.3 session's records go to the kernel.
+fn test_ktls_session_is_kernel() {
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	mut s := tls_dial(addrs[0])
+	s.write_string('GET /p/k HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	mut r := TlsReader{}
+	st, body := r.response(mut s) or { panic(err) }
+	assert st == 200 && body == '/p/k'
+	if !ktls_host() {
+		eprintln('skipped: no kTLS module on this host')
+		s.close() or {}
+		return
+	}
+	assert ktls_on(addrs[0])
+	s.write_string('GET /p/k2 HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	st2, body2 := r.response(mut s) or { panic(err) }
+	assert st2 == 200 && body2 == '/p/k2'
+	s.close() or {}
+}
+
+// A request sent right behind the client's Finished, in the same flight, is answered:
+// it stayed in the socket for the kernel rather than in a read-ahead.
+fn test_request_with_finished() {
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
+		return
+	}
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', '${echo_last}; sleep 0.4')
+	assert out.ends_with('hello\n'), out
+}
+
 // Many records each way: a pipelined burst around a 5 MB response, read late so the
 // server's writes stop part way through records.
 fn test_tls_pipelined_burst_and_partial_writes() {

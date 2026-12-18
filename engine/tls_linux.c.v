@@ -1,6 +1,7 @@
 module engine
 
 import net.mbedtls
+import os
 
 #include "@VMODROOT/engine/tls_linux.h"
 
@@ -17,6 +18,10 @@ fn C.viltrum_tls_check_pair(crt &C.mbedtls_x509_crt, key &C.mbedtls_pk_context, 
 fn C.viltrum_tls_load_key(key &C.mbedtls_pk_context, path &char, drbg &C.mbedtls_ctr_drbg_context) i32
 fn C.viltrum_tls_seed(drbg &C.mbedtls_ctr_drbg_context, entropy &C.mbedtls_entropy_context) i32
 fn C.viltrum_tls_file_id(path &char, out &C.viltrum_file_id) i32
+fn C.viltrum_ktls_install(fd int, ssl &C.mbedtls_ssl_context, s &C.viltrum_tls_secrets) int
+fn C.viltrum_ktls_recv(fd int, buf &u8, n u64) int
+fn C.viltrum_ktls_send(fd int, buf &u8, n u64) int
+fn C.viltrum_ktls_close_notify(fd int)
 
 @[typedef]
 struct C.viltrum_bio {
@@ -24,6 +29,7 @@ mut:
 	off     u64
 	len     u64
 	drained int
+	exact   int
 }
 
 @[typedef]
@@ -93,6 +99,7 @@ mut:
 	bad_key   C.viltrum_file_id
 	logs      bool     // one worker reports reload failures, not all of them
 	h2        bool     // ALPN offers h2 before http/1.1
+	no_ktls   bool     // the kernel has no kTLS (or VILTRUM_NO_KTLS is set): records stay on mbedtls
 	flight    []u8     // hs13 builds each server flight here; it goes out from here (hs13_step)
 	hs_free   []&TlsHs // handshake states given back (hs_take)
 	gcm       GcmCache // tls13 sessions' expanded keys
@@ -105,6 +112,7 @@ fn new_tls_server(o TlsOptions, logs bool, h2 bool) !&TlsServer {
 		key_file:  o.key_file
 		logs:      logs
 		h2:        h2
+		no_ktls:   os.getenv('VILTRUM_NO_KTLS') != ''
 	}
 	C.mbedtls_entropy_init(&s.entropy)
 	C.mbedtls_ctr_drbg_init(&s.drbg)
@@ -226,6 +234,7 @@ mut:
 	wlen        int // length of a record mbedtls holds half written; the retry must pass it again
 	fd          &int = unsafe { nil } // the Conn's fd
 	fast        bool // records are done by tls13 (TLS 1.3 with AES-GCM), not mbedtls
+	ktls        bool // records are done by the kernel: the socket reads and writes plaintext
 	r13         Tls13
 	hs13        int  // hs13_hello, hs13_flight, hs13_finished, or hs13_off once mbedtls has it
 	hs_out      []u8 // hs13's server flight: TlsServer.flight, or what a slow client left of it
@@ -309,11 +318,12 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 		u64(t.inbuf.len))
 	t.fd = &c.fd
 	t.fast = false
+	t.ktls = false
 	t.h2 = false
 	t.hs.hello.h2 = if srv.h2 { 1 } else { 0 }
 	t.handshaking = true
 	t.wlen = 0
-	t.hs13 = if hs13_supported { hs13_hello } else { hs13_off }
+	t.hs13 = hs13_off // mbedtls does every handshake over TCP
 	t.hs_off = 0
 	unsafe {
 		t.hs_out.len = 0
@@ -391,9 +401,11 @@ fn (mut t TlsConn) handshake() int {
 		p := &u8(C.mbedtls_ssl_get_alpn_protocol(&t.hs.ssl))
 		t.h2 = !isnil(p) && unsafe { p[0] == `h` && p[1] == `2` && p[2] == 0 }
 		t.release()
-		t.go_fast()
-		if t.fast {
-			t.hs_give() // tls13 has the records; a session left on mbedtls keeps its context
+		if !t.go_ktls() {
+			return hs_failed
+		}
+		if t.ktls {
+			t.hs_give() // the kernel has the records; a session left on mbedtls keeps its context
 		}
 		return hs_done
 	}
@@ -413,6 +425,10 @@ fn (mut t TlsConn) handshake() int {
 // read is recv for a TLS connection: bytes read, 0 at the peer's close, -1 when
 // nothing is available now, -2 on error.
 fn (mut t TlsConn) read(buf &u8, n int) int {
+	if t.ktls {
+		r := C.viltrum_ktls_recv(*t.fd, buf, u64(n))
+		return if r == -3 { -2 } else { r }
+	}
 	if t.fast {
 		return t.read13(*t.fd, buf, n)
 	}
@@ -433,6 +449,9 @@ fn (mut t TlsConn) read(buf &u8, n int) int {
 // again from the same offset once it is writable), -2 on error. On mbedtls one call
 // writes at most one record; a fast session takes what it seals (write13).
 fn (mut t TlsConn) write(buf &u8, n int) int {
+	if t.ktls {
+		return C.viltrum_ktls_send(*t.fd, buf, u64(n))
+	}
 	if t.fast {
 		return t.write13(*t.fd, buf, n)
 	}
@@ -453,6 +472,29 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 		return -1
 	}
 	return -2
+}
+
+// go_ktls hands a finished TLS 1.3 session's records to the kernel. A session the
+// kernel cannot take stays on mbedtls, with the read-ahead back on. False only when the
+// kernel took the socket but not the keys: that connection cannot go on.
+fn (mut t TlsConn) go_ktls() bool {
+	mut h := t.hs
+	mut s := t.srv
+	if !s.no_ktls && C.mbedtls_ssl_check_pending(&h.ssl) == 0 && t.bio.off == t.bio.len {
+		r := C.viltrum_ktls_install(*t.fd, &h.ssl, &h.secrets)
+		if r == 0 {
+			t.ktls = true
+			return true
+		}
+		if r == -2 {
+			return false
+		}
+		if r == -3 {
+			s.no_ktls = true // cold: once per listener and worker on a host without kTLS
+		}
+	}
+	t.bio.exact = 0
+	return true
 }
 
 // fresh reports a handshake that has not processed a ClientHello yet. Its next step
@@ -482,6 +524,9 @@ fn (mut t TlsConn) push() int {
 
 // pending reports input that epoll cannot see: in mbedtls or in the read-ahead.
 fn (t &TlsConn) pending() bool {
+	if t.ktls {
+		return false
+	}
 	if t.fast {
 		return t.pending13()
 	}
@@ -497,7 +542,10 @@ fn (mut t TlsConn) readable() {
 
 // close sends close_notify (one non-blocking attempt) and drops the pair reference.
 fn (mut t TlsConn) close() {
-	if t.fast {
+	if t.ktls {
+		C.viltrum_ktls_close_notify(*t.fd)
+		t.ktls = false
+	} else if t.fast {
 		t.close13(*t.fd)
 	} else if !t.handshaking && t.mbed {
 		C.mbedtls_ssl_close_notify(&t.hs.ssl)

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.12.0](https://github.com/Tuntii/viltrum/compare/v2.11.1...v2.12.0) (2026-12-18)
+
+### Features
+
+* **tls:** mbedtls handshakes with kTLS records; HttpArena entry on libpq ([#222](https://github.com/Tuntii/viltrum/issues/222)) ([e89cb89](https://github.com/Tuntii/viltrum/commit/e89cb895162d5a29b6029b924bcc7ee5718df8ef))
+
 ## [2.11.1](https://github.com/Tuntii/viltrum/compare/v2.11.0...v2.11.1) (2026-12-17)
 
 ### Performance Improvements

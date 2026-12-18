@@ -323,6 +323,50 @@ fn test_request_with_finished() {
 	assert out.ends_with('hello\n'), out
 }
 
+// A client that sends its request and then close_notify at once (s_client at the end of
+// its input): on kTLS the alert reaches recv as EIO, and the connection closes without
+// taking the worker down or spinning on it.
+fn test_ktls_request_then_close_notify() {
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
+		return
+	}
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	for _ in 0 .. 3 {
+		openssl_session(addrs[0], '-tls1_3 -quiet -no_ign_eof', echo_req)
+	}
+	// the worker serves the next connection as before
+	mut s := tls_dial(addrs[0])
+	s.write_string('GET /p/next HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	mut r := TlsReader{}
+	st, body := r.response(mut s) or { panic(err) }
+	assert st == 200 && body == '/p/next'
+	s.close() or {}
+}
+
+// With kTLS off (no module, or VILTRUM_NO_KTLS) the records stay on mbedtls.
+fn test_ktls_fallback() {
+	os.setenv('VILTRUM_NO_KTLS', '1', true)
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	os.unsetenv('VILTRUM_NO_KTLS')
+	defer {
+		stop.request()
+	}
+	mut s := tls_dial(addrs[0])
+	assert !ktls_on(addrs[0])
+	body := 'e'.repeat(64 * 1024)
+	s.write_string('POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: ${body.len}\r\n\r\n${body}') or {
+		panic(err)
+	}
+	mut r := TlsReader{}
+	st, got := r.response(mut s) or { panic(err) }
+	assert st == 200 && got == body
+	s.close() or {}
+}
+
 // Many records each way: a pipelined burst around a 5 MB response, read late so the
 // server's writes stop part way through records.
 fn test_tls_pipelined_burst_and_partial_writes() {

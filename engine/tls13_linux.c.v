@@ -269,6 +269,9 @@ fn (r &Tls13) alloc() bool {
 // tls_lend lends t's record buffers, as Worker.lend does rbuf and wbuf: one for the
 // ciphertext read ahead, one for a sealed record on its way out.
 fn (mut w Worker) tls_lend(mut t TlsConn) {
+	if !t.fast {
+		return // mbedtls and the kernel keep their own records
+	}
 	mut r := &t.r13
 	if r.inb.cap == 0 {
 		r.inb = w.tin_pool.take(tls13_in_cap)
@@ -303,7 +306,7 @@ fn (mut w Worker) tls_settle(mut t TlsConn, all bool) {
 	}
 	// the handshake's read-ahead, once a session no longer needs it: tls13 reads its
 	// own records, and a closing one needs nothing
-	if t.inbuf.cap > 0 && (all || (t.fast && !t.handshaking)) {
+	if t.inbuf.cap > 0 && (all || ((t.fast || t.ktls) && !t.handshaking)) {
 		unsafe {
 			t.inbuf.len = 0
 		}

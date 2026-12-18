@@ -807,8 +807,62 @@ fn test_tls_file_is_streamed_in_order() {
 fn test_ktls_ulp_refusal_is_per_socket() {
 	fd := C.socket(C.AF_INET, C.SOCK_STREAM, 0)
 	assert fd >= 0
-	assert C.viltrum_ktls_ulp(fd) == -1 // not connected: this socket only
+	r := C.viltrum_ktls_ulp(fd)
 	C.close(fd)
+	// not connected: this socket only. Without the module loaded and without
+	// CAP_NET_ADMIN to load it (a CI runner), the kernel says ENOENT first.
+	assert r == -1 || (r == -3 && !ktls_host())
+}
+
+// tcp_pair is a connected loopback pair: the dialled end, the accepted end.
+fn tcp_pair() (&net.TcpConn, &net.TcpConn) {
+	mut l := net.listen_tcp(.ip, '127.0.0.1:0') or { panic(err) }
+	addr := l.addr() or { panic(err) }
+	c := net.dial_tcp(addr.str()) or { panic(err) }
+	a := l.accept() or { panic(err) }
+	l.close() or {}
+	return c, a
+}
+
+// A kernel that refuses the keys before it took the first direction (an old kernel, a
+// suite it lacks) leaves the session to mbedtls: -1, not the -2 that closes it.
+fn test_ktls_keys_refused_first_leave_the_session() {
+	mut c, mut a := tcp_pair()
+	secrets := C.viltrum_tls_secrets{
+		len:  32
+		have: 3
+	}
+	seq := [8]u8{}
+	// no tls ULP on this socket: the kernel refuses TLS_TX
+	assert C.viltrum_ktls_keys(a.sock.handle, 0x1301, &secrets, &seq[0], &seq[0]) == -1
+	c.close() or {}
+	a.close() or {}
+}
+
+// The fallback above is safe: a socket with the tls ULP whose TLS_TX the kernel refused
+// still carries bytes as they are, so mbedtls' records pass through untouched.
+fn test_ktls_refused_tx_passes_bytes_through() {
+	if !ktls_host() {
+		eprintln('skipped: no kTLS module on this host')
+		return
+	}
+	mut c, mut a := tcp_pair()
+	assert C.viltrum_ktls_ulp(a.sock.handle) == 0
+	mut bogus := [40]u8{}
+	bogus[0] = 0x04 // version 0x0304 (TLS 1.3), little-endian u16
+	bogus[1] = 0x03
+	bogus[2] = 0x0f // cipher_type 9999: none the kernel knows
+	bogus[3] = 0x27
+	assert C.setsockopt(a.sock.handle, C.SOL_TLS, C.TLS_TX, &bogus[0], 40) != 0
+	a.write_string('ping') or { panic(err) }
+	mut buf := []u8{len: 4}
+	c.read(mut buf) or { panic(err) }
+	assert buf.bytestr() == 'ping'
+	c.write_string('pong') or { panic(err) }
+	a.read(mut buf) or { panic(err) }
+	assert buf.bytestr() == 'pong'
+	c.close() or {}
+	a.close() or {}
 }
 
 // A kTLS session counts the records it hands the kernel and stops at 2^24, where

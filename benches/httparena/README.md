@@ -32,7 +32,8 @@ TLS is viltrum's own listener (`app.serve` with a `TlsOptions` listener), on the
 cleartext: TLS 1.3 preferred, 1.2 minimum, AEAD suites only. mbedtls 3.6, the TLS library that ships with V,
 does every handshake. A TLS 1.3 session then goes to the Linux kernel (kTLS): viltrum installs the traffic
 keys mbedtls derived, and reads, writes and `sendfile` run as on a cleartext socket. Where the kernel has no
-`tls` module, mbedtls carries the records. A KeyUpdate from the client ends the session (the kernel cannot
+`tls` module, mbedtls carries the records (a container cannot load it: the host needs `modprobe tls`, and the
+server says once when it is missing). A KeyUpdate from the client ends the session (the kernel cannot
 take the new keys before Linux 6.14); browsers and benchmark clients do not send one.
 ALPN offers `h2` then `http/1.1` on 8443 and `http/1.1` alone on 8081. Certificates are picked per handshake
 and re-read when the files change, which is what `tls_check` exercises on port 9000.

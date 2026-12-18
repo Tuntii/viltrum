@@ -344,10 +344,25 @@ static int viltrum_ktls_ulp(int fd) {
 	return errno == ENOENT ? -3 : -1;
 }
 
+// viltrum_ktls_keys installs both directions on a socket with the tls ULP: 0 done; -1 the
+// kernel refused the first (TX: a kernel before 5.1 has no TLS 1.3, one before 5.11 no
+// ChaCha20), and a socket with no keys passes bytes through untouched, so mbedtls carries
+// the records; -2 TX went in but RX did not, and the connection cannot go on.
+static int viltrum_ktls_keys(int fd, int suite, const viltrum_tls_secrets *s, const unsigned char tx[8],
+		const unsigned char rx[8]) {
+	if (viltrum_ktls_dir(fd, TLS_TX, suite, s->server, s->len, tx) != 0) {
+		return -1;
+	}
+	if (viltrum_ktls_dir(fd, TLS_RX, suite, s->client, s->len, rx) != 0) {
+		return -2;
+	}
+	return 0;
+}
+
 // viltrum_ktls_install gives the session's records to the kernel: 0 done; -1 not this
-// session (TLS 1.2, a suite the kernel headers lack, a socket the kernel refused), the
-// socket untouched; -3 the kernel has no kTLS, the socket untouched; -2 the kernel took the socket but not the
-// keys, so the connection cannot go on.
+// session (TLS 1.2, a suite the kernel or its headers lack, a socket the kernel refused),
+// the records stay on mbedtls; -3 the kernel has no kTLS, the socket untouched; -2 the
+// kernel took one direction's keys but not the other's, so the connection cannot go on.
 static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_tls_secrets *s) {
 	int suite = mbedtls_ssl_get_ciphersuite_id_from_ssl(ssl);
 	if (mbedtls_ssl_get_version_number(ssl) != MBEDTLS_SSL_VERSION_TLS1_3 || s->have != 3) {
@@ -370,9 +385,9 @@ static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_
 	unsigned char rx[8], tx[8];
 	memcpy(rx, ssl->MBEDTLS_PRIVATE(in_ctr), 8);
 	memcpy(tx, ssl->MBEDTLS_PRIVATE(cur_out_ctr), 8);
-	if (viltrum_ktls_dir(fd, TLS_TX, suite, s->server, s->len, tx) != 0
-		|| viltrum_ktls_dir(fd, TLS_RX, suite, s->client, s->len, rx) != 0) {
-		return -2;
+	int keys = viltrum_ktls_keys(fd, suite, s, tx, rx);
+	if (keys != 0) {
+		return keys;
 	}
 #ifdef TLS_RX_EXPECT_NO_PAD
 	// clients do not pad: let the kernel decrypt straight into our buffer

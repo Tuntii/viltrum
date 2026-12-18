@@ -19,6 +19,7 @@ fn C.viltrum_tls_load_key(key &C.mbedtls_pk_context, path &char, drbg &C.mbedtls
 fn C.viltrum_tls_seed(drbg &C.mbedtls_ctr_drbg_context, entropy &C.mbedtls_entropy_context) i32
 fn C.viltrum_tls_file_id(path &char, out &C.viltrum_file_id) i32
 fn C.viltrum_ktls_ulp(fd int) int
+fn C.viltrum_ktls_keys(fd int, suite int, s &C.viltrum_tls_secrets, tx &u8, rx &u8) int
 fn C.viltrum_ktls_install(fd int, ssl &C.mbedtls_ssl_context, s &C.viltrum_tls_secrets) int
 fn C.viltrum_ktls_recv(fd int, buf &u8, n u64) int
 fn C.viltrum_ktls_send(fd int, buf &u8, n u64) int
@@ -464,7 +465,7 @@ fn ktls_tx_spend(records u64, n int) (u64, bool) {
 
 // go_ktls hands a finished TLS 1.3 session's records to the kernel. A session the
 // kernel cannot take stays on mbedtls, with the read-ahead back on. False only when the
-// kernel took the socket but not the keys: that connection cannot go on.
+// kernel took one direction's keys but not the other's: that connection cannot go on.
 fn (mut t TlsConn) go_ktls() bool {
 	mut h := t.hs
 	mut s := t.srv
@@ -479,6 +480,10 @@ fn (mut t TlsConn) go_ktls() bool {
 		}
 		if r == -3 {
 			s.no_ktls = true // cold: once per listener and worker on a host without kTLS
+			if s.logs {
+				// a container cannot load the module itself: the host has to (modprobe tls)
+				eprintln('[viltrum] kTLS unavailable (no tls kernel module): TLS records stay on mbedtls') // cold: once
+			}
 		}
 	}
 	t.bio.exact = 0

@@ -439,9 +439,7 @@ fn test_serve_ignores_sigpipe() {
 		stop.request()
 	}
 	mut c := dial(addr)
-	c.write('GET /p/x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'.bytes()) or {
-		panic(err)
-	}
+	c.write('GET /p/x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'.bytes()) or { panic(err) }
 	mut r := Reader{}
 	st, _ := r.response(mut c) or { panic(err) }
 	assert st == 200 // a request served: serve is past its setup

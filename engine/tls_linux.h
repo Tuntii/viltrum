@@ -410,11 +410,31 @@ static void viltrum_ktls_close_notify(int fd) {
 }
 
 // viltrum_ktls_send writes plaintext; the kernel makes the records: bytes taken, -1
-// when the socket is full, -2 an error.
+// when the socket is full, -2 an error. The kernel pushes each full record to TCP on
+// its own unless MSG_MORE is set, which on a large write means four times the packets
+// (and the per-packet work: softirq, netfilter) of one sealed batch. So the full
+// records go with MSG_MORE and the last one without, which pushes them all; a write cut
+// short by a full socket is taken up again from where it stopped, and its last send
+// still closes the record.
 static int viltrum_ktls_send(int fd, const unsigned char *buf, size_t n) {
-	ssize_t r = send(fd, buf, n, MSG_NOSIGNAL);
+	size_t head = n > 16384 ? (n - 1) / 16384 * 16384 : 0;
+	size_t done = 0;
+	if (head > 0) {
+		ssize_t r = send(fd, buf, head, MSG_NOSIGNAL | MSG_MORE);
+		if (r < 0) {
+			return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? -1 : -2;
+		}
+		if ((size_t)r < head) {
+			return (int)r;
+		}
+		done = head;
+	}
+	ssize_t r = send(fd, buf + done, n - done, MSG_NOSIGNAL);
 	if (r >= 0) {
-		return (int)r;
+		return (int)(done + r);
+	}
+	if (done > 0) {
+		return (int)done;
 	}
 	return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? -1 : -2;
 }

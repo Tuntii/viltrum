@@ -86,18 +86,23 @@ TLS runs non-blocking inside the epoll loop: each worker has its own random gene
 each pooled connection keeps its TLS session state and reuses it for the next connection. The request path
 still allocates nothing; a test in CI holds it to that over TLS too.
 
-Three layers, by where the CPU went:
+Two layers:
 
-- **The handshake** for TLS 1.3 with an X25519 key share, AES-128-GCM and an RSA certificate (what curl,
-  OpenSSL and Python offer by default) is viltrum's own: X25519 and RSA-PSS signing in C, the key
-  schedule after RFC 8446, checked against RFC 8448's trace. It takes about half the CPU mbedtls did (3.7 ms
-  against 7.4 ms per handshake on a small VM). See [design/1.x-tls-handshake.md](./design/1.x-tls-handshake.md).
-- **Every other handshake** (TLS 1.2, P-256 key shares, ECDSA certificates, ChaCha20 or AES-256 as the only
-  suite) runs on mbedtls 3.6, the copy that ships with V (`thirdparty/mbedtls`, behind `net.mbedtls`). Nothing
-  to install.
-- **Records** of TLS 1.3 AES-GCM sessions are sealed and opened by viltrum's own AES-GCM on AES-NI and PCLMUL;
-  TLS 1.2 and ChaCha20 sessions stay on mbedtls. Output is sealed straight from the write buffer, up to four
-  records (64 KB) at a time, and those go out in one `send`.
+- **Every handshake** runs on mbedtls 3.6, the copy that ships with V (`thirdparty/mbedtls`, behind
+  `net.mbedtls`). Nothing to install.
+- **Records** of a TLS 1.3 session (AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305) go to the kernel once the
+  handshake is done (kTLS, Linux 5.2 or later with the `tls` module): the key and IV come from the traffic
+  secrets mbedtls exports, and from then on the socket reads and writes plaintext. Responses go out in one
+  `send` as on cleartext, and static files with `sendfile`, sealed by the kernel. TLS 1.2 sessions, and every
+  session on a host without kTLS, keep their records on mbedtls. `VILTRUM_NO_KTLS=1` keeps them there
+  everywhere.
+
+The kernel rekeys TLS 1.3 only from Linux 6.14, so a kTLS session ends when the client sends a KeyUpdate, and
+after 2^24 records it sent (the AES-GCM limit of RFC 8446 5.5); the client reconnects. Browsers and HTTP clients
+do not send KeyUpdate on their own.
+
+HTTP/3's QUIC handshake is viltrum's own TLS 1.3 code (`hs13`, RSA certificates), because mbedtls has no QUIC
+interface: see [http3.md](./http3.md).
 
 A handshake's expensive step runs one per turn of a worker's loop, with the requests that are ready served in
 between, so a burst of new connections does not hold up the open ones.
@@ -106,10 +111,9 @@ Design notes and trade-offs: [design/1.x-tls.md](./design/1.x-tls.md).
 
 ## Cost
 
-A TLS connection borrows record buffers from its worker while they hold something: about 33 KB for input, and
-up to 66 KB while a response is going out. A quiet connection holds none. The gcc build gets the fast paths above; a tcc build
-(V's default for `v run`) has no 128-bit integers and does all of TLS on mbedtls. Build with `-prod` or
-`-cc gcc` for production.
+A kTLS connection holds no TLS buffers in viltrum: the kernel keeps its records. A session on mbedtls holds
+mbedtls' context and its record buffers (about 33 KB) for as long as it is open. A handshake borrows a read-ahead
+buffer from its worker until it is done.
 
 ## Not supported
 

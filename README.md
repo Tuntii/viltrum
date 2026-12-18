@@ -39,7 +39,7 @@
 **First on WebSocket, short-lived connections and latency at 10K req/s, second on HTTP/1.1 and HTTP/2** in
 [HttpArena](https://http-arena.com/frameworks/viltrum/)'s Experimental category (December 2026). On 2026-10-14 the
 same benchmark had Viltrum 99th of 151 on its baseline. Everything between the two is in this repository: a new
-engine, its own TLS 1.3 records and handshake, its own DEFLATE encoder, HTTP/2, HTTP/3, and a CI gate that fails if a
+engine, TLS records in the kernel (kTLS), its own DEFLATE encoder, HTTP/2, HTTP/3, and a CI gate that fails if a
 request allocates a single byte.
 
 <p align="center">
@@ -102,8 +102,8 @@ v run examples/hello
 ## Why Viltrum
 
 **The engine is the framework.** The accept loop, the HTTP/1.1 parser, HTTP/2 with HPACK, HTTP/3 with QUIC and
-QPACK, WebSocket framing, the TLS 1.3 record layer and the common TLS 1.3 handshake (X25519, RSA-PSS) are written here, not wrapped. The rest of
-the crypto comes from mbedtls, which ships with V. `v.mod` lists no dependencies.
+QPACK, WebSocket framing and QUIC's TLS 1.3 handshake (X25519, RSA-PSS) are written here, not wrapped. TLS over
+TCP is mbedtls, which ships with V, with the records in the kernel (kTLS). `v.mod` lists no dependencies.
 
 **No allocation per request, enforced.** Tests run each request shape 10,000 times and fail if the GC heap grows by
 one byte, on HTTP/1.1, HTTP/2, TLS, WebSocket, streaming, static files and deferred responses. Request strings are

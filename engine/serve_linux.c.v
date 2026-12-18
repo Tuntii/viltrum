@@ -80,6 +80,10 @@ pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 			stop.request()
 		}) or {}
 	}
+	// sendfile has no MSG_NOSIGNAL: a peer gone mid-file must fail the write, not end the
+	// process (cleartext, and kTLS sessions, which send files with it too). Process-wide,
+	// as nginx and mbedtls' net_prepare do: os.signal_ignore only blocks it in this thread.
+	unsafe { C.signal(C.SIGPIPE, C.SIG_IGN) }
 	for ln in lns {
 		scheme := if _ := ln.tls { 'https' } else { 'http' }
 		eprintln('[viltrum] listening on ${scheme}://${ln.addr} (${n} workers)')

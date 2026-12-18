@@ -17,8 +17,8 @@ This entry runs viltrum with its default configuration (standard mode).
 | json-tls | `GET /json/:count?m=` on 8081 | the json-comp handler; the client sends no `Accept-Encoding`, so nothing is compressed |
 | 8gbit | `POST /echo` on 8081 | `c.body()` (Content-Length or chunked) back through `c.bytes` |
 | static-tls | `GET /static/*` on 8081 | the static-h2 handler (below) over HTTP/1.1 and TLS 1.3 |
-| async-db | `GET /async-db?min=&max=&limit=` | viltrum's Postgres client (`c.db_query`), queries pipelined on a few connections per worker, sized from `DATABASE_MAX_CONN`; the rows go out through `c.json` |
-| fortunes | `GET /fortunes` | the async-db pool and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
+| async-db | `GET /async-db?min=&max=&limit=` | libpq on each worker's event loop (`pg.v`), one query in flight per connection, sized from `DATABASE_MAX_CONN`; the rows go out through `c.json` |
+| fortunes | `GET /fortunes` | the async-db connections and parking; the page is rendered on the worker by viltrum's template engine (`fortunes.html`) |
 | baseline-h2 | `GET /baseline2` on 8443 | HTTP/2 over TLS, chosen by ALPN; the same handler and `Ctx` as HTTP/1.1 |
 | static-h2 | `GET /static/*` on 8443 | `app.static_files` with `precompressed: true`: the `.br` or `.gz` copy on disk to a client that accepts it, from the handler's per-worker cache, which stats the file on each request |
 | baseline-h3 | `GET /baseline2` on 8443 (UDP) | HTTP/3 over viltrum's own QUIC on the same port number as h2; the same handler and `Ctx` |
@@ -29,8 +29,12 @@ This entry runs viltrum with its default configuration (standard mode).
 | spec (h1, h2, ws) | `/spec`, `/spec/headers` on 8080, 8443, 8082; `/ws` | the compliance route: GET/HEAD text, OPTIONS with `Allow`, POST echo through `c.body()`, the parsed header fields back one per line |
 
 TLS is viltrum's own listener (`app.serve` with a `TlsOptions` listener), on the same epoll workers as
-cleartext: TLS 1.3 preferred, 1.2 minimum, AEAD suites only. The common TLS 1.3 handshake (X25519, RSA-PSS)
-and the AES-GCM records are viltrum's own code; the rest is mbedtls 3.6, the TLS library that ships with V.
+cleartext: TLS 1.3 preferred, 1.2 minimum, AEAD suites only. mbedtls 3.6, the TLS library that ships with V,
+does every handshake. A TLS 1.3 session then goes to the Linux kernel (kTLS): viltrum installs the traffic
+keys mbedtls derived, and reads, writes and `sendfile` run as on a cleartext socket. Where the kernel has no
+`tls` module, mbedtls carries the records (a container cannot load it: the host needs `modprobe tls`, and the
+server says once when it is missing). A KeyUpdate from the client ends the session (the kernel cannot
+take the new keys before Linux 6.14); browsers and benchmark clients do not send one.
 ALPN offers `h2` then `http/1.1` on 8443 and `http/1.1` alone on 8081. Certificates are picked per handshake
 and re-read when the files change, which is what `tls_check` exercises on port 9000.
 
@@ -45,17 +49,18 @@ that has not proved itself in production yet, which is what that tier is for.
 The defaults already fit CON-1M: every listener is on `0.0.0.0`, there is no connection cap
 (`max_conns` 0), the keep-alive idle timeout is 60 s, and a connection holds no read or write buffer
 while it is quiet (buffers are lent per event from the worker's pools). On an 8-vCPU VM with 4
-workers, 100,000 held cleartext connections cost the server about 0.6 KB each and 50,000 TLS 1.3
-connections about 6 KB each (the TLS session and the two AES-GCM key tables), with CPU per request
-the same as at 10,000 connections.
+workers, 100,000 held cleartext connections cost the server about 0.6 KB each, and 30,000 TLS 1.3
+connections about 1.4 KB each in the server plus about 4 KB of kernel memory for each kTLS session.
 
 ## Database
 
 `async-db` and `fortunes` read `DATABASE_URL` and size the pool from `DATABASE_MAX_CONN` (minus the
-handful of connections Postgres reserves), shared out among the workers. `pg.v` uses viltrum's own
-Postgres client (`app.postgres`, `app.prepare`, `c.db_query`): both queries are prepared once per
-connection, each worker pipelines its queries on its few connections, and the result resumes the
-request on the worker that sent it; the rows are encoded by `c.json`. With no `DATABASE_URL`, or
+handful of connections Postgres reserves), shared out among the workers. `pg.v` uses libpq,
+PostgreSQL's client library, in its non-blocking mode as a viltrum driver (`app.driver`): each worker
+owns its connections and watches their sockets on its own event loop, both queries are prepared once
+per connection, a request parks (`c.park`) while its query runs, one query at a time on a connection
+(libpq's default), and the result resumes it on the worker that sent it; the rows are encoded by
+`c.json` straight from the `PGresult`. The Dockerfile installs `libpq-dev` to build and `libpq5` to run. With no `DATABASE_URL`, or
 when Postgres is down, `async-db` answers `{"items":[],"count":0}` and `fortunes` answers 503.
 
 `fortunes` appends the request-time row, sorts by message in byte order, and renders `fortunes.html`

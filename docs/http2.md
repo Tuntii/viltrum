@@ -45,8 +45,7 @@ curl -k https://127.0.0.1:8443/            # HTTP/2 (curl offers h2 first)
 curl -k --http1.1 https://127.0.0.1:8443/  # HTTP/1.1, same port
 ```
 
-Both handshake paths choose it: our own TLS 1.3 handshake and mbedtls (TLS 1.2, and the hellos ours leaves to
-it). A client that offers only `http/1.1`, or no ALPN at all, gets HTTP/1.1.
+mbedtls' handshake chooses it. A client that offers only `http/1.1`, or no ALPN at all, gets HTTP/1.1.
 
 A listener with `http2` set reads the first bytes of each connection: the HTTP/2 connection preface makes it an
 HTTP/2 connection, anything else is served as HTTP/1.1 (RFC 9113 3.3, as nginx and h2o do). The

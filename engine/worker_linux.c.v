@@ -884,6 +884,13 @@ fn (mut l Loop) read_pending(mut c Conn) {
 	}
 }
 
+// plain_io is whether c's socket carries plaintext as the application sees it:
+// cleartext, or TLS whose records the kernel does (kTLS).
+@[inline]
+fn (c &Conn) plain_io() bool {
+	return isnil(c.tls) || c.tls.ktls
+}
+
 // read is recv over the connection's transport: bytes read, 0 when the peer closed,
 // -1 when nothing is available now, -2 on error.
 fn (mut l Loop) read(mut c Conn, buf &u8, n int) int {
@@ -981,9 +988,9 @@ fn (mut l Loop) on_readable(mut c Conn) {
 		} else if !c.reading {
 			c.deadline_ms = l.now + l.opts.idle_timeout.milliseconds()
 		}
-		if n < spare && isnil(c.tls) {
-			// short read: the socket is drained, epoll reports more. Not for TLS: a
-			// read returns at most one record, so read until it would block.
+		if n < spare && c.plain_io() {
+			// short read: the socket is drained, epoll reports more. Not for TLS on
+			// mbedtls: a read returns at most one record, so read until it would block.
 			return
 		}
 	}
@@ -1013,7 +1020,7 @@ fn (mut l Loop) flush(mut c Conn) {
 	mut drained := 0 // what on_drain wrote in this flush
 	mut ended := false // and whether it ended its stream
 	mut moved := false // whether the socket took anything: write progress
-	if c.woff < c.wbuf.len && !isnil(l.ring) && !l.direct && isnil(c.tls) && !c.out_armed
+	if c.woff < c.wbuf.len && !isnil(l.ring) && !l.direct && c.plain_io() && !c.out_armed
 		&& l.queue_send(mut c) {
 		return
 	}
@@ -1035,20 +1042,6 @@ fn (mut l Loop) flush(mut c Conn) {
 			c.wbuf.len = 0
 		}
 		c.woff = 0
-		// TLS 1.3 takes what it seals: records the socket has not taken wait in the
-		// session, and wbuf, empty, goes back to the pool meanwhile (Worker.settle)
-		if !isnil(c.tls) && c.tls.out_pending() {
-			r := c.tls.push()
-			if r == -1 {
-				l.arm_out(mut c, moved)
-				return
-			}
-			if r == -2 {
-				l.close(mut c)
-				return
-			}
-			moved = true
-		}
 		if c.file_fd >= 0 {
 			if !l.send_file(mut c, moved) {
 				return
@@ -1226,14 +1219,14 @@ fn (mut l Loop) arm_out(mut c Conn, progressed bool) {
 	c.deadline_ms = l.now + l.opts.write_timeout.milliseconds()
 }
 
-// send_file moves the streamed file on once wbuf is out: on cleartext straight from
-// the page cache to the socket (sendfile), over TLS one buffer at a time through
-// wbuf, which flush then writes. False when the socket is full (EPOLLOUT armed) or
+// send_file moves the streamed file on once wbuf is out: on cleartext and kTLS straight
+// from the page cache to the socket (sendfile; the kernel seals kTLS records), over TLS
+// on mbedtls one buffer at a time through wbuf, which flush then writes. False when the socket is full (EPOLLOUT armed) or
 // the connection was closed; true when there is more for flush to do or it is done.
 // moved says whether this flush already made write progress before the file.
 fn (mut l Loop) send_file(mut c Conn, moved bool) bool {
 	mut progressed := moved
-	if !isnil(c.tls) {
+	if !c.plain_io() {
 		n := if c.file_left < c.wbuf.cap { c.file_left } else { i64(c.wbuf.cap) }
 		got := http1.read_at(c.file_fd, c.wbuf.data, n, c.file_off)
 		if got <= 0 {

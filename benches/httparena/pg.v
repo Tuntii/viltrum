@@ -1,14 +1,56 @@
 module main
 
 import viltrum
+import viltrum.driver
 
-// Postgres for GET /async-db and GET /fortunes through viltrum's own client
-// (App.postgres, Ctx.db_query): each worker keeps a few connections and pipelines the
-// queries on them; a result resumes its request on the worker that sent it.
+// Postgres for GET /async-db and GET /fortunes through libpq, PostgreSQL's own client
+// library, in its non-blocking mode on each worker's event loop (App.driver): every
+// worker owns its share of the connections, a request parks (Ctx.park) until its
+// result arrives, and the callback answers from the PGresult on the same worker. One
+// query at a time on a connection, libpq's default; built with -d pqpipe, each
+// connection runs in libpq's pipeline mode instead (up to 16 queries in flight).
+
+#flag -I/usr/include/postgresql
+#flag -lpq
+#include <libpq-fe.h>
+
+@[typedef]
+struct C.PGconn {}
+
+@[typedef]
+struct C.PGresult {}
+
+fn C.PQconnectdb(conninfo &char) &C.PGconn
+fn C.PQstatus(conn &C.PGconn) int
+fn C.PQerrorMessage(conn &C.PGconn) &char
+fn C.PQprepare(conn &C.PGconn, name &char, query &char, n int, types voidptr) &C.PGresult
+fn C.PQresultStatus(res &C.PGresult) int
+fn C.PQclear(res &C.PGresult)
+fn C.PQsetnonblocking(conn &C.PGconn, arg int) int
+fn C.PQsocket(conn &C.PGconn) int
+fn C.PQsendQueryPrepared(conn &C.PGconn, name &char, n int, values &&char, lengths &int, formats &int, result_format int) int
+fn C.PQflush(conn &C.PGconn) int
+fn C.PQconsumeInput(conn &C.PGconn) int
+fn C.PQisBusy(conn &C.PGconn) int
+fn C.PQgetResult(conn &C.PGconn) &C.PGresult
+fn C.PQntuples(res &C.PGresult) int
+fn C.PQgetvalue(res &C.PGresult, row int, col int) &char
+fn C.PQgetlength(res &C.PGresult, row int, col int) int
+fn C.PQenterPipelineMode(conn &C.PGconn) int
+fn C.PQpipelineSync(conn &C.PGconn) int
+fn C.PQfinish(conn &C.PGconn)
 
 const pg_sql = r'SELECT id, name, category, price, quantity, active, tags::text, rating_score, rating_count FROM items WHERE price BETWEEN $1::int AND $2::int LIMIT $3::int'
 
 const pg_fortune_sql = 'SELECT id, message FROM fortune'
+
+const q_items = u8(0)
+const q_fortunes = u8(1)
+
+// A parked request waits at most this long, then answers as if the query failed.
+const pq_wait_ms = 10000
+
+const pq_depth = $if pqpipe ? { 16 } $else { 1 }
 
 struct Fortune {
 	id      int
@@ -34,9 +76,34 @@ mut:
 }
 
 struct Db {
-	on       bool
-	items    viltrum.Statement
-	fortunes viltrum.Statement
+	on bool
+	id driver.DriverId
+}
+
+struct PqQuery {
+	kind   u8
+	p      [3]int
+	ticket driver.Ticket
+}
+
+struct PqConn {
+mut:
+	pg       &C.PGconn = unsafe { nil }
+	fd       int
+	inflight []PqQuery // sent, oldest first
+	got      bool      // the oldest has its result; its NULL ends it
+	writing  bool
+}
+
+// PqDriver is one worker's connections and the queries waiting for one of them.
+struct PqDriver {
+mut:
+	conns   []PqConn
+	queue   []PqQuery
+	head    int
+	nums    [3][16]u8 // the parameters as text, copied by libpq when sent
+	vals    [3]voidptr
+	resumed []&C.PGresult // handed to callbacks this turn, cleared in tick after them
 }
 
 // new_db declares the database at url with conns connections in all; without a url
@@ -46,15 +113,336 @@ fn new_db(mut app viltrum.App, url string, conns int) Db {
 		return Db{}
 	}
 	per_worker := if conns > app.worker_count() { conns / app.worker_count() } else { 1 }
-	pg := app.postgres(url, viltrum.PgOptions{ max_conns: per_worker }) or {
-		eprintln('async-db: ${err.msg()}')
-		return Db{}
-	}
+	id := app.driver(fn [url, per_worker] (mut io driver.DriverIo) !driver.Driver {
+		return new_pq(mut io, url, per_worker)
+	})
 	return Db{
-		on:       true
-		items:    app.prepare(pg, pg_sql) or { panic(err) }
-		fortunes: app.prepare(pg, pg_fortune_sql) or { panic(err) }
+		on: true
+		id: id
 	}
+}
+
+// new_pq connects a worker's n connections. One that fails is left out: the benchmark
+// starts the server once Postgres is ready and seeded.
+// shortcut: a connection that fails or breaks is not opened again; reconnect in tick
+// if the entry ever has to ride out a database restart.
+fn new_pq(mut io driver.DriverIo, url string, n int) &PqDriver {
+	mut d := &PqDriver{
+		queue:   []PqQuery{cap: 1024}
+		resumed: []&C.PGresult{cap: 64}
+	}
+	for _ in 0 .. n {
+		pg := C.PQconnectdb(&char(url.str))
+		if C.PQstatus(pg) != C.CONNECTION_OK {
+			eprintln('async-db: ${unsafe { cstring_to_vstring(C.PQerrorMessage(pg)) }}')
+			C.PQfinish(pg)
+			continue
+		}
+		for name, text in {
+			'adb': pg_sql
+			'fts': pg_fortune_sql
+		} {
+			res := C.PQprepare(pg, &char(name.str), &char(text.str), 0, unsafe { nil })
+			C.PQclear(res) // a database without the fortune table still serves async-db
+		}
+		C.PQsetnonblocking(pg, 1)
+		$if pqpipe ? {
+			C.PQenterPipelineMode(pg)
+		}
+		fd := C.PQsocket(pg)
+		d.conns << PqConn{
+			pg:       pg
+			fd:       fd
+			inflight: []PqQuery{cap: pq_depth}
+		}
+		io.watch(fd, true, false)
+	}
+	return d
+}
+
+// live is whether any connection can take a query.
+fn (d &PqDriver) live() bool {
+	for pc in d.conns {
+		if !isnil(pc.pg) {
+			return true
+		}
+	}
+	return false
+}
+
+// submit runs on the worker in a handler, without the loop's io: it sends q on a
+// connection with room, or queues it for dispatch, which runs when a result comes in.
+fn (mut d PqDriver) submit(q PqQuery) {
+	for mut pc in d.conns {
+		if isnil(pc.pg) || pc.inflight.len >= pq_depth {
+			continue
+		}
+		$if pqpipe ? {
+			if pc.inflight.len > 0 {
+				continue // a batch is out; the queue is sent with the next one
+			}
+		}
+		if d.send(mut pc, q) {
+			pc.inflight << q
+			$if pqpipe ? {
+				C.PQpipelineSync(pc.pg)
+			}
+			if C.PQflush(pc.pg) == 1 {
+				// shortcut: without the loop's io a handler cannot wait for the socket to
+				// take the rest, so it waits here; a query is ~100 bytes and Postgres reads
+				// as it goes, so this needs a full socket. Upgrade if Ctx gets the io.
+				C.PQsetnonblocking(pc.pg, 0)
+				C.PQflush(pc.pg)
+				C.PQsetnonblocking(pc.pg, 1)
+			}
+			return
+		}
+	}
+	d.queue << q
+}
+
+// dispatch sends queued queries to connections with room for them.
+fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
+	for mut pc in d.conns {
+		if d.head == d.queue.len {
+			break
+		}
+		if pc.inflight.len >= pq_depth || isnil(pc.pg) {
+			continue
+		}
+		mut sent := 0
+		for d.head < d.queue.len && pc.inflight.len < pq_depth {
+			q := d.queue[d.head]
+			if !d.send(mut pc, q) {
+				io.resume_err(q.ticket, .closed)
+			} else {
+				pc.inflight << q
+				sent++
+			}
+			d.head++
+		}
+		$if pqpipe ? {
+			if sent > 0 {
+				C.PQpipelineSync(pc.pg)
+			}
+		}
+		d.flush(mut io, mut pc)
+	}
+	if d.head == d.queue.len {
+		d.queue.clear()
+		d.head = 0
+	}
+}
+
+fn (mut d PqDriver) send(mut pc PqConn, q PqQuery) bool {
+	if q.kind == q_fortunes {
+		return C.PQsendQueryPrepared(pc.pg, c'fts', 0, unsafe { nil }, unsafe { nil },
+			unsafe { nil }, 0) == 1
+	}
+	for i in 0 .. 3 {
+		d.vals[i] = put_int(mut d.nums[i], q.p[i])
+	}
+	return C.PQsendQueryPrepared(pc.pg, c'adb', 3, unsafe { &&char(&d.vals[0]) }, unsafe { nil },
+		unsafe { nil }, 0) == 1
+}
+
+// put_int writes v as decimal text with a NUL into buf, and returns buf.
+fn put_int(mut buf [16]u8, v int) voidptr {
+	mut x := if v < 0 { u64(-i64(v)) } else { u64(v) }
+	mut tmp := [16]u8{}
+	mut n := 0
+	for {
+		tmp[n] = u8(`0` + x % 10)
+		n++
+		x /= 10
+		if x == 0 {
+			break
+		}
+	}
+	mut j := 0
+	if v < 0 {
+		buf[0] = `-`
+		j = 1
+	}
+	for n > 0 {
+		n--
+		buf[j] = tmp[n]
+		j++
+	}
+	buf[j] = 0
+	return unsafe { &buf[0] }
+}
+
+fn (mut d PqDriver) flush(mut io driver.DriverIo, mut pc PqConn) {
+	want := C.PQflush(pc.pg) == 1
+	if want != pc.writing {
+		pc.writing = want
+		io.watch(pc.fd, true, want)
+	}
+}
+
+fn (mut d PqDriver) conn_of(fd int) int {
+	for i, pc in d.conns {
+		if pc.fd == fd && !isnil(pc.pg) {
+			return i
+		}
+	}
+	return -1
+}
+
+fn (mut d PqDriver) readable(mut io driver.DriverIo, fd int) {
+	i := d.conn_of(fd)
+	if i < 0 {
+		return
+	}
+	mut pc := &d.conns[i]
+	if C.PQconsumeInput(pc.pg) == 0 {
+		d.broken(mut io, mut pc)
+		return
+	}
+	for C.PQisBusy(pc.pg) == 0 {
+		res := C.PQgetResult(pc.pg)
+		if isnil(res) {
+			if !pc.got {
+				break // nothing more has arrived
+			}
+			pc.got = false
+			pc.inflight.delete(0)
+			continue
+		}
+		$if pqpipe ? {
+			if C.PQresultStatus(res) == C.PGRES_PIPELINE_SYNC {
+				C.PQclear(res)
+				continue
+			}
+		}
+		if pc.inflight.len == 0 || pc.got {
+			C.PQclear(res) // a second result for one query: not ours to answer
+			continue
+		}
+		pc.got = true
+		// the callback reads the result in place; tick clears it once this turn's
+		// resumes have run, including one dropped for a request that timed out or
+		// whose client left
+		d.resumed << res
+		io.resume(pc.inflight[0].ticket, u64(voidptr(res)))
+		io.wake_at(0)
+	}
+	d.dispatch(mut io)
+}
+
+fn (mut d PqDriver) broken(mut io driver.DriverIo, mut pc PqConn) {
+	for q in pc.inflight {
+		io.resume_err(q.ticket, .closed)
+	}
+	pc.inflight.clear()
+	io.unwatch(pc.fd)
+	C.PQfinish(pc.pg)
+	pc.pg = unsafe { nil }
+	if !d.live() {
+		for d.head < d.queue.len {
+			io.resume_err(d.queue[d.head].ticket, .closed)
+			d.head++
+		}
+		d.queue.clear()
+		d.head = 0
+	}
+}
+
+fn (mut d PqDriver) writable(mut io driver.DriverIo, fd int) {
+	i := d.conn_of(fd)
+	if i >= 0 {
+		d.flush(mut io, mut d.conns[i])
+	}
+}
+
+// tick runs after this turn's resumes (wake_at(0) in readable): their callbacks are
+// done with the results.
+fn (mut d PqDriver) tick(mut io driver.DriverIo, now u64) {
+	for res in d.resumed {
+		C.PQclear(res)
+	}
+	d.resumed.clear()
+}
+
+fn (mut d PqDriver) close(mut io driver.DriverIo) {
+	d.tick(mut io, 0)
+	for mut pc in d.conns {
+		if !isnil(pc.pg) {
+			io.unwatch(pc.fd)
+			C.PQfinish(pc.pg)
+			pc.pg = unsafe { nil }
+		}
+	}
+}
+
+// pq_items answers async-db through this worker's connections: the empty page when it
+// has none.
+fn pq_items(mut c viltrum.Ctx, db Db, min int, max int, limit int, arg u64) {
+	mut d := c.driver(db.id)
+	if mut d is PqDriver {
+		if d.live() {
+			t := c.park(pq_wait_ms, items_done, arg)
+			d.submit(PqQuery{
+				kind:   q_items
+				p:      [min, max, limit]!
+				ticket: t
+			})
+			return
+		}
+	}
+	c.json(200, DbPage{})
+}
+
+// pq_fortunes answers fortunes through this worker's connections: 503 when it has none.
+fn pq_fortunes(mut c viltrum.Ctx, db Db, arg u64) {
+	mut d := c.driver(db.id)
+	if mut d is PqDriver {
+		if d.live() {
+			t := c.park(pq_wait_ms, fortunes_done, arg)
+			d.submit(PqQuery{
+				kind:   q_fortunes
+				ticket: t
+			})
+			return
+		}
+	}
+	c.text(503, 'database unavailable')
+}
+
+// pq_rows is the rows a parked request was resumed with, or nil after an error. The
+// driver clears the result after the callback.
+fn pq_rows(mut c viltrum.Ctx) &C.PGresult {
+	r := c.resumed()
+	if r.err != .none || r.val == 0 {
+		return unsafe { nil }
+	}
+	res := unsafe { &C.PGresult(voidptr(r.val)) }
+	if C.PQresultStatus(res) != C.PGRES_TUPLES_OK {
+		return unsafe { nil }
+	}
+	return res
+}
+
+// pq_text is a view of a column, valid until the result is cleared.
+fn pq_text(res &C.PGresult, row int, col int) string {
+	return unsafe { tos(&u8(C.PQgetvalue(res, row, col)), C.PQgetlength(res, row, col)) }
+}
+
+fn pq_int(res &C.PGresult, row int, col int) int {
+	p := unsafe { &u8(C.PQgetvalue(res, row, col)) }
+	n := C.PQgetlength(res, row, col)
+	mut v := 0
+	mut i := 0
+	neg := n > 0 && unsafe { p[0] } == `-`
+	if neg {
+		i = 1
+	}
+	for i < n {
+		v = v * 10 + int(unsafe { p[i] } - `0`)
+		i++
+	}
+	return if neg { -v } else { v }
 }
 
 // items_done answers async-db from the rows; a failed query answers the empty page.
@@ -62,28 +450,54 @@ fn new_db(mut app viltrum.App, url string, conns int) Db {
 // page allocates nothing once its items have grown. Behind a pointer: no GC lock
 // around c.json.
 fn items_done(mut c viltrum.Ctx, arg u64) {
-	mut r := c.queried()
-	if r.err != .none {
+	res := pq_rows(mut c)
+	if isnil(res) {
 		c.json(200, DbPage{})
 		return
 	}
 	mut page := unsafe { &DbPage(voidptr(arg)) }
 	page.items.clear()
-	for r.next() {
+	for i in 0 .. C.PQntuples(res) {
 		page.items << DbItem{
-			id:       r.col_int(0)
-			name:     r.col_text(1)
-			category: r.col_text(2)
-			price:    r.col_int(3)
-			quantity: r.col_int(4)
-			active:   r.col_bool(5)
-			tags:     r.col_text(6)
+			id:       pq_int(res, i, 0)
+			name:     pq_text(res, i, 1)
+			category: pq_text(res, i, 2)
+			price:    pq_int(res, i, 3)
+			quantity: pq_int(res, i, 4)
+			active:   unsafe { C.PQgetvalue(res, i, 5)[0] } == `t`
+			tags:     pq_text(res, i, 6)
 			rating:   Rating{
-				score: r.col_int(7)
-				count: r.col_int(8)
+				score: pq_int(res, i, 7)
+				count: pq_int(res, i, 8)
 			}
 		}
 	}
 	page.count = page.items.len
 	c.json(200, *page)
+}
+
+// fortunes_done adds the request-time row to the rows, sorts them by message in byte
+// order and renders fortunes.html. The messages are views of the result, valid here.
+// arg is the worker's own page (fortunes_pages): its rows are reused, so a page
+// allocates nothing once they have grown, and the GC does not stop the workers for
+// them. The rows stay behind a pointer: as a local array, V -prod would walk all of
+// them around every call statement and, past 32, under the GC's global lock (see
+// docs/request-response.md).
+fn fortunes_done(mut c viltrum.Ctx, arg u64) {
+	res := pq_rows(mut c)
+	if isnil(res) || C.PQntuples(res) == 0 {
+		c.text(503, 'database unavailable')
+		return
+	}
+	mut page := unsafe { &FortunesPage(voidptr(arg)) }
+	page.rows.clear()
+	for i in 0 .. C.PQntuples(res) {
+		page.rows << Fortune{
+			id:      pq_int(res, i, 0)
+			message: pq_text(res, i, 1)
+		}
+	}
+	page.rows << Fortune{0, 'Additional fortune added at request time.'}
+	page.rows.sort(a.message < b.message)
+	c.render(200, fortunes_tpl, *page)
 }

@@ -273,6 +273,100 @@ fn test_tls_request_and_alpn() {
 	s.close() or {}
 }
 
+// ktls_on reports whether the server side of the established connections on addr's port
+// has its records in the kernel: `ss` names the socket's upper-layer protocol.
+fn ktls_on(addr string) bool {
+	port := addr.all_after_last(':')
+	return sh('ss -tniHe state established "( sport = :${port} )"').output.contains('tcp-ulp-tls')
+}
+
+// ktls_host is whether this kernel has kTLS loaded, as it is once any socket used it.
+fn ktls_host() bool {
+	return os.exists('/sys/module/tls')
+}
+
+// After mbedtls' handshake a TLS 1.3 session's records go to the kernel.
+fn test_ktls_session_is_kernel() {
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	mut s := tls_dial(addrs[0])
+	s.write_string('GET /p/k HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	mut r := TlsReader{}
+	st, body := r.response(mut s) or { panic(err) }
+	assert st == 200 && body == '/p/k'
+	if !ktls_host() {
+		eprintln('skipped: no kTLS module on this host')
+		s.close() or {}
+		return
+	}
+	assert ktls_on(addrs[0])
+	s.write_string('GET /p/k2 HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	st2, body2 := r.response(mut s) or { panic(err) }
+	assert st2 == 200 && body2 == '/p/k2'
+	s.close() or {}
+}
+
+// A request sent right behind the client's Finished, in the same flight, is answered:
+// it stayed in the socket for the kernel rather than in a read-ahead.
+fn test_request_with_finished() {
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
+		return
+	}
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', '${echo_last}; sleep 0.4')
+	assert out.ends_with('hello\n'), out
+}
+
+// A client that sends its request and then close_notify at once (s_client at the end of
+// its input): on kTLS the alert reaches recv as EIO, and the connection closes without
+// taking the worker down or spinning on it.
+fn test_ktls_request_then_close_notify() {
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
+		return
+	}
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+	}
+	for _ in 0 .. 3 {
+		openssl_session(addrs[0], '-tls1_3 -quiet -no_ign_eof', echo_req)
+	}
+	// the worker serves the next connection as before
+	mut s := tls_dial(addrs[0])
+	s.write_string('GET /p/next HTTP/1.1\r\nHost: x\r\n\r\n') or { panic(err) }
+	mut r := TlsReader{}
+	st, body := r.response(mut s) or { panic(err) }
+	assert st == 200 && body == '/p/next'
+	s.close() or {}
+}
+
+// With kTLS off (no module, or VILTRUM_NO_KTLS) the records stay on mbedtls.
+fn test_ktls_fallback() {
+	os.setenv('VILTRUM_NO_KTLS', '1', true)
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	os.unsetenv('VILTRUM_NO_KTLS')
+	defer {
+		stop.request()
+	}
+	mut s := tls_dial(addrs[0])
+	assert !ktls_on(addrs[0])
+	body := 'e'.repeat(64 * 1024)
+	s.write_string('POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: ${body.len}\r\n\r\n${body}') or {
+		panic(err)
+	}
+	mut r := TlsReader{}
+	st, got := r.response(mut s) or { panic(err) }
+	assert st == 200 && got == body
+	s.close() or {}
+}
+
 // Many records each way: a pipelined burst around a 5 MB response, read late so the
 // server's writes stop part way through records.
 fn test_tls_pipelined_burst_and_partial_writes() {
@@ -653,11 +747,12 @@ const echo_req = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\
 // echo_last asks the server to close after answering, so s_client ends there
 const echo_last = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n"'
 
-// TLS 1.3 with AES-GCM moves to tls13 after the handshake. mbedtls answers a client's
-// KeyUpdate with an error, so this passing is also what shows the move happened.
+// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. A client's KeyUpdate ends
+// the connection, on the kernel's records (kTLS rekeys only from Linux 6.14) and on
+// mbedtls' alike: the request before it is answered, nothing after it.
 fn test_tls13_records_with_openssl() {
-	if !have_openssl() || !aesgcm_supported {
-		eprintln('skipped: needs openssl and an AES-NI/PCLMUL build')
+	if !have_openssl() {
+		eprintln('skipped: needs openssl')
 		return
 	}
 	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
@@ -666,10 +761,11 @@ fn test_tls13_records_with_openssl() {
 	}
 	// K: the client updates and asks us to update as well; k: it only updates
 	for cmd in ['K', 'k'] {
+		t0 := time.now()
 		out := openssl_session(addrs[0], '-tls1_3',
-			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_last}; sleep 0.5')
-		assert out.count('KEYUPDATE') == 2, out
-		assert out.count('\nhello\n') == 3, out
+			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; ${echo_last}; sleep 0.5')
+		assert out.count('\nhello\n') == 1, out
+		assert time.since(t0) < 5 * time.second, out
 	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
@@ -703,6 +799,85 @@ fn test_tls_file_is_streamed_in_order() {
 	st3, b3 := r.response(mut s) or { panic(err) }
 	assert st3 == 200 && b3 == '/p/3'
 	s.close() or {}
+}
+
+// Only a kernel without the tls ULP turns kTLS off for a listener. A socket the
+// kernel refuses for its own state (a client gone right after Finished: ENOTCONN)
+// leaves that one session on mbedtls; it used to turn kTLS off for every later one.
+fn test_ktls_ulp_refusal_is_per_socket() {
+	fd := C.socket(C.AF_INET, C.SOCK_STREAM, 0)
+	assert fd >= 0
+	r := C.viltrum_ktls_ulp(fd)
+	C.close(fd)
+	// not connected: this socket only. Without the module loaded and without
+	// CAP_NET_ADMIN to load it (a CI runner), the kernel says ENOENT first.
+	assert r == -1 || (r == -3 && !ktls_host())
+}
+
+// tcp_pair is a connected loopback pair: the dialled end, the accepted end.
+fn tcp_pair() (&net.TcpConn, &net.TcpConn) {
+	mut l := net.listen_tcp(.ip, '127.0.0.1:0') or { panic(err) }
+	addr := l.addr() or { panic(err) }
+	c := net.dial_tcp(addr.str()) or { panic(err) }
+	a := l.accept() or { panic(err) }
+	l.close() or {}
+	return c, a
+}
+
+// A kernel that refuses the keys before it took the first direction (an old kernel, a
+// suite it lacks) leaves the session to mbedtls: -1, not the -2 that closes it.
+fn test_ktls_keys_refused_first_leave_the_session() {
+	mut c, mut a := tcp_pair()
+	secrets := C.viltrum_tls_secrets{
+		len:  32
+		have: 3
+	}
+	seq := [8]u8{}
+	// no tls ULP on this socket: the kernel refuses TLS_TX
+	assert C.viltrum_ktls_keys(a.sock.handle, 0x1301, &secrets, &seq[0], &seq[0]) == -1
+	c.close() or {}
+	a.close() or {}
+}
+
+// The fallback above is safe: a socket with the tls ULP whose TLS_TX the kernel refused
+// still carries bytes as they are, so mbedtls' records pass through untouched.
+fn test_ktls_refused_tx_passes_bytes_through() {
+	if !ktls_host() {
+		eprintln('skipped: no kTLS module on this host')
+		return
+	}
+	mut c, mut a := tcp_pair()
+	assert C.viltrum_ktls_ulp(a.sock.handle) == 0
+	mut bogus := [40]u8{}
+	bogus[0] = 0x04 // version 0x0304 (TLS 1.3), little-endian u16
+	bogus[1] = 0x03
+	bogus[2] = 0x0f // cipher_type 9999: none the kernel knows
+	bogus[3] = 0x27
+	assert C.setsockopt(a.sock.handle, C.SOL_TLS, C.TLS_TX, &bogus[0], 40) != 0
+	a.write_string('ping') or { panic(err) }
+	mut buf := []u8{len: 4}
+	c.read(mut buf) or { panic(err) }
+	assert buf.bytestr() == 'ping'
+	c.write_string('pong') or { panic(err) }
+	a.read(mut buf) or { panic(err) }
+	assert buf.bytestr() == 'pong'
+	c.close() or {}
+	a.close() or {}
+}
+
+// A kTLS session counts the records it hands the kernel and stops at 2^24, where
+// AES-GCM's margin ends (RFC 8446 5.5): at least one record a send, one per 16 KiB.
+fn test_ktls_tx_records() {
+	mut n, mut ok := ktls_tx_spend(0, 1)
+	assert n == 1 && ok
+	n, ok = ktls_tx_spend(0, 16384)
+	assert n == 1 && ok
+	n, ok = ktls_tx_spend(10, 16385)
+	assert n == 12 && ok
+	n, ok = ktls_tx_spend(tls13_rekey_at - 1, 10)
+	assert n == tls13_rekey_at && ok
+	_, ok = ktls_tx_spend(tls13_rekey_at, 10)
+	assert !ok
 }
 
 // sh runs cmd through /bin/sh like os.execute, which V master deprecates.

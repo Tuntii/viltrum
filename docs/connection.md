@@ -20,9 +20,9 @@
   A write buffer one response grew, up to 256 KiB, is kept apart, at most 32 per worker, for HTTP/2
   connections and for HTTP/1.1 connections that have answered with a response that large before: they take
   one before they answer, so a page past 16 KiB does not grow a new buffer each time. The rest go back to
-  the GC. TLS sessions borrow their record
-  buffers the same way, and mbedtls' context exists only while mbedtls has the session (TLS 1.2, or a
-  handshake viltrum's own TLS 1.3 code passes on).
+  the GC. A TLS handshake borrows its read-ahead the
+  same way, and mbedtls' context exists only while mbedtls has the session: the handshake, and the records of
+  sessions the kernel does not take (TLS 1.2, or a host without kTLS).
 - Every complete request in a read is served, and the responses go out in one `send`. On cleartext
   connections the sends of one turn of the loop go to the kernel together, in one `io_uring_enter` (Linux
   5.7 or later): output up to 4 KiB is copied into one buffer per worker for that (it grows to the busiest

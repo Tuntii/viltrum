@@ -51,16 +51,25 @@ mut:
 	server [48]u8
 	len    u64
 	have   int
+	suite  int
 }
+
+fn C.viltrum_ktls_control(fd int, buf &u8, n u64, typ &int) int
+fn C.viltrum_ktls_rekey(fd int, s &C.viltrum_tls_secrets, dir int) int
+fn C.viltrum_ktls_key_update(fd int) int
 
 fn C.viltrum_tls_set_export(ssl &C.mbedtls_ssl_context, s &C.viltrum_tls_secrets)
 fn C.viltrum_tls_wipe(p voidptr, n u64)
 
 // largest plaintext handed to one mbedtls_ssl_write: one TLS record
 const tls_record_max = 16384
-// Records a kTLS session hands the kernel before it ends: AES-GCM keeps its margin for
-// 2^24.5 full records (RFC 8446 5.5), and the nonce must never repeat.
+// Records a kTLS session seals under one key before it moves to the next (KeyUpdate):
+// AES-GCM keeps its margin for 2^24.5 full records (RFC 8446 5.5), and the nonce must
+// never repeat.
 const tls13_rekey_at = u64(1) << 24
+// KeyUpdates a client may send on one connection: each costs us two key derivations
+// and two setsockopt calls
+const tls13_updates_max = 1024
 // read-ahead under a TLS session: a full record and the start of the next
 const tls_read_ahead = 16 * 1024
 
@@ -254,8 +263,13 @@ mut:
 	wlen        int // length of a record mbedtls holds half written; the retry must pass it again
 	fd          &int = unsafe { nil } // the Conn's fd
 	ktls        bool // records are done by the kernel: the socket reads and writes plaintext
-	tx_records  u64  // records a kTLS session has handed the kernel (ktls_tx_spend)
+	tx_records  u64  // records a kTLS session has sealed under its current key (spend)
+	tx_update   bool // our KeyUpdate goes before the next byte we send (send_key_update)
+	updates     int  // KeyUpdates the client has sent (control)
 	h2          bool // ALPN chose h2: the connection speaks HTTP/2 once the handshake is done
+	// TLS 1.3 traffic secrets, as mbedtls' handshake exports them; a kTLS session keeps
+	// them to derive its next keys, a session left on mbedtls wipes them
+	secrets C.viltrum_tls_secrets
 }
 
 // TlsHs is what a session needs only while it shakes hands, or while mbedtls has it.
@@ -264,8 +278,7 @@ mut:
 @[heap]
 struct TlsHs {
 mut:
-	ssl     C.mbedtls_ssl_context
-	secrets C.viltrum_tls_secrets // TLS 1.3 traffic secrets, as mbedtls' handshake exports them
+	ssl C.mbedtls_ssl_context
 }
 
 // hs_take lends a handshake state; hs_give takes it back. Each worker keeps the ones
@@ -287,7 +300,6 @@ fn (mut t TlsConn) hs_give() {
 	}
 	t.mbed_end()
 	mut h := t.hs
-	C.viltrum_tls_wipe(&h.secrets, sizeof(C.viltrum_tls_secrets))
 	mut s := t.srv
 	s.hs_free << h
 	t.hs = unsafe { nil }
@@ -332,6 +344,8 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	t.fd = &c.fd
 	t.ktls = false
 	t.tx_records = 0
+	t.tx_update = false
+	t.updates = 0
 	t.h2 = false
 	t.handshaking = true
 	t.wlen = 0
@@ -360,7 +374,7 @@ fn (mut t TlsConn) mbed_start() bool {
 	t.mbed = true
 	C.mbedtls_ssl_set_user_data_p(&h.ssl, t)
 	C.viltrum_tls_bind_bio(&h.ssl, &t.bio)
-	C.viltrum_tls_set_export(&h.ssl, &h.secrets)
+	C.viltrum_tls_set_export(&h.ssl, &t.secrets)
 	return true
 }
 
@@ -408,8 +422,17 @@ fn (mut t TlsConn) handshake() int {
 // nothing is available now, -2 on error.
 fn (mut t TlsConn) read(buf &u8, n int) int {
 	if t.ktls {
-		r := C.viltrum_ktls_recv(*t.fd, buf, u64(n))
-		return if r == -3 { -2 } else { r }
+		for {
+			r := C.viltrum_ktls_recv(*t.fd, buf, u64(n))
+			if r != -3 {
+				return r
+			}
+			// a record that is not application data: a KeyUpdate goes on, the rest ends
+			k := t.control()
+			if k != 1 {
+				return k
+			}
+		}
 	}
 	ret := int(C.mbedtls_ssl_read(&t.hs.ssl, buf, u64(n)))
 	if ret > 0 {
@@ -429,14 +452,15 @@ fn (mut t TlsConn) read(buf &u8, n int) int {
 // writes at most one record; on kTLS the kernel takes what the socket does.
 fn (mut t TlsConn) write(buf &u8, n int) int {
 	if t.ktls {
-		// shortcut: the kernel rekeys TLS 1.3 only from Linux 6.14, so a session that has
-		// sealed 2^24 records ends instead of sending a KeyUpdate; rekey once kernels have it
-		if t.tx_records >= tls13_rekey_at {
-			return -2
+		if t.tx_update {
+			u := t.send_key_update()
+			if u < 0 {
+				return u
+			}
 		}
 		r := C.viltrum_ktls_send(*t.fd, buf, u64(n))
 		if r > 0 {
-			t.tx_records, _ = ktls_tx_spend(t.tx_records, r)
+			t.spend(r)
 		}
 		return r
 	}
@@ -460,13 +484,65 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 }
 
 // ktls_tx_spend counts the records a send of n bytes makes, at least one and one per
-// 16 KiB, onto records; false once records has reached tls13_rekey_at.
-fn ktls_tx_spend(records u64, n int) (u64, bool) {
-	if records >= tls13_rekey_at {
-		return records, false
-	}
+// 16 KiB, onto records.
+fn ktls_tx_spend(records u64, n int) u64 {
 	k := if n <= 0 { u64(1) } else { u64(n + tls_record_max - 1) / tls_record_max }
-	return records + k, true
+	return records + k
+}
+
+// spend counts what the kernel took from a kTLS session, by send, sendfile or io_uring;
+// at tls13_rekey_at records our KeyUpdate goes before the next send.
+fn (mut t TlsConn) spend(n int) {
+	t.tx_records = ktls_tx_spend(t.tx_records, n)
+	if t.tx_records >= tls13_rekey_at {
+		t.tx_update = true // cold: once per 2^24 records
+	}
+}
+
+// send_key_update sends our KeyUpdate under the keys it retires, then gives the kernel
+// the next ones: 0 done, -1 the socket is full (call again once it is writable), -2 an
+// error, a kernel before 6.14 among them: it takes no second key, so the session ends.
+fn (mut t TlsConn) send_key_update() int {
+	r := C.viltrum_ktls_key_update(*t.fd)
+	if r != 0 {
+		return r
+	}
+	if C.viltrum_ktls_rekey(*t.fd, &t.secrets, C.TLS_TX) != 0 {
+		return -2
+	}
+	t.tx_records = 0
+	t.tx_update = false
+	return 0
+}
+
+// control reads the record a kTLS recv stopped at: 1 a KeyUpdate, taken (read on), 0
+// the peer's close_notify, -1 nothing yet, -2 anything else, or a KeyUpdate a kernel
+// before 6.14 cannot take.
+fn (mut t TlsConn) control() int {
+	mut b := [64]u8{}
+	mut typ := 0
+	n := C.viltrum_ktls_control(*t.fd, &b[0], 64, &typ)
+	if n <= 0 {
+		return n
+	}
+	if typ == 21 {
+		return if n == 2 && b[1] == 0 { 0 } else { -2 } // close_notify, or an error alert
+	}
+	// a KeyUpdate ends its record (RFC 8446 5.1): exactly its 5 bytes
+	if typ != 22 || n != 5 || b[0] != 24 || b[1] != 0 || b[2] != 0 || b[3] != 1 || b[4] > 1 {
+		return -2
+	}
+	t.updates++
+	if t.updates > tls13_updates_max {
+		return -2
+	}
+	if C.viltrum_ktls_rekey(*t.fd, &t.secrets, C.TLS_RX) != 0 {
+		return -2
+	}
+	if b[4] == 1 {
+		t.tx_update = true // update_requested: ours goes before the next byte we send
+	}
+	return 1
 }
 
 // go_ktls hands a finished TLS 1.3 session's records to the kernel. A session the
@@ -476,7 +552,7 @@ fn (mut t TlsConn) go_ktls() bool {
 	mut h := t.hs
 	mut s := t.srv
 	if !s.no_ktls && C.mbedtls_ssl_check_pending(&h.ssl) == 0 && t.bio.off == t.bio.len {
-		r := C.viltrum_ktls_install(*t.fd, &h.ssl, &h.secrets)
+		r := C.viltrum_ktls_install(*t.fd, &h.ssl, &t.secrets)
 		if r == 0 {
 			t.ktls = true
 			return true
@@ -492,6 +568,7 @@ fn (mut t TlsConn) go_ktls() bool {
 			}
 		}
 	}
+	C.viltrum_tls_wipe(&t.secrets, sizeof(C.viltrum_tls_secrets)) // mbedtls keeps its own
 	t.bio.exact = 0
 	return true
 }
@@ -531,6 +608,7 @@ fn (mut t TlsConn) close() {
 	t.release()
 	t.handshaking = false
 	t.hs_give() // mbedtls' context, if any, is freed here
+	C.viltrum_tls_wipe(&t.secrets, sizeof(C.viltrum_tls_secrets))
 }
 
 // tls_settle takes back t's read-ahead once the session no longer needs it: the kernel

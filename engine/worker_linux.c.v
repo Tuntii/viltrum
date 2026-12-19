@@ -893,10 +893,11 @@ fn (mut l Loop) read_pending(mut c Conn) {
 }
 
 // plain_io is whether c's socket carries plaintext as the application sees it:
-// cleartext, or TLS whose records the kernel does (kTLS).
+// cleartext, or TLS whose records the kernel does (kTLS), unless a KeyUpdate is due:
+// that goes out through TlsConn.write, before the next byte.
 @[inline]
 fn (c &Conn) plain_io() bool {
-	return isnil(c.tls) || c.tls.ktls
+	return isnil(c.tls) || (c.tls.ktls && !c.tls.tx_update)
 }
 
 // read is recv over the connection's transport: bytes read, 0 when the peer closed,
@@ -1169,6 +1170,9 @@ fn (mut l Loop) send_batch() {
 		}
 		mut c := l.sconns[i]
 		c.sending = false
+		if !isnil(c.tls) && e.sent > 0 {
+			c.tls.spend(e.sent) // kTLS: the kernel sealed it
+		}
 		if e.sent == e.len && c.wbuf.len == 0 && !c.close_after && c.file_fd < 0 && isnil(c.st)
 			&& isnil(c.h2) {
 			// all out and nothing behind it: flush would only lend buffers and settle take them back
@@ -1257,6 +1261,12 @@ fn (mut l Loop) send_file(mut c Conn, moved bool) bool {
 		if r > 0 {
 			c.file_left -= r
 			progressed = true
+			if !isnil(c.tls) {
+				c.tls.spend(int(r)) // kTLS: the kernel sealed it
+				if c.tls.tx_update && c.file_left > 0 {
+					return true // cold: the KeyUpdate goes first, through flush and write
+				}
+			}
 			continue
 		}
 		if r < 0 && (C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK) {

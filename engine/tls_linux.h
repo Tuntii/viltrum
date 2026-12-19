@@ -202,6 +202,7 @@ typedef struct {
 	unsigned char server[48];
 	size_t len;
 	int have; // 1: client, 2: server
+	int suite; // the cipher suite, once the kernel has the records (viltrum_ktls_install)
 } viltrum_tls_secrets;
 
 static void viltrum_tls_export(void *p, mbedtls_ssl_key_export_type type, const unsigned char *secret,
@@ -363,7 +364,7 @@ static int viltrum_ktls_keys(int fd, int suite, const viltrum_tls_secrets *s, co
 // session (TLS 1.2, a suite the kernel or its headers lack, a socket the kernel refused),
 // the records stay on mbedtls; -3 the kernel has no kTLS, the socket untouched; -2 the
 // kernel took one direction's keys but not the other's, so the connection cannot go on.
-static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_tls_secrets *s) {
+static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, viltrum_tls_secrets *s) {
 	int suite = mbedtls_ssl_get_ciphersuite_id_from_ssl(ssl);
 	if (mbedtls_ssl_get_version_number(ssl) != MBEDTLS_SSL_VERSION_TLS1_3 || s->have != 3) {
 		return -1;
@@ -389,6 +390,7 @@ static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, const viltrum_
 	if (keys != 0) {
 		return keys;
 	}
+	s->suite = suite;
 #ifdef TLS_RX_EXPECT_NO_PAD
 	// clients do not pad: let the kernel decrypt straight into our buffer
 	int one = 1;
@@ -410,8 +412,48 @@ static int viltrum_ktls_recv(int fd, unsigned char *buf, size_t n) {
 	return errno == EIO ? -3 : -2;
 }
 
+// viltrum_ktls_control reads the record a recv stopped at because it is not application
+// data, and its type into *type: bytes read, 0 at the peer's close, -1 nothing now, -2
+// an error.
+static int viltrum_ktls_control(int fd, unsigned char *buf, size_t n, int *type) {
+	char cbuf[CMSG_SPACE(sizeof(unsigned char))];
+	struct iovec iov = {buf, n};
+	struct msghdr msg;
+	memset(&msg, 0, sizeof msg);
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = cbuf;
+	msg.msg_controllen = sizeof cbuf;
+	ssize_t r = recvmsg(fd, &msg, MSG_DONTWAIT);
+	if (r < 0) {
+		return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? -1 : -2;
+	}
+	*type = 23;
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+	if (cm != NULL && cm->cmsg_level == SOL_TLS && cm->cmsg_type == TLS_GET_RECORD_TYPE) {
+		*type = *CMSG_DATA(cm);
+	}
+	return (int)r;
+}
+
+// viltrum_ktls_rekey moves one direction (TLS_TX or TLS_RX) of a kTLS session to its next
+// traffic secret (RFC 8446 7.2), with record numbers from 0: 0 done, -1 not (a kernel
+// before 6.14 takes no second key).
+static int viltrum_ktls_rekey(int fd, viltrum_tls_secrets *s, int dir) {
+	unsigned char *secret = dir == TLS_TX ? s->server : s->client;
+	unsigned char next[48];
+	static const unsigned char zero[8] = {0};
+	int rc = -1;
+	if (viltrum_tls13_expand(s->suite == VILTRUM_TLS13_AES256, secret, s->len, "traffic upd", next, s->len) == 0) {
+		memcpy(secret, next, s->len);
+		rc = viltrum_ktls_dir(fd, dir, s->suite, secret, s->len, zero) == 0 ? 0 : -1;
+	}
+	viltrum_tls_wipe(next, sizeof next);
+	return rc;
+}
+
 // viltrum_ktls_record sends one record of type (21 alert, 22 handshake) with body on a
-// kTLS socket: 0 sent, -1 not (one non-blocking attempt).
+// kTLS socket: 0 sent, -1 the socket is full, -2 an error (one non-blocking attempt).
 static int viltrum_ktls_record(int fd, unsigned char type, const unsigned char *body, size_t n) {
 	char cbuf[CMSG_SPACE(sizeof(unsigned char))];
 	memset(cbuf, 0, sizeof cbuf);
@@ -427,7 +469,18 @@ static int viltrum_ktls_record(int fd, unsigned char type, const unsigned char *
 	cm->cmsg_type = TLS_SET_RECORD_TYPE;
 	cm->cmsg_len = CMSG_LEN(sizeof(unsigned char));
 	*CMSG_DATA(cm) = type;
-	return sendmsg(fd, &msg, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)n ? 0 : -1;
+	ssize_t r = sendmsg(fd, &msg, MSG_NOSIGNAL | MSG_DONTWAIT);
+	if (r == (ssize_t)n) {
+		return 0;
+	}
+	return r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? -1 : -2;
+}
+
+// viltrum_ktls_key_update sends our KeyUpdate (update_not_requested), under the keys it
+// retires: 0 sent, -1 the socket is full, -2 an error.
+static int viltrum_ktls_key_update(int fd) {
+	static const unsigned char msg[5] = {24, 0, 0, 1, 0};
+	return viltrum_ktls_record(fd, 22, msg, 5);
 }
 
 // viltrum_ktls_close_notify sends the close_notify alert (warning, 0).

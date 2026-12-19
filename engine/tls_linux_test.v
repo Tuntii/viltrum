@@ -802,6 +802,40 @@ fn test_tls13_records_with_openssl() {
 	}
 }
 
+// A kTLS session sends its own KeyUpdate every tls13_rekey_at records, from sendfile
+// and generated bodies alike, and the response goes on under the new key (Linux 6.14
+// and later). Tests lower the limit with VILTRUM_TEST_REKEY_AT so a body crosses it
+// many times; the last chunk of a file counts too.
+fn test_ktls_rekeys_at_its_record_limit() {
+	if !have_openssl() || !ktls_rekeys() {
+		eprintln('skipped: needs openssl and Linux 6.14+ with kTLS')
+		return
+	}
+	os.write_file(file_path, file_body) or { panic(err) }
+	defer {
+		os.rm(file_path) or {}
+	}
+	os.setenv('VILTRUM_TEST_REKEY_AT', '8', true)
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	os.unsetenv('VILTRUM_TEST_REKEY_AT')
+	defer {
+		stop.request()
+	}
+	for path, want in {
+		'/file': file_body
+		'/big':  big_body
+	} {
+		req := 'printf "GET ${path} HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n"; sleep 3'
+		out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', req)
+		body := out.all_after('HTTP/1.1 200').all_after('\n\n')
+		assert body.len == want.len && body == want, '${path}: ${body.len} of ${want.len}'
+		// each of our KeyUpdates as s_client receives it
+		msg := openssl_session(addrs[0], '-tls1_3 -msg -ign_eof', req)
+		updates := msg.split_into_lines().filter(it.starts_with('<<<') && it.contains('KeyUpdate')).len
+		assert updates >= want.len / (8 * 16384), '${path}: ${updates} KeyUpdates'
+	}
+}
+
 // Over TLS a streamed file goes through wbuf one buffer at a time.
 fn test_tls_file_is_streamed_in_order() {
 	os.write_file(file_path, file_body) or { panic(err) }

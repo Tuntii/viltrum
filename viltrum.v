@@ -226,8 +226,12 @@ pub fn (app &App) publish_event(topic string, name string, data string) {
 }
 
 // server_options replaces the engine options (workers, limits, timeouts, Date, Server).
+// Drivers registered with App.driver stay, under the ids it returned.
 pub fn (mut app App) server_options(opts Options) {
+	mut drivers := app.opts.driver_factories.clone()
+	drivers << opts.driver_factories
 	app.opts = opts
+	app.opts.driver_factories = drivers
 }
 
 // upstream declares a server handlers can fetch from (Ctx.fetch), as

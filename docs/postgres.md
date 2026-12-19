@@ -50,7 +50,9 @@ fn on_items(mut c viltrum.Ctx, arg u64) {
 ```
 
 - `app.postgres(url, opts)` takes `postgres://user:password@host[:port]/database` (`postgresql://` too; the
-  port defaults to 5432, the database to the user's name). The host is resolved **once, at startup**. No
+  port defaults to 5432, the database to the user's name). The host is resolved at startup, and
+  again, on a thread of its own, each time a connection is lost, so a database that moves (a failover, a
+  managed service's new address) is reached by the next connection; the event loop never waits on DNS. No
   connection opens then: a worker connects when its first query needs one, so the app starts even while the
   database is still coming up.
 - `app.prepare(db, sql)` declares a query with parameters `$1`, `$2`, ... Every connection parses it once,

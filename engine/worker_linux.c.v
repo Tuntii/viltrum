@@ -155,13 +155,13 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 			l:   l
 			idx: l.drivers.len
 		}
+		l.driver_deadlines << 0 // first, so the factory may call io.wake_at
 		d := factory(mut io) or {
 			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}') // cold: startup failure
 			ok = false
 			break
 		}
 		l.drivers << d
-		l.driver_deadlines << 0
 	}
 	l.w.ctx.drivers = l.drivers
 	ok = ok && l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))
@@ -358,6 +358,10 @@ fn (l &Loop) wait_ns() i64 {
 
 pub fn (mut io DriverIo) wake_at(ns u64) {
 	mut l := unsafe { &Loop(io.l) }
+	if l.drivers_closed {
+		// Driver.close at shutdown: no tick follows, and the table is gone
+		return
+	}
 	l.driver_deadlines[io.idx] = i64(ns)
 }
 
@@ -381,6 +385,10 @@ pub fn (mut io DriverIo) resume_err(t driver.Ticket, err driver.ResumedErr) {
 
 pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
 	mut l := unsafe { &Loop(io.l) }
+	if l.drivers_closed {
+		// Driver.close at shutdown: no event follows
+		return
+	}
 	for l.driver_by_fd.len <= fd {
 		l.driver_by_fd << -1
 		l.driver_watched << false
@@ -885,10 +893,11 @@ fn (mut l Loop) read_pending(mut c Conn) {
 }
 
 // plain_io is whether c's socket carries plaintext as the application sees it:
-// cleartext, or TLS whose records the kernel does (kTLS).
+// cleartext, or TLS whose records the kernel does (kTLS), unless a KeyUpdate is due:
+// that goes out through TlsConn.write, before the next byte.
 @[inline]
 fn (c &Conn) plain_io() bool {
-	return isnil(c.tls) || c.tls.ktls
+	return isnil(c.tls) || (c.tls.ktls && !c.tls.tx_update)
 }
 
 // read is recv over the connection's transport: bytes read, 0 when the peer closed,
@@ -1161,6 +1170,9 @@ fn (mut l Loop) send_batch() {
 		}
 		mut c := l.sconns[i]
 		c.sending = false
+		if !isnil(c.tls) && e.sent > 0 {
+			c.tls.spend(e.sent) // kTLS: the kernel sealed it
+		}
 		if e.sent == e.len && c.wbuf.len == 0 && !c.close_after && c.file_fd < 0 && isnil(c.st)
 			&& isnil(c.h2) {
 			// all out and nothing behind it: flush would only lend buffers and settle take them back
@@ -1249,6 +1261,12 @@ fn (mut l Loop) send_file(mut c Conn, moved bool) bool {
 		if r > 0 {
 			c.file_left -= r
 			progressed = true
+			if !isnil(c.tls) {
+				c.tls.spend(int(r)) // kTLS: the kernel sealed it
+				if c.tls.tx_update && c.file_left > 0 {
+					return true // cold: the KeyUpdate goes first, through flush and write
+				}
+			}
 			continue
 		}
 		if r < 0 && (C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK) {

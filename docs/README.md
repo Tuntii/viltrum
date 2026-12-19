@@ -25,12 +25,13 @@ Questions the docs do not answer: ask on [Discord](https://discord.gg/NbMmHHUAyM
 | [client.md](./client.md) | Calling other HTTP services from a handler (`c.fetch`): upstreams, pooling, errors, timeouts |
 | [postgres.md](./postgres.md) | Querying Postgres from a handler (`c.db_query`): prepared queries, bound parameters, rows, errors |
 | [redis.md](./redis.md) | Sending Redis commands from a handler (`c.redis`): AUTH and SELECT, replies as rows, errors |
+| [driver.md](./driver.md) | Your own client on the event loop (`app.driver`, `c.park`): a protocol viltrum does not ship, results, timers, limits |
 | [deploy.md](./deploy.md) | Caddy/nginx, Host, timeouts, supervisor |
 | [upgrading.md](./upgrading.md) | Moving from 1.x to 2.0 |
 | [releasing.md](./releasing.md) | Semantic-release and commit conventions |
 
 Also: [../CHANGELOG.md](../CHANGELOG.md), [../benches/RESULTS.md](../benches/RESULTS.md), examples in
-[../examples/README.md](../examples/README.md) (`hello`, `rest`, `features`, `https`, `ws_chat`, `sse`).
+[../examples/README.md](../examples/README.md) (`hello`, `rest`, `features`, `https`, `ws_chat`, `sse`, `driver`, ...).
 
 ## Not in 2.x yet
 

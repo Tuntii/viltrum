@@ -37,8 +37,10 @@ fn on_views(mut c viltrum.Ctx, arg u64) {
 ```
 
 - `app.redis(url, opts)` takes `redis://[[user]:password@]host[:port][/db]`: the port defaults to 6379, the
-  database to 0, and a password alone is written `redis://:password@host`. The host is resolved **once, at
-  startup**; a worker connects when its first command needs it.
+  database to 0, and a password alone is written `redis://:password@host`. The host is resolved at startup,
+  and again, on a thread of its own, each time a connection is lost: a Redis that moves (a failover, a managed
+  service's new address) is reached by the next connection, and the event loop never waits on DNS. A worker
+  connects when its first command needs it.
 - A command is its arguments, bound in order with `c.bind_str`, `c.bind_int` or `c.bind_bool`: the first
   is the command's name. At most 16. Each goes as its own RESP string, so a value cannot change the
   command, and `bind_str` copies its value, so a view of the request is fine. `bind_null` sends an empty
@@ -81,3 +83,7 @@ worker), `max_pipeline` (32), `max_queue` (1024), `timeout` (10 s), `max_result`
 `MULTI`/`EXEC` that must stay on one connection (each command runs on whichever connection has room),
 `SUBSCRIBE` and `MONITOR` (replies nobody asked for close the connection), RESP3 (`HELLO 3`), TLS. A command
 builder is out of scope; one can be a module on top of `c.redis`.
+
+Sentinel, Cluster, or a client of your own: `app.driver` runs it on the same event loops, with its own
+connections and protocol, and handlers park on it the way they wait on `c.redis`. See
+[driver.md](driver.md).

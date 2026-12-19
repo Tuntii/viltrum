@@ -1,5 +1,35 @@
 # Changelog
 
+## [2.15.0](https://github.com/Tuntii/viltrum/compare/v2.14.0...v2.15.0) (2026-12-19)
+
+### Features
+
+* **tls:** kTLS sessions rekey (TLS 1.3 KeyUpdate) instead of ending ([#229](https://github.com/Tuntii/viltrum/issues/229)) ([37f5fad](https://github.com/Tuntii/viltrum/commit/37f5fade19f695854731ea2b8452bcfbe341a988))
+
+## [2.14.0](https://github.com/Tuntii/viltrum/compare/v2.13.1...v2.14.0) (2026-12-19)
+
+### Features
+
+* **client:** resolve an upstream's host again after a connection to it failed ([#228](https://github.com/Tuntii/viltrum/issues/228)) ([fb2f04b](https://github.com/Tuntii/viltrum/commit/fb2f04b0919dea642bd08a702ecb40ab4e113931))
+
+## [2.13.1](https://github.com/Tuntii/viltrum/compare/v2.13.0...v2.13.1) (2026-12-19)
+
+### Bug Fixes
+
+* **engine:** a driver's close may call watch and wake_at without a panic at shutdown ([#230](https://github.com/Tuntii/viltrum/issues/230)) ([c9751f3](https://github.com/Tuntii/viltrum/commit/c9751f3cf2c186e28dd97403dd4fbf0867d1aafb))
+
+## [2.13.0](https://github.com/Tuntii/viltrum/compare/v2.12.1...v2.13.0) (2026-12-19)
+
+### Features
+
+* **db:** resolve Postgres and Redis hosts again when a connection is lost ([#225](https://github.com/Tuntii/viltrum/issues/225)) ([1703bcb](https://github.com/Tuntii/viltrum/commit/1703bcb472f1d07a42d2587f49c5ff52ba672760))
+
+## [2.12.1](https://github.com/Tuntii/viltrum/compare/v2.12.0...v2.12.1) (2026-12-19)
+
+### Bug Fixes
+
+* **engine:** wake_at from a driver factory, server_options keeps drivers, V master build, VILTRUM_NO_KTLS=0 ([#226](https://github.com/Tuntii/viltrum/issues/226)) ([376cfc3](https://github.com/Tuntii/viltrum/commit/376cfc3a4638900a638525d452993a3ac7d8bc45))
+
 ## [2.12.0](https://github.com/Tuntii/viltrum/compare/v2.11.1...v2.12.0) (2026-12-18)
 
 ### Features

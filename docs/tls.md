@@ -95,13 +95,14 @@ Two layers:
   secrets mbedtls exports, and from then on the socket reads and writes plaintext. Responses go out in one
   `send` as on cleartext, and static files with `sendfile`, sealed by the kernel. TLS 1.2 sessions, and every
   session the kernel does not take (no module, an older kernel, a suite it lacks), keep their records on
-  mbedtls. `VILTRUM_NO_KTLS=1` keeps them there everywhere. In a container the kernel loads the module only
-  for a process with `CAP_NET_ADMIN`, so load it on the host (`modprobe tls`, or a line in
+  mbedtls. `VILTRUM_NO_KTLS=1` (any value but empty or `0`) keeps them there everywhere. In a container
+  the kernel loads the module only for a process with `CAP_NET_ADMIN`, so load it on the host (`modprobe tls`, or a line in
   `/etc/modules-load.d/`); a server that finds no module says so once at its first TLS session.
 
-The kernel rekeys TLS 1.3 only from Linux 6.14, so a kTLS session ends when the client sends a KeyUpdate, and
-after 2^24 records it sent (the AES-GCM limit of RFC 8446 5.5); the client reconnects. Browsers and HTTP clients
-do not send KeyUpdate on their own.
+From Linux 6.14 the kernel takes new keys on an open TLS 1.3 session: a kTLS session follows the client's
+KeyUpdate (and answers with its own when asked), and sends its own every 2^24 records, the AES-GCM limit of
+RFC 8446 5.5. On older kernels, and on mbedtls, which has no KeyUpdate, the session ends at either instead, and
+the client reconnects. Browsers and HTTP clients do not send KeyUpdate on their own.
 
 HTTP/3's QUIC handshake is viltrum's own TLS 1.3 code (`hs13`, RSA certificates), because mbedtls has no QUIC
 interface: see [http3.md](./http3.md).

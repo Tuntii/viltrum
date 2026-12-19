@@ -1,0 +1,501 @@
+diff --git a/engine/h2.v b/engine/h2.v
+index 4a2c87eb5c10ad..ed01881eade4d8 100644
+--- a/engine/h2.v
++++ b/engine/h2.v
+@@ -49,7 +49,7 @@ mut:
+ 	trailer   []u8 // trailer fields as lines, sent after out
+ 	// a deferred response (Ctx.after): its timer is on the worker
+ 	waiting bool
+-	cb      http1.Resume = unsafe { nil }
++	cb      http1.Resume = nil
+ 	arg     u64
+ 	method  http1.Method
+ 	// a park (Ctx.park): which one, and what its callback gets in c.resumed()
+@@ -447,7 +447,7 @@ fn (mut h H2Conn) release(i int) {
+ 		// h2_st_end ran first wherever a stream can end; this is the backstop
+ 		h.streaming--
+ 		s.st = unsafe { nil }
+-		s.st_data = unsafe { nil }
++		s.st_data = nil
+ 	}
+ 	if s.file_fd >= 0 {
+ 		http1.close_file(s.file_fd)
+@@ -1236,7 +1236,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
+ 	mut hend := p
+ 	for hend + 3 < out.len && !(out[hend + 2] == `\r` && out[hend + 3] == `\n`) {
+ 		q := unsafe { C.memchr(&u8(out.data) + hend + 2, `\r`, u64(out.len - hend - 2)) }
+-		if q == unsafe { nil } {
++		if q == nil {
+ 			hend = out.len
+ 			break
+ 		}
+@@ -1544,7 +1544,7 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
+ 		return false
+ 	}
+ 	if c.wbuf.cap - c.wbuf.len < http2.frame_header_len + k {
+-		unsafe { c.wbuf.grow_cap(http2.frame_header_len + k) } // cold: the first file on this connection
++		c.wbuf.grow_cap(http2.frame_header_len + k) // cold: the first file on this connection
+ 	}
+ 	end := i64(k) == s.file_left
+ 	http2.write_frame_header(mut c.wbuf, k, http2.frame_data, if end {
+diff --git a/engine/h2_stream.v b/engine/h2_stream.v
+index 3b882bdcbd1719..b7d9791aa5cd46 100644
+--- a/engine/h2_stream.v
++++ b/engine/h2_stream.v
+@@ -28,7 +28,7 @@ fn (mut w Worker) h2_st_open(mut c Conn, id u32, send_win i64) {
+ 	mut s := &h.streams[i]
+ 	s.st = hd
+ 	s.st_sse = sse
+-	s.st_data = unsafe { nil }
++	s.st_data = nil
+ 	s.st_last = time.ticks()
+ 	h.streaming++
+ 	if !isnil(hd.on_open) {
+@@ -136,7 +136,7 @@ fn (mut w Worker) h2_st_end(mut c Conn, i int) {
+ 		}
+ 	}
+ 	slot.st = unsafe { nil }
+-	slot.st_data = unsafe { nil }
++	slot.st_data = nil
+ 	h.streaming--
+ 	for slot.subs.len > 0 {
+ 		w.leave_topic(mut c, slot.id, mut slot.subs, slot.subs.len - 1)
+diff --git a/engine/process.v b/engine/process.v
+index 8bac88b09ceaf7..d0b3a00294564d 100644
+--- a/engine/process.v
++++ b/engine/process.v
+@@ -79,7 +79,7 @@ pub mut:
+ // Pending is what survives of a request whose response was deferred (Ctx.after).
+ struct Pending {
+ mut:
+-	cb         http1.Resume = unsafe { nil }
++	cb         http1.Resume = nil
+ 	arg        u64
+ 	token      u64  // App.wake; 0 when this wait is only a timer
+ 	parking    bool // Ctx.park: a driver's resume or the timer answers it
+@@ -120,9 +120,9 @@ pub fn (mut c Conn) reset(fd int) {
+ 	c.h2_ok = false
+ 	c.h2_only = false
+ 	c.st = unsafe { nil }
+-	c.st_data = unsafe { nil }
++	c.st_data = nil
+ 	c.ws = unsafe { nil }
+-	c.ws_data = unsafe { nil }
++	c.ws_data = nil
+ 	unsafe {
+ 		c.ws_msg.len = 0
+ 	}
+@@ -594,7 +594,7 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
+ fn (mut w Worker) inline_file(mut c Conn) {
+ 	n := c.file_left
+ 	if c.wbuf.cap - c.wbuf.len < n {
+-		unsafe { c.wbuf.grow_cap(int(n)) } // cold: tests only
++		c.wbuf.grow_cap(int(n)) // cold: tests only
+ 	}
+ 	got := http1.read_at(c.file_fd, unsafe { &u8(c.wbuf.data) + c.wbuf.len }, n, c.file_off)
+ 	if got > 0 {
+diff --git a/engine/stream.v b/engine/stream.v
+index 37c67f525fee68..2c2af0de3879b0 100644
+--- a/engine/stream.v
++++ b/engine/stream.v
+@@ -23,7 +23,7 @@ fn (mut w Worker) st_open(mut c Conn) {
+ 	// a Connection: close, or HTTP/1.0's end of body, waits for the end of the stream
+ 	c.st_close = c.close_after
+ 	c.close_after = false
+-	c.st_data = unsafe { nil }
++	c.st_data = nil
+ 	c.st_serial++
+ 	c.st_last = time.ticks()
+ 	c.reading = false
+@@ -100,7 +100,7 @@ pub fn (mut w Worker) st_end(mut c Conn) {
+ 		}
+ 	}
+ 	c.st = unsafe { nil }
+-	c.st_data = unsafe { nil }
++	c.st_data = nil
+ 	for c.subs.len > 0 {
+ 		w.leave_topic(mut c, 0, mut c.subs, c.subs.len - 1)
+ 	}
+diff --git a/engine/ws.v b/engine/ws.v
+index 05b0c2f0bf8cea..bc1b1fffdd78a6 100644
+--- a/engine/ws.v
++++ b/engine/ws.v
+@@ -19,7 +19,7 @@ const ws_held_max = 64 * 1024 * 1024
+ fn (mut w Worker) ws_open(mut c Conn) {
+ 	c.ws = w.ctx.ws
+ 	c.ws_proto = w.ctx.ws_proto
+-	c.ws_data = unsafe { nil }
++	c.ws_data = nil
+ 	c.ws_frag = 0
+ 	c.ws_closing = false
+ 	c.ws_code = 1006 // until a Close says otherwise
+@@ -217,7 +217,7 @@ pub fn (mut w Worker) ws_end(mut c Conn) {
+ 		w.leave_topic(mut c, 0, mut c.subs, c.subs.len - 1)
+ 	}
+ 	c.ws = unsafe { nil }
+-	c.ws_data = unsafe { nil }
++	c.ws_data = nil
+ }
+ 
+ // ws_lend points the worker's Ws at c for one callback.
+diff --git a/http1/ctx.v b/http1/ctx.v
+index 6f060e8eb97b2f..99976b94d354f1 100644
+--- a/http1/ctx.v
++++ b/http1/ctx.v
+@@ -52,7 +52,7 @@ pub mut:
+ 	// deferred response (after): the engine reads these once the chain returns
+ 	deferred    bool
+ 	defer_ms    int
+-	defer_cb    Resume = unsafe { nil }
++	defer_cb    Resume = nil
+ 	defer_arg   u64
+ 	defer_token u64 // App.wake resumes this request; 0 is after() with only its timer
+ 	// fetch: a deferred response that the upstream's reply ends, not a timer
+@@ -231,7 +231,7 @@ mut:
+ // header_values iterates every request field named name (repeated fields are not joined).
+ pub fn (c &Context) header_values(name string) HeaderValues {
+ 	return HeaderValues{
+-		c:    unsafe { c }
++		c:    c
+ 		name: name
+ 	}
+ }
+@@ -749,9 +749,8 @@ pub fn (mut c Context) text_int(status int, n i64) {
+ }
+ 
+ pub fn (mut c Context) json[T](status int, val T) {
+-	unsafe {
+-		c.jbuf.len = 0
+-	}
++	c.jbuf.len = 0
++
+ 	// `_ =` keeps V from pinning val around these calls (see jsonenc.encode_into)
+ 	_ = jsonenc.encode_into(mut c.jbuf, val)
+ 	_ = c.respond(status, ct_json, c.jbuf.data, c.jbuf.len)
+@@ -762,7 +761,7 @@ pub fn (mut c Context) bytes(status int, content_type string, data []u8) {
+ }
+ 
+ pub fn (mut c Context) no_content(status int) {
+-	c.respond(status, '', unsafe { nil }, 0)
++	c.respond(status, '', nil, 0)
+ }
+ 
+ // captured_body is what a handler wrote while capture was on.
+diff --git a/http1/date.v b/http1/date.v
+index 99328821714d24..242cfd6a13c3c7 100644
+--- a/http1/date.v
++++ b/http1/date.v
+@@ -24,7 +24,7 @@ pub fn (mut d DateCache) write(mut out []u8) {
+ // text_now is the IMF-fixdate of the current second (29 bytes), formatted again only
+ // when the second changes.
+ fn (mut d DateCache) text_now() &u8 {
+-	now := C.time(unsafe { nil })
++	now := C.time(nil)
+ 	if now != d.sec {
+ 		d.sec = now
+ 		d.format(now)
+diff --git a/http1/dx.v b/http1/dx.v
+index dcc6d4e9f09bbe..6ae6bba2cca2e8 100644
+--- a/http1/dx.v
++++ b/http1/dx.v
+@@ -46,7 +46,7 @@ pub fn (mut c Context) html(status int, s string) {
+ // empty body. 303 sends a browser's form POST on as a GET; 307 and 308 keep the method.
+ pub fn (mut c Context) redirect(status int, location string) {
+ 	c.set_header('Location', location)
+-	c.respond(status, '', unsafe { nil }, 0)
++	c.respond(status, '', nil, 0)
+ }
+ 
+ // --- cookies ---
+diff --git a/http1/file.v b/http1/file.v
+index 8ea4390e072e9f..08d76ea06a6c3a 100644
+--- a/http1/file.v
++++ b/http1/file.v
+@@ -112,9 +112,7 @@ pub fn (mut c Context) static_file_at(dir string, rel string, o &StaticOptions)
+ 		return
+ 	}
+ 	if c.pbuf.len > 1 && c.pbuf[c.pbuf.len - 1] == `/` {
+-		unsafe {
+-			c.pbuf.len-- // dir itself: Windows' stat refuses a trailing slash
+-		}
++		c.pbuf.len-- // dir itself: Windows' stat refuses a trailing slash
+ 	}
+ 	// stat first: only the file or copy that is served gets opened or read (file_cache.v)
+ 	info := &c.finfo[0]
+@@ -215,9 +213,7 @@ fn (mut c Context) append_rel(rel string, dotfiles bool) bool {
+ 		start = c.pbuf.len
+ 	}
+ 	if c.pbuf.len > base && start == c.pbuf.len {
+-		unsafe {
+-			c.pbuf.len--
+-		}
++		c.pbuf.len--
+ 	}
+ 	return true
+ }
+@@ -247,9 +243,8 @@ fn (mut c Context) redirect_slash() {
+ fn (mut c Context) open_pbuf(info &C.viltrum_file_info) int {
+ 	c.pbuf << 0
+ 	fd := C.viltrum_file_open(c.pbuf.data, info)
+-	unsafe {
+-		c.pbuf.len--
+-	}
++	c.pbuf.len--
++
+ 	return fd
+ }
+ 
+@@ -306,7 +301,7 @@ fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, conten
+ 	mark := c.out.len
+ 	c.answer_head(status, content_type, coding, n)
+ 	if c.out.cap - c.out.len < n {
+-		unsafe { c.out.grow_cap(int(n)) } // cold: a write buffer smaller than the file
++		c.out.grow_cap(int(n)) // cold: a write buffer smaller than the file
+ 	}
+ 	mut got := n
+ 	if slot >= 0 {
+diff --git a/http1/file_cache.v b/http1/file_cache.v
+index 22fff2be104bc0..b550fd9bdda0e6 100644
+--- a/http1/file_cache.v
++++ b/http1/file_cache.v
+@@ -23,9 +23,7 @@ mut:
+ fn (mut c Context) stat_pbuf(info &C.viltrum_file_info) {
+ 	c.pbuf << 0
+ 	C.viltrum_file_stat(c.pbuf.data, info)
+-	unsafe {
+-		c.pbuf.len--
+-	}
++	c.pbuf.len--
+ }
+ 
+ // load_pbuf is the regular file in pbuf, which stat_pbuf described in info: an fcache
+diff --git a/http1/grpc.v b/http1/grpc.v
+index da1e5c728d50c1..715372823ef780 100644
+--- a/http1/grpc.v
++++ b/http1/grpc.v
+@@ -54,9 +54,8 @@ pub fn (mut c Context) grpc_read[T](mut msg T) bool {
+ // grpc_reply answers the call with msg, encoded and framed as one gRPC message, and
+ // grpc-status 0.
+ pub fn (mut c Context) grpc_reply[T](msg T) {
+-	unsafe {
+-		c.jbuf.len = 0
+-	}
++	c.jbuf.len = 0
++
+ 	for _ in 0 .. 5 {
+ 		c.jbuf << u8(0)
+ 	}
+@@ -75,5 +74,5 @@ pub fn (mut c Context) grpc_reply[T](msg T) {
+ pub fn (mut c Context) grpc_fail(code GrpcCode) {
+ 	i := int(code)
+ 	c.set_trailer('grpc-status', if i >= 0 && i < grpc_codes.len { grpc_codes[i] } else { '2' })
+-	_ = c.respond(200, ct_grpc, unsafe { nil }, 0)
++	_ = c.respond(200, ct_grpc, nil, 0)
+ }
+diff --git a/http1/stream.v b/http1/stream.v
+index 13de0a8bc35b62..924e572c3c7890 100644
+--- a/http1/stream.v
++++ b/http1/stream.v
+@@ -22,9 +22,9 @@ pub type StreamTick = fn (mut s Stream, arg u64)
+ @[heap]
+ pub struct StreamHandler {
+ pub:
+-	on_open  StreamOpen  = unsafe { nil }
+-	on_drain StreamDrain = unsafe { nil }
+-	on_close StreamClose = unsafe { nil }
++	on_open  StreamOpen  = nil
++	on_drain StreamDrain = nil
++	on_close StreamClose = nil
+ 	// SSE only: a comment line goes out when nothing else has for this long, so proxies
+ 	// and load balancers keep the connection; 0 sends none
+ 	heartbeat time.Duration
+@@ -48,7 +48,7 @@ pub const stream_data = u8(0x20)
+ pub struct StreamTimer {
+ pub:
+ 	ms  int
+-	cb  StreamTick = unsafe { nil }
++	cb  StreamTick = nil
+ 	arg u64
+ }
+ 
+@@ -393,6 +393,6 @@ fn (mut c Context) open_stream(status int, content_type string, h &StreamHandler
+ 	if !streams {
+ 		return
+ 	}
+-	c.st = unsafe { h }
++	c.st = h
+ 	c.st_sse = sse
+ }
+diff --git a/http1/template.v b/http1/template.v
+index 07d4d90d0bfbb8..1c7014146158e2 100644
+--- a/http1/template.v
++++ b/http1/template.v
+@@ -12,9 +12,8 @@ pub fn (t &Template) render[T](mut out []u8, data T) {
+ 
+ // render answers with the page the template makes of data, as text/html.
+ pub fn (mut c Context) render[T](status int, t &Template, data T) {
+-	unsafe {
+-		c.jbuf.len = 0
+-	}
++	c.jbuf.len = 0
++
+ 	_ = t.run(mut c.jbuf, 0, t.ops.len, data)
+ 	_ = c.respond(status, ct_html, c.jbuf.data, c.jbuf.len)
+ }
+diff --git a/http1/ws.v b/http1/ws.v
+index b4f34a7c7d76ff..6df3b82df60c6f 100644
+--- a/http1/ws.v
++++ b/http1/ws.v
+@@ -27,13 +27,13 @@ pub type WsOrigin = fn (origin string) bool
+ @[heap]
+ pub struct WsHandler {
+ pub:
+-	on_open      WsOpen        = unsafe { nil }
+-	on_message   WsOnMessage   = unsafe { nil }
+-	on_close     WsOnClose     = unsafe { nil }
++	on_open      WsOpen        = nil
++	on_message   WsOnMessage   = nil
++	on_close     WsOnClose     = nil
+ 	max_message  int           = 1024 * 1024
+ 	idle_timeout time.Duration = 120 * time.second
+ 	protocols    []string
+-	check_origin WsOrigin = unsafe { nil }
++	check_origin WsOrigin = nil
+ }
+ 
+ // WsMessage is one whole message. data points into connection buffers and is valid
+@@ -381,7 +381,7 @@ pub fn (mut c Context) ws_upgrade(h &WsHandler) {
+ 	if c.ws_proto >= 0 {
+ 		c.set_header('Sec-WebSocket-Protocol', h.protocols[c.ws_proto])
+ 	}
+-	c.ws = unsafe { h }
++	c.ws = h
+ 	c.no_content(101)
+ }
+ 
+diff --git a/jsondoc/doc.v b/jsondoc/doc.v
+index db6aad92491e2e..c3dd0265022872 100644
+--- a/jsondoc/doc.v
++++ b/jsondoc/doc.v
+@@ -320,7 +320,7 @@ fn (mut d Doc) string_node() u32 {
+ 	off := d.strs.len
+ 	need := off + d.src.len - start
+ 	if d.strs.cap < need {
+-		unsafe { d.strs.grow_cap(need - d.strs.cap) } // cold: to the largest body's strings
++		d.strs.grow_cap(need - d.strs.cap) // cold: to the largest body's strings
+ 	}
+ 	p := &u8(d.strs.data)
+ 	mut o := off
+diff --git a/jsonenc/encode.v b/jsonenc/encode.v
+index 64b95b73c915cb..2cbe868652327e 100644
+--- a/jsonenc/encode.v
++++ b/jsonenc/encode.v
+@@ -34,7 +34,7 @@ fn encode[T](mut out []u8, val T) bool {
+ 			_ = encode(mut out, unwrap(val))
+ 		}
+ 	} $else $if T is $pointer {
+-		if voidptr(val) == unsafe { nil } {
++		if voidptr(val) == nil {
+ 			_ = push(mut out, 'null')
+ 		} else {
+ 			_ = encode(mut out, *val)
+@@ -385,7 +385,7 @@ fn is_none[T](val T) bool {
+ @[inline]
+ fn is_nil[T](val T) bool {
+ 	$if T is $pointer {
+-		return voidptr(val) == unsafe { nil }
++		return voidptr(val) == nil
+ 	}
+ 	return false
+ }
+@@ -396,7 +396,7 @@ fn is_empty[T](val T) bool {
+ 	$if T is $option {
+ 		return val == none || is_empty(unwrap(val))
+ 	} $else $if T is $pointer {
+-		return voidptr(val) == unsafe { nil }
++		return voidptr(val) == nil
+ 	} $else $if T.unaliased_typ is string {
+ 		return string(val) == ''
+ 	} $else $if T.unaliased_typ is bool {
+@@ -406,7 +406,7 @@ fn is_empty[T](val T) bool {
+ 	} $else $if T.unaliased_typ is $array || T.unaliased_typ is $map {
+ 		return val.len == 0
+ 	} $else $if T.unaliased_typ is $enum {
+-		return val == unsafe { T(0) }
++		return val == T(0)
+ 	} $else $if T.unaliased_typ is $struct {
+ 		return val == T{}
+ 	}
+diff --git a/middleware.v b/middleware.v
+index 1c93422770373a..6efb31fed477ae 100644
+--- a/middleware.v
++++ b/middleware.v
+@@ -103,7 +103,7 @@ pub fn request_id(mut c Ctx) {
+ 			return
+ 		}
+ 	}
+-	mut count := unsafe { rid_count }
++	mut count := rid_count
+ 	n := count.add(1)
+ 	p := unsafe { malloc_noscan(33) }
+ 	put_hex(p, rid_prefix)
+diff --git a/protobuf/protobuf.v b/protobuf/protobuf.v
+index cc8175c0e4fdd9..51956e8ca99bd8 100644
+--- a/protobuf/protobuf.v
++++ b/protobuf/protobuf.v
+@@ -200,7 +200,7 @@ fn nested[T](mut out []u8, val T) bool {
+ 	for _ in 0 .. extra {
+ 		_ = put(mut out, 0)
+ 	}
+-	unsafe {
++	unsafe { // raw pointer writes into out's reserved bytes
+ 		p := &u8(out.data)
+ 		if extra > 0 {
+ 			C.memmove(p + start + extra, p + start, n)
+@@ -265,7 +265,7 @@ fn decode_field[T](b []u8, p int, end int, wt int, mut v T) int {
+ 	} $else $if T.unaliased_typ is string {
+ 		q, l := span(b, p, end, wt)
+ 		if q >= 0 {
+-			v = unsafe { tos(&u8(b.data) + q, l) }
++			v = unsafe { tos(&u8(b.data) + q, l) } // zero-copy view of b
+ 		}
+ 		return if q < 0 { -1 } else { q + l }
+ 	} $else $if T.unaliased_typ is $struct {
+@@ -303,7 +303,7 @@ fn decode_scalar[T](b []u8, p int, end int, wt int, mut v T) int {
+ 		$if T.unaliased_typ is bool {
+ 			v = x != 0
+ 		} $else $if T.unaliased_typ is $enum {
+-			v = unsafe { T(int(i32(u32(x)))) }
++			v = T(int(i32(u32(x))))
+ 		} $else $if T.unaliased_typ is i64 || T.unaliased_typ is u64 {
+ 			v = T(x)
+ 		} $else $if T.unaliased_typ is u32 || T.unaliased_typ is u16 || T.unaliased_typ is u8 {
+diff --git a/viltrum.v b/viltrum.v
+index fcf9b65953e7cb..df33f68449c664 100644
+--- a/viltrum.v
++++ b/viltrum.v
+@@ -64,12 +64,12 @@ pub type WsMessage = http1.WsMessage
+ pub struct WsHandler {
+ pub:
+ 	// on_open runs after the 101 is sent; c is the upgrade request (params, headers).
+-	on_open fn (mut s Ws, mut c Ctx) = unsafe { nil }
++	on_open fn (mut s Ws, mut c Ctx) = nil
+ 	// on_message gets each message whole, fragments joined, text checked to be UTF-8.
+-	on_message fn (mut s Ws, m WsMessage) = unsafe { nil }
++	on_message fn (mut s Ws, m WsMessage) = nil
+ 	// on_close runs once however the connection ends, with the Close code (1005 when
+ 	// the Close had none, 1006 when there was no Close). Sends are dropped by then.
+-	on_close fn (mut s Ws, code int) = unsafe { nil }
++	on_close fn (mut s Ws, code int) = nil
+ 	// max_message caps a message, fragments included; larger ones close with 1009.
+ 	max_message int = 1024 * 1024
+ 	// idle_timeout closes a connection that sent nothing for this long; 0 never does.
+@@ -78,7 +78,7 @@ pub:
+ 	protocols []string
+ 	// check_origin, when set, refuses upgrades whose Origin it rejects with 403.
+ 	// Browsers send Origin: set this for a browser-facing endpoint.
+-	check_origin fn (origin string) bool = unsafe { nil }
++	check_origin fn (origin string) bool = nil
+ }
+ 
+ // Stream is one streaming response inside its callbacks: write, write_string, end,

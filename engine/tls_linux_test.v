@@ -285,6 +285,17 @@ fn ktls_host() bool {
 	return os.exists('/sys/module/tls')
 }
 
+// ktls_rekeys is whether the kernel takes new kTLS keys on an open session (TLS 1.3
+// KeyUpdate): Linux 6.14 and later.
+fn ktls_rekeys() bool {
+	v := os.uname().release.split('.')
+	if !ktls_host() || v.len < 2 {
+		return false
+	}
+	major, minor := v[0].int(), v[1].int()
+	return major > 6 || (major == 6 && minor >= 14)
+}
+
 // After mbedtls' handshake a TLS 1.3 session's records go to the kernel.
 fn test_ktls_session_is_kernel() {
 	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
@@ -738,7 +749,7 @@ fn test_websocket_over_tls() {
 // openssl_session pipes script into `openssl s_client` against addr and returns what
 // it printed. The script is shell: printf requests, sleep, and s_client's K / k lines.
 fn openssl_session(addr string, args string, script string) string {
-	r := sh('(${script}) | timeout 10 openssl s_client -connect ${addr} ${args} 2>&1')
+	r := sh('(${script}) | timeout 20 openssl s_client -connect ${addr} ${args} 2>&1')
 	return r.output.replace('\r', '')
 }
 
@@ -747,9 +758,10 @@ const echo_req = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\
 // echo_last asks the server to close after answering, so s_client ends there
 const echo_last = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n"'
 
-// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. A client's KeyUpdate ends
-// the connection, on the kernel's records (kTLS rekeys only from Linux 6.14) and on
-// mbedtls' alike: the request before it is answered, nothing after it.
+// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. After a client's KeyUpdate
+// a session on the kernel's records goes on under the new keys (Linux 6.14 and later):
+// K also asks us to update ours, k does not. Before 6.14, and on mbedtls, which has no
+// KeyUpdate, it ends the connection: the request before it is answered, nothing after.
 fn test_tls13_records_with_openssl() {
 	if !have_openssl() {
 		eprintln('skipped: needs openssl')
@@ -760,12 +772,26 @@ fn test_tls13_records_with_openssl() {
 		stop.request()
 	}
 	// K: the client updates and asks us to update as well; k: it only updates
+	answered := if ktls_rekeys() { 3 } else { 1 }
 	for cmd in ['K', 'k'] {
 		t0 := time.now()
 		out := openssl_session(addrs[0], '-tls1_3',
 			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; ${echo_last}; sleep 0.5')
-		assert out.count('\nhello\n') == 1, out
+		assert out.count('\nhello\n') == answered, '${cmd}: ${out}'
 		assert time.since(t0) < 5 * time.second, out
+	}
+	// past 1024 KeyUpdates on one connection the client is cut off. s_client takes one
+	// command per read, so lines that arrive together count once: it prints KEYUPDATE
+	// for each it sent, and the slow run must reach past 1024
+	if ktls_rekeys() {
+		few := openssl_session(addrs[0], '-tls1_3',
+			'${echo_req}; sleep 0.3; for i in $(seq 1000); do echo k; done; sleep 1; ${echo_last}; sleep 0.5')
+		assert few.count('KEYUPDATE') <= 1024
+		assert few.count('\nhello\n') == 2, few#[-300..]
+		many := openssl_session(addrs[0], '-tls1_3',
+			'${echo_req}; sleep 0.3; for i in $(seq 1500); do echo k; sleep 0.002; done; sleep 1; ${echo_last}; sleep 0.5')
+		assert many.count('KEYUPDATE') > 1024, 'sent only ${many.count('KEYUPDATE')}'
+		assert many.count('\nhello\n') == 1, many#[-300..]
 	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
@@ -865,22 +891,37 @@ fn test_ktls_refused_tx_passes_bytes_through() {
 	a.close() or {}
 }
 
-// A kTLS session counts the records it hands the kernel and stops at 2^24, where
-// AES-GCM's margin ends (RFC 8446 5.5): at least one record a send, one per 16 KiB.
+// A kTLS session counts the records it hands the kernel, at least one a send and one
+// per 16 KiB. At 2^24, where AES-GCM's margin ends (RFC 8446 5.5), its KeyUpdate is due.
 fn test_ktls_tx_records() {
-	mut n, mut ok := ktls_tx_spend(0, 1)
-	assert n == 1 && ok
-	n, ok = ktls_tx_spend(0, 16384)
-	assert n == 1 && ok
-	n, ok = ktls_tx_spend(10, 16385)
-	assert n == 12 && ok
-	n, ok = ktls_tx_spend(tls13_rekey_at - 1, 10)
-	assert n == tls13_rekey_at && ok
-	_, ok = ktls_tx_spend(tls13_rekey_at, 10)
-	assert !ok
+	assert ktls_tx_spend(0, 1) == 1
+	assert ktls_tx_spend(0, 16384) == 1
+	assert ktls_tx_spend(10, 16385) == 12
+	mut t := TlsConn{
+		tx_records: tls13_rekey_at - 2
+	}
+	t.spend(10)
+	assert !t.tx_update
+	t.spend(10)
+	assert t.tx_update
 }
 
 // sh runs cmd through /bin/sh like os.execute, which V master deprecates.
 fn sh(cmd string) os.Result {
 	return os.exec(['/bin/sh', '-c', cmd])
+}
+
+// VILTRUM_NO_KTLS turns kTLS off with any value but '' and '0'.
+fn test_no_ktls_env() {
+	defer {
+		os.unsetenv('VILTRUM_NO_KTLS')
+	}
+	os.unsetenv('VILTRUM_NO_KTLS')
+	assert !no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', '0', true)
+	assert !no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', '1', true)
+	assert no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', 'yes', true)
+	assert no_ktls_env()
 }

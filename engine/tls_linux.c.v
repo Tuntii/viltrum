@@ -157,9 +157,6 @@ fn new_tls_server(o TlsOptions, logs bool, h2 bool) !&TlsServer {
 		no_ktls:   no_ktls_env()
 		rekey_at:  rekey_at()
 	}
-	$if test {
-		eprintln('DEBUG new_tls_server rekey_at=${s.rekey_at}')
-	}
 	C.mbedtls_entropy_init(&s.entropy)
 	C.mbedtls_ctr_drbg_init(&s.drbg)
 	C.mbedtls_ssl_config_init(&s.conf)
@@ -510,11 +507,6 @@ fn ktls_tx_spend(records u64, n int) u64 {
 // at the server's rekey_at records our KeyUpdate goes before the next send.
 fn (mut t TlsConn) spend(n int) {
 	t.tx_records = ktls_tx_spend(t.tx_records, n)
-	$if test {
-		if t.srv.rekey_at < 100 {
-			eprintln('DEBUG spend ${n} -> ${t.tx_records}')
-		}
-	}
 	if t.tx_records >= t.srv.rekey_at {
 		t.tx_update = true // cold: once per 2^24 records
 	}
@@ -525,9 +517,6 @@ fn (mut t TlsConn) spend(n int) {
 // error, a kernel before 6.14 among them: it takes no second key, so the session ends.
 fn (mut t TlsConn) send_key_update() int {
 	r := C.viltrum_ktls_key_update(*t.fd)
-	$if test {
-		eprintln('DEBUG key_update ${r}')
-	}
 	if r != 0 {
 		return r
 	}

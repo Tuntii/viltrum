@@ -802,10 +802,12 @@ fn test_tls13_records_with_openssl() {
 	}
 }
 
-// A kTLS session sends its own KeyUpdate every tls13_rekey_at records, from sendfile
-// and generated bodies alike, and the response goes on under the new key (Linux 6.14
-// and later). Tests lower the limit with VILTRUM_TEST_REKEY_AT so a body crosses it
-// many times; the last chunk of a file counts too.
+// Past tls13_rekey_at records a kTLS session sends its own KeyUpdate before the next
+// byte it sends, and goes on under the new key (Linux 6.14 and later). Tests lower the
+// limit with VILTRUM_TEST_REKEY_AT: here each response crosses it, a file (sendfile)
+// and a generated body (write), so the next response on the connection follows a
+// KeyUpdate. One send may seal many records first; at the real limit, 2^24 records
+// (256 GiB at 16 KiB), no single send comes near it.
 fn test_ktls_rekeys_at_its_record_limit() {
 	if !have_openssl() || !ktls_rekeys() {
 		eprintln('skipped: needs openssl and Linux 6.14+ with kTLS')
@@ -823,19 +825,18 @@ fn test_ktls_rekeys_at_its_record_limit() {
 		stop.request()
 		os.unsetenv('VILTRUM_TEST_REKEY_AT')
 	}
-	for path, want in {
-		'/file': file_body
-		'/big':  big_body
-	} {
-		req := 'printf "GET ${path} HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n"; sleep 3'
-		out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', req)
-		body := out.all_after('HTTP/1.1 200').all_after('\n\n')
-		assert body.len == want.len && body == want, '${path}: ${body.len} of ${want.len}'
-		// each of our KeyUpdates as s_client receives it
-		msg := openssl_session(addrs[0], '-tls1_3 -msg -ign_eof', req)
-		updates := msg.split_into_lines().filter(it.starts_with('<<<') && it.contains('KeyUpdate')).len
-		assert updates >= want.len / (8 * 16384), '${path}: ${updates} KeyUpdates'
-	}
+	get := 'printf "GET %s HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n"'
+	reqs := '${get} /file; sleep 1; ${get} /big; sleep 1; printf "GET /p/1 HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n"; sleep 2'
+	out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', reqs)
+	bodies := out.split('HTTP/1.1 200').map(it.all_after('\n\n'))
+	assert bodies.len == 4, out#[-300..]
+	assert bodies[1] == file_body, 'file: ${bodies[1].len} of ${file_body.len}'
+	assert bodies[2] == big_body, 'big: ${bodies[2].len} of ${big_body.len}'
+	assert bodies[3] == '/p/1'
+	// our KeyUpdates as s_client receives them: before /big and before /p/1
+	msg := openssl_session(addrs[0], '-tls1_3 -msg -ign_eof', reqs)
+	updates := msg.split_into_lines().filter(it.starts_with('<<<') && it.contains('KeyUpdate')).len
+	assert updates >= 2, '${updates} KeyUpdates'
 }
 
 // Over TLS a streamed file goes through wbuf one buffer at a time.

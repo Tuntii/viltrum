@@ -1037,3 +1037,33 @@ fn test_redis_url() {
 		assert false
 	}
 }
+
+// A Redis that moves (a failover, a managed service's new address): the connection that
+// cannot reach the old address has the name resolved again, off the event loop, and a
+// later connection reaches the new one.
+fn test_redis_resolves_its_host_again_after_a_lost_connection() {
+	addr := fake_redis('')
+	port := addr.all_after_last(':')
+	spec := new_redis('redis://${addr}', PgOptions{ max_conns: 1 }) or { panic(err) }
+	// as if the name had pointed at 127.0.0.2 at startup: nothing listens there
+	mut host := spec.host
+	host.addr = (net.resolve_addrs('127.0.0.2:${port}', .ip, .tcp) or { panic(err) })[0]
+	srv, mut stop := start_db(spec, r_router(), false)
+	defer {
+		stop.request()
+	}
+	mut c := dial(srv)
+	mut r := Reader{}
+	st, body := get(mut c, mut r, '/r/ECHO/a')
+	assert st == 599 && body.starts_with('connect'), body
+	mut last := ''
+	for _ in 0 .. 50 {
+		time.sleep(20 * time.millisecond)
+		st2, body2 := get(mut c, mut r, '/r/ECHO/b')
+		last = '${st2} ${body2}'
+		if st2 == 200 {
+			break
+		}
+	}
+	assert last == '200 b', last
+}

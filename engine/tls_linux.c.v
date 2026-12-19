@@ -67,6 +67,9 @@ const tls_record_max = 16384
 // AES-GCM keeps its margin for 2^24.5 full records (RFC 8446 5.5), and the nonce must
 // never repeat.
 const tls13_rekey_at = u64(1) << 24
+// KeyUpdates a client may send on one connection: each costs us two key derivations
+// and two setsockopt calls
+const tls13_updates_max = 1024
 // read-ahead under a TLS session: a full record and the start of the next
 const tls_read_ahead = 16 * 1024
 
@@ -262,6 +265,7 @@ mut:
 	ktls        bool // records are done by the kernel: the socket reads and writes plaintext
 	tx_records  u64  // records a kTLS session has sealed under its current key (spend)
 	tx_update   bool // our KeyUpdate goes before the next byte we send (send_key_update)
+	updates     int  // KeyUpdates the client has sent (control)
 	h2          bool // ALPN chose h2: the connection speaks HTTP/2 once the handshake is done
 	// TLS 1.3 traffic secrets, as mbedtls' handshake exports them; a kTLS session keeps
 	// them to derive its next keys, a session left on mbedtls wipes them
@@ -341,6 +345,7 @@ fn (mut c Conn) tls_start(srv &TlsServer, mut w Worker) bool {
 	t.ktls = false
 	t.tx_records = 0
 	t.tx_update = false
+	t.updates = 0
 	t.h2 = false
 	t.handshaking = true
 	t.wlen = 0
@@ -525,6 +530,10 @@ fn (mut t TlsConn) control() int {
 	}
 	// a KeyUpdate ends its record (RFC 8446 5.1): exactly its 5 bytes
 	if typ != 22 || n != 5 || b[0] != 24 || b[1] != 0 || b[2] != 0 || b[3] != 1 || b[4] > 1 {
+		return -2
+	}
+	t.updates++
+	if t.updates > tls13_updates_max {
 		return -2
 	}
 	if C.viltrum_ktls_rekey(*t.fd, &t.secrets, C.TLS_RX) != 0 {

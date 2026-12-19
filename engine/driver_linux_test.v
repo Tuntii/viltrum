@@ -275,3 +275,47 @@ fn test_engine_shutdown_with_parked_request() {
 	time.sleep(300 * time.millisecond)
 	assert true
 }
+
+@[heap]
+struct Ticks {
+mut:
+	n int
+}
+
+struct WakeDriver {
+mut:
+	t &Ticks
+}
+
+fn (mut d WakeDriver) readable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d WakeDriver) writable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d WakeDriver) tick(mut io driver.DriverIo, now u64) {
+	d.t.n++
+}
+
+fn (mut d WakeDriver) close(mut io driver.DriverIo) {}
+
+// A factory may ask for its first tick: wake_at works from the factory too.
+fn test_wake_at_from_the_factory() {
+	mut ticks := &Ticks{}
+	addr := free_addr()
+	mut stop := engine.new_stop()
+	defer {
+		stop.request()
+	}
+	mut app := viltrum.new()
+	app.server_options(viltrum.Options{ workers: 1, stop: stop })
+	app.driver(fn [ticks] (mut io driver.DriverIo) !driver.Driver {
+		io.wake_at(time.sys_mono_now() + 50 * u64(time.millisecond))
+		return &WakeDriver{
+			t: ticks
+		}
+	})
+	app.get('/slow', slow_handler)
+	spawn app.serve([viltrum.Listener{ addr: addr }])
+	time.sleep(300 * time.millisecond)
+	assert ticks.n == 1 // the one the factory asked for
+	assert http1_get(addr, '/slow').contains('500') // served: no SockDriver here
+}

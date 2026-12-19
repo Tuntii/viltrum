@@ -119,7 +119,7 @@ jobs:
       - name: Socket tests with io_uring off
         run: VILTRUM_IO_URING=0 v test engine/serve_linux_test.v
 
-      - name: TLS 1.3 handshake (hs13) and AES-GCM records, built with gcc (tcc builds stay on mbedtls)
+      - name: TLS (mbedtls, kTLS) and QUIC's handshake (hs13) and AES-GCM, built with gcc
         run: v -cc gcc test engine/aesgcm_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
 
       - name: Encoders built with gcc (the CRC carry-less multiply path; tcc skips it)

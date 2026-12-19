@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.0](https://github.com/Tuntii/viltrum/compare/v2.14.0...v2.15.0) (2026-12-19)
+
+### Features
+
+* **tls:** kTLS sessions rekey (TLS 1.3 KeyUpdate) instead of ending ([#229](https://github.com/Tuntii/viltrum/issues/229)) ([37f5fad](https://github.com/Tuntii/viltrum/commit/37f5fade19f695854731ea2b8452bcfbe341a988))
+
 ## [2.14.0](https://github.com/Tuntii/viltrum/compare/v2.13.1...v2.14.0) (2026-12-19)
 
 ### Features

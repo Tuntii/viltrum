@@ -285,6 +285,17 @@ fn ktls_host() bool {
 	return os.exists('/sys/module/tls')
 }
 
+// ktls_rekeys is whether the kernel takes new kTLS keys on an open session (TLS 1.3
+// KeyUpdate): Linux 6.14 and later.
+fn ktls_rekeys() bool {
+	v := os.uname().release.split('.')
+	if !ktls_host() || v.len < 2 {
+		return false
+	}
+	major, minor := v[0].int(), v[1].int()
+	return major > 6 || (major == 6 && minor >= 14)
+}
+
 // After mbedtls' handshake a TLS 1.3 session's records go to the kernel.
 fn test_ktls_session_is_kernel() {
 	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
@@ -747,9 +758,10 @@ const echo_req = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\
 // echo_last asks the server to close after answering, so s_client ends there
 const echo_last = 'printf "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n"'
 
-// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. A client's KeyUpdate ends
-// the connection, on the kernel's records (kTLS rekeys only from Linux 6.14) and on
-// mbedtls' alike: the request before it is answered, nothing after it.
+// Every TLS 1.3 suite and TLS 1.2 against OpenSSL's client. After a client's KeyUpdate
+// a session on the kernel's records goes on under the new keys (Linux 6.14 and later):
+// K also asks us to update ours, k does not. Before 6.14, and on mbedtls, which has no
+// KeyUpdate, it ends the connection: the request before it is answered, nothing after.
 fn test_tls13_records_with_openssl() {
 	if !have_openssl() {
 		eprintln('skipped: needs openssl')
@@ -760,11 +772,12 @@ fn test_tls13_records_with_openssl() {
 		stop.request()
 	}
 	// K: the client updates and asks us to update as well; k: it only updates
+	answered := if ktls_rekeys() { 3 } else { 1 }
 	for cmd in ['K', 'k'] {
 		t0 := time.now()
 		out := openssl_session(addrs[0], '-tls1_3',
 			'${echo_req}; sleep 0.3; echo ${cmd}; sleep 0.3; ${echo_req}; sleep 0.3; ${echo_last}; sleep 0.5')
-		assert out.count('\nhello\n') == 1, out
+		assert out.count('\nhello\n') == answered, '${cmd}: ${out}'
 		assert time.since(t0) < 5 * time.second, out
 	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls

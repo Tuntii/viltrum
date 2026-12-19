@@ -749,7 +749,7 @@ fn test_websocket_over_tls() {
 // openssl_session pipes script into `openssl s_client` against addr and returns what
 // it printed. The script is shell: printf requests, sleep, and s_client's K / k lines.
 fn openssl_session(addr string, args string, script string) string {
-	r := sh('(${script}) | timeout 10 openssl s_client -connect ${addr} ${args} 2>&1')
+	r := sh('(${script}) | timeout 20 openssl s_client -connect ${addr} ${args} 2>&1')
 	return r.output.replace('\r', '')
 }
 
@@ -780,16 +780,18 @@ fn test_tls13_records_with_openssl() {
 		assert out.count('\nhello\n') == answered, '${cmd}: ${out}'
 		assert time.since(t0) < 5 * time.second, out
 	}
-	// past 1024 KeyUpdates on one connection the client is cut off
+	// past 1024 KeyUpdates on one connection the client is cut off. s_client takes one
+	// command per read, so lines that arrive together count once: it prints KEYUPDATE
+	// for each it sent, and the slow run must reach past 1024
 	if ktls_rekeys() {
-		for ks, want in {
-			1024: 2
-			1025: 1
-		} {
-			out := openssl_session(addrs[0], '-tls1_3',
-				'${echo_req}; sleep 0.3; for i in $(seq ${ks}); do echo k; done; sleep 1; ${echo_last}; sleep 0.5')
-			assert out.count('\nhello\n') == want, '${ks} KeyUpdates: ${out#[-300..]}'
-		}
+		few := openssl_session(addrs[0], '-tls1_3',
+			'${echo_req}; sleep 0.3; for i in $(seq 1000); do echo k; done; sleep 1; ${echo_last}; sleep 0.5')
+		assert few.count('KEYUPDATE') <= 1024
+		assert few.count('\nhello\n') == 2, few#[-300..]
+		many := openssl_session(addrs[0], '-tls1_3',
+			'${echo_req}; sleep 0.3; for i in $(seq 1500); do echo k; sleep 0.002; done; sleep 1; ${echo_last}; sleep 0.5')
+		assert many.count('KEYUPDATE') > 1024, 'sent only ${many.count('KEYUPDATE')}'
+		assert many.count('\nhello\n') == 1, many#[-300..]
 	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',

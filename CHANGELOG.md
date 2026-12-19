@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.12.1](https://github.com/Tuntii/viltrum/compare/v2.12.0...v2.12.1) (2026-12-19)
+
+### Bug Fixes
+
+* **engine:** wake_at from a driver factory, server_options keeps drivers, V master build, VILTRUM_NO_KTLS=0 ([#226](https://github.com/Tuntii/viltrum/issues/226)) ([376cfc3](https://github.com/Tuntii/viltrum/commit/376cfc3a4638900a638525d452993a3ac7d8bc45))
+
 ## [2.12.0](https://github.com/Tuntii/viltrum/compare/v2.11.1...v2.12.0) (2026-12-18)
 
 ### Features

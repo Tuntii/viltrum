@@ -83,3 +83,7 @@ worker), `max_pipeline` (32), `max_queue` (1024), `timeout` (10 s), `max_result`
 `MULTI`/`EXEC` that must stay on one connection (each command runs on whichever connection has room),
 `SUBSCRIBE` and `MONITOR` (replies nobody asked for close the connection), RESP3 (`HELLO 3`), TLS. A command
 builder is out of scope; one can be a module on top of `c.redis`.
+
+Sentinel, Cluster, or a client of your own: `app.driver` runs it on the same event loops, with its own
+connections and protocol, and handlers park on it the way they wait on `c.redis`. See
+[driver.md](driver.md).

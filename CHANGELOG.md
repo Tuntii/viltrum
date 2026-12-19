@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.2](https://github.com/Tuntii/viltrum/compare/v2.15.1...v2.15.2) (2026-12-19)
+
+### Performance Improvements
+
+* json-comp path runs 11% fewer instructions per request (deflate, jsonenc) ([#237](https://github.com/Tuntii/viltrum/issues/237)) ([934a13b](https://github.com/Tuntii/viltrum/commit/934a13bd865379439a48652095cabfed762097f1))
+
 ## [2.15.1](https://github.com/Tuntii/viltrum/compare/v2.15.0...v2.15.1) (2026-12-19)
 
 ### Bug Fixes

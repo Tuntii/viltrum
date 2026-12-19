@@ -34,8 +34,10 @@ fn on_user(mut c viltrum.Ctx, arg u64) {
 }
 ```
 
-- `app.upstream(url, opts)` takes `http://host[:port]`, without a path. The host is resolved **once, at
-  startup**: no DNS lookups while serving. Declare every upstream before `listen`.
+- `app.upstream(url, opts)` takes `http://host[:port]`, without a path. The host is resolved at startup,
+  and again, on a thread of its own and at most once a second, after a connection to it failed (`connect` or
+  `timeout`), so an upstream that moves is found by the next connection. The event loop never waits on DNS.
+  Declare every upstream before `listen`.
 - `c.fetch(up, method, target, cb, arg)` sends `method target` to the upstream with a `Host` header. The handler
   returns at once; `cb(mut c, arg)` runs exactly once, with the reply or with the error that ended the wait.
 - Before the handler returns, `c.fetch_body(data)` sets a request body (`Content-Length` is added) and

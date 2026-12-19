@@ -780,6 +780,17 @@ fn test_tls13_records_with_openssl() {
 		assert out.count('\nhello\n') == answered, '${cmd}: ${out}'
 		assert time.since(t0) < 5 * time.second, out
 	}
+	// past 1024 KeyUpdates on one connection the client is cut off
+	if ktls_rekeys() {
+		for ks, want in {
+			1024: 2
+			1025: 1
+		} {
+			out := openssl_session(addrs[0], '-tls1_3',
+				'${echo_req}; sleep 0.3; for i in $(seq ${ks}); do echo k; done; sleep 1; ${echo_last}; sleep 0.5')
+			assert out.count('\nhello\n') == want, '${ks} KeyUpdates: ${out#[-300..]}'
+		}
+	}
 	// every TLS 1.3 suite, and TLS 1.2, which stays on mbedtls
 	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
 		'-tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384',

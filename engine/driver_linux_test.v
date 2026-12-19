@@ -349,3 +349,48 @@ fn test_server_options_keep_the_drivers() {
 		assert result[0].contains('slow ok'), result[0]
 	}
 }
+
+struct CloseDriver {
+mut:
+	fd     int
+	closed &Ticks
+}
+
+fn (mut d CloseDriver) readable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d CloseDriver) writable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d CloseDriver) tick(mut io driver.DriverIo, now u64) {}
+
+// close asks its io for what an open driver may
+fn (mut d CloseDriver) close(mut io driver.DriverIo) {
+	io.wake_at(0)
+	io.watch(d.fd, true, true)
+	io.unwatch(d.fd)
+	d.closed.n++
+}
+
+// A driver's close may call its io as tick does: at shutdown that does nothing, and
+// the server stops.
+fn test_driver_close_may_use_its_io() {
+	mut closed := &Ticks{}
+	mut sv := [2]int{}
+	C.socketpair(C.AF_UNIX, C.SOCK_STREAM, 0, &sv[0])
+	fd := sv[0]
+	addr := free_addr()
+	mut stop := engine.new_stop()
+	mut app := viltrum.new()
+	app.server_options(viltrum.Options{ workers: 1, stop: stop })
+	app.driver(fn [fd, closed] (mut io driver.DriverIo) !driver.Driver {
+		return &CloseDriver{
+			fd:     fd
+			closed: closed
+		}
+	})
+	app.get('/slow', slow_handler)
+	th := spawn app.serve([viltrum.Listener{ addr: addr }])
+	time.sleep(200 * time.millisecond)
+	stop.request()
+	th.wait() or { panic(err) }
+	assert closed.n == 1
+}

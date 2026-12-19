@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.14.0](https://github.com/Tuntii/viltrum/compare/v2.13.1...v2.14.0) (2026-12-19)
+
+### Features
+
+* **client:** resolve an upstream's host again after a connection to it failed ([#228](https://github.com/Tuntii/viltrum/issues/228)) ([fb2f04b](https://github.com/Tuntii/viltrum/commit/fb2f04b0919dea642bd08a702ecb40ab4e113931))
+
 ## [2.13.1](https://github.com/Tuntii/viltrum/compare/v2.13.0...v2.13.1) (2026-12-19)
 
 ### Bug Fixes

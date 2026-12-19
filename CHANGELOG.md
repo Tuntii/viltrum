@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.1](https://github.com/Tuntii/viltrum/compare/v2.15.0...v2.15.1) (2026-12-19)
+
+### Bug Fixes
+
+* **engine:** io.watch and io.unwatch ignore an fd below 0 instead of panicking ([#234](https://github.com/Tuntii/viltrum/issues/234)) ([c0478f7](https://github.com/Tuntii/viltrum/commit/c0478f74ead8003287a528c155117e15a540538e))
+
 ## [2.15.0](https://github.com/Tuntii/viltrum/compare/v2.14.0...v2.15.0) (2026-12-19)
 
 ### Features

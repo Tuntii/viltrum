@@ -159,9 +159,11 @@ fn new_pq(mut io driver.DriverIo, url string, n int) &PqDriver {
 		resumed: []&C.PGresult{cap: 64}
 	}
 	for _ in 0 .. n {
-		mut pc := PqConn{
+		d.conns << PqConn{
 			inflight: []PqQuery{cap: pq_depth}
 		}
+		// behind a pointer: a local PqConn would pin the GC (scripts/gcpin_check.sh)
+		mut pc := &d.conns[d.conns.len - 1]
 		pg := C.PQconnectdb(&char(url.str))
 		if C.PQstatus(pg) == C.CONNECTION_OK {
 			for step in 1 .. pq_steps + 1 {
@@ -181,7 +183,6 @@ fn new_pq(mut io driver.DriverIo, url string, n int) &PqDriver {
 			eprintln('async-db: ${unsafe { cstring_to_vstring(C.PQerrorMessage(pg)) }}')
 			C.PQfinish(pg)
 		}
-		d.conns << pc
 	}
 	io.wake_at(0) // tick reconnects what failed here, even if no request comes
 	return d

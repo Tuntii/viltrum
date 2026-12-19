@@ -385,8 +385,8 @@ pub fn (mut io DriverIo) resume_err(t driver.Ticket, err driver.ResumedErr) {
 
 pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
 	mut l := unsafe { &Loop(io.l) }
-	if l.drivers_closed {
-		// Driver.close at shutdown: no event follows
+	if l.drivers_closed || fd < 0 {
+		// Driver.close at shutdown: no event follows; fd < 0: no socket yet (PQsocket)
 		return
 	}
 	for l.driver_by_fd.len <= fd {
@@ -410,6 +410,9 @@ pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
 }
 
 pub fn (mut io DriverIo) unwatch(fd int) {
+	if fd < 0 {
+		return
+	}
 	mut l := unsafe { &Loop(io.l) }
 	l.ctl(C.EPOLL_CTL_DEL, fd, 0)
 	if fd < l.driver_by_fd.len {

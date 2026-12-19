@@ -394,3 +394,26 @@ fn test_driver_close_may_use_its_io() {
 	th.wait() or { panic(err) }
 	assert closed.n == 1
 }
+
+// An fd of -1 (a client library's socket before it has one, as PQsocket gives) is
+// ignored by watch and unwatch, from the factory as from a callback: the worker serves on.
+fn test_driver_io_ignores_a_negative_fd() {
+	addr := free_addr()
+	mut stop := engine.new_stop()
+	defer {
+		stop.request()
+	}
+	mut app := viltrum.new()
+	app.server_options(viltrum.Options{ workers: 1, stop: stop })
+	app.driver(fn (mut io driver.DriverIo) !driver.Driver {
+		io.watch(-1, true, true)
+		io.unwatch(-1)
+		return &WakeDriver{
+			t: &Ticks{}
+		}
+	})
+	app.get('/slow', slow_handler)
+	spawn app.serve([viltrum.Listener{ addr: addr }])
+	time.sleep(200 * time.millisecond)
+	assert http1_get(addr, '/slow').contains('500') // served: no SockDriver here
+}

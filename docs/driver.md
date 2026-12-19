@@ -52,7 +52,7 @@ driver. `cb` may park again.
 | Call | Does |
 |------|------|
 | `io.watch(fd, read, write)` | adds `fd` to the worker's epoll set, or changes what it waits for |
-| `io.unwatch(fd)` | takes `fd` out; call it before closing `fd` |
+| `io.unwatch(fd)` | takes `fd` out; call it before closing `fd`. Both ignore an `fd` below 0 |
 | `io.resume(t, val)` | answers ticket `t` with `val` |
 | `io.resume_err(t, err)` | answers ticket `t` with `.closed` or `.timeout` |
 | `io.wake_at(ns)` | asks for one `tick` at `time.sys_mono_now()` time `ns`; `0` means this turn |

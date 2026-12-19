@@ -358,6 +358,10 @@ fn (l &Loop) wait_ns() i64 {
 
 pub fn (mut io DriverIo) wake_at(ns u64) {
 	mut l := unsafe { &Loop(io.l) }
+	if l.drivers_closed {
+		// Driver.close at shutdown: no tick follows, and the table is gone
+		return
+	}
 	l.driver_deadlines[io.idx] = i64(ns)
 }
 
@@ -381,6 +385,10 @@ pub fn (mut io DriverIo) resume_err(t driver.Ticket, err driver.ResumedErr) {
 
 pub fn (mut io DriverIo) watch(fd int, read bool, write bool) {
 	mut l := unsafe { &Loop(io.l) }
+	if l.drivers_closed {
+		// Driver.close at shutdown: no event follows
+		return
+	}
 	for l.driver_by_fd.len <= fd {
 		l.driver_by_fd << -1
 		l.driver_watched << false

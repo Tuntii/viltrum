@@ -45,7 +45,7 @@ driver. `cb` may park again.
 | `readable(mut io, fd)` | a socket it watches has data, or was closed |
 | `writable(mut io, fd)` | a socket it watches for writing has room |
 | `tick(mut io, now)` | at the time it asked for with `io.wake_at`; `now` is `time.sys_mono_now()` |
-| `close(mut io)` | the worker stops: close the sockets |
+| `close(mut io)` | the worker stops: close the sockets (parked requests have answered `.closed`; `watch` and `wake_at` do nothing now) |
 
 `io` (a `driver.DriverIo`) is the worker's loop, valid only inside these calls and the factory:
 

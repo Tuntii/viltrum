@@ -1,5 +1,6 @@
 module main
 
+import time
 import viltrum
 import viltrum.driver
 
@@ -21,6 +22,7 @@ struct C.PGconn {}
 struct C.PGresult {}
 
 fn C.PQconnectdb(conninfo &char) &C.PGconn
+fn C.PQexec(conn &C.PGconn, query &char) &C.PGresult
 fn C.PQstatus(conn &C.PGconn) int
 fn C.PQerrorMessage(conn &C.PGconn) &char
 fn C.PQprepare(conn &C.PGconn, name &char, query &char, n int, types voidptr) &C.PGresult
@@ -47,8 +49,13 @@ const pg_fortune_sql = 'SELECT id, message FROM fortune'
 const q_items = u8(0)
 const q_fortunes = u8(1)
 
-// A parked request waits at most this long, then answers as if the query failed.
+// A parked request waits at most this long, then answers as if the query failed; the
+// server gives up on a query after as long (statement_timeout), so one that hangs does
+// not hold its connection for good.
 const pq_wait_ms = 10000
+
+// tick runs at least this often: it flushes what a handler left half sent.
+const pq_beat = u64(time.second)
 
 const pq_depth = $if pqpipe ? { 16 } $else { 1 }
 
@@ -84,6 +91,7 @@ struct PqQuery {
 	kind   u8
 	p      [3]int
 	ticket driver.Ticket
+	at     u64 // time.sys_mono_now() when it was submitted
 }
 
 struct PqConn {
@@ -93,6 +101,7 @@ mut:
 	inflight []PqQuery // sent, oldest first
 	got      bool      // the oldest has its result; its NULL ends it
 	writing  bool
+	unsent   bool // libpq holds output a handler could not flush (submit)
 }
 
 // PqDriver is one worker's connections and the queries waiting for one of them.
@@ -104,6 +113,8 @@ mut:
 	nums    [3][16]u8 // the parameters as text, copied by libpq when sent
 	vals    [3]voidptr
 	resumed []&C.PGresult // handed to callbacks this turn, cleared in tick after them
+	unsent  bool          // some connection is unsent
+	beat    u64           // the next tick that flushes unsent connections
 }
 
 // new_db declares the database at url with conns connections in all; without a url
@@ -145,6 +156,7 @@ fn new_pq(mut io driver.DriverIo, url string, n int) &PqDriver {
 			res := C.PQprepare(pg, &char(name.str), &char(text.str), 0, unsafe { nil })
 			C.PQclear(res) // a database without the fortune table still serves async-db
 		}
+		C.PQclear(C.PQexec(pg, c'SET statement_timeout = 10000')) // pq_wait_ms
 		C.PQsetnonblocking(pg, 1)
 		$if pqpipe ? {
 			C.PQenterPipelineMode(pg)
@@ -172,7 +184,12 @@ fn (d &PqDriver) live() bool {
 
 // submit runs on the worker in a handler, without the loop's io: it sends q on a
 // connection with room, or queues it for dispatch, which runs when a result comes in.
+// Behind queued queries it queues too: they go first.
 fn (mut d PqDriver) submit(q PqQuery) {
+	if d.head < d.queue.len {
+		d.queue << q
+		return
+	}
 	for mut pc in d.conns {
 		if isnil(pc.pg) || pc.inflight.len >= pq_depth {
 			continue
@@ -188,12 +205,10 @@ fn (mut d PqDriver) submit(q PqQuery) {
 				C.PQpipelineSync(pc.pg)
 			}
 			if C.PQflush(pc.pg) == 1 {
-				// shortcut: without the loop's io a handler cannot wait for the socket to
-				// take the rest, so it waits here; a query is ~100 bytes and Postgres reads
-				// as it goes, so this needs a full socket. Upgrade if Ctx gets the io.
-				C.PQsetnonblocking(pc.pg, 0)
-				C.PQflush(pc.pg)
-				C.PQsetnonblocking(pc.pg, 1)
+				// cold: a full socket. A handler has no io to wait for it with, so the
+				// next readable or tick (within pq_beat) sends the rest
+				pc.unsent = true
+				d.unsent = true
 			}
 			return
 		}
@@ -201,8 +216,11 @@ fn (mut d PqDriver) submit(q PqQuery) {
 	d.queue << q
 }
 
-// dispatch sends queued queries to connections with room for them.
+// dispatch sends queued queries to connections with room for them, oldest first; one
+// whose request has already timed out is dropped instead. Then it flushes what
+// handlers left unsent.
 fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
+	now := time.sys_mono_now()
 	for mut pc in d.conns {
 		if d.head == d.queue.len {
 			break
@@ -213,6 +231,11 @@ fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
 		mut sent := 0
 		for d.head < d.queue.len && pc.inflight.len < pq_depth {
 			q := d.queue[d.head]
+			if now - q.at >= u64(pq_wait_ms) * u64(time.millisecond) {
+				io.resume_err(q.ticket, .timeout) // dropped if its request has answered
+				d.head++
+				continue
+			}
 			if !d.send(mut pc, q) {
 				io.resume_err(q.ticket, .closed)
 			} else {
@@ -231,6 +254,18 @@ fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
 	if d.head == d.queue.len {
 		d.queue.clear()
 		d.head = 0
+	} else if d.head > 1024 && d.head * 2 > d.queue.len {
+		d.queue.delete_many(0, d.head) // cold: a queue that never empties keeps its size
+		d.head = 0
+	}
+	if d.unsent {
+		d.unsent = false
+		for mut pc in d.conns {
+			if pc.unsent && !isnil(pc.pg) {
+				pc.unsent = false
+				d.flush(mut io, mut pc)
+			}
+		}
 	}
 }
 
@@ -339,14 +374,17 @@ fn (mut d PqDriver) broken(mut io driver.DriverIo, mut pc PqConn) {
 	io.unwatch(pc.fd)
 	C.PQfinish(pc.pg)
 	pc.pg = unsafe { nil }
-	if !d.live() {
-		for d.head < d.queue.len {
-			io.resume_err(d.queue[d.head].ticket, .closed)
-			d.head++
-		}
-		d.queue.clear()
-		d.head = 0
+	pc.unsent = false
+	if d.live() {
+		d.dispatch(mut io) // the queue moves to the connections left
+		return
 	}
+	for d.head < d.queue.len {
+		io.resume_err(d.queue[d.head].ticket, .closed)
+		d.head++
+	}
+	d.queue.clear()
+	d.head = 0
 }
 
 fn (mut d PqDriver) writable(mut io driver.DriverIo, fd int) {
@@ -357,16 +395,25 @@ fn (mut d PqDriver) writable(mut io driver.DriverIo, fd int) {
 }
 
 // tick runs after this turn's resumes (wake_at(0) in readable): their callbacks are
-// done with the results.
+// done with the results. At least every pq_beat it also sends what handlers left
+// unsent and queries that wait.
 fn (mut d PqDriver) tick(mut io driver.DriverIo, now u64) {
 	for res in d.resumed {
 		C.PQclear(res)
 	}
 	d.resumed.clear()
+	if now >= d.beat {
+		d.beat = now + pq_beat
+		d.dispatch(mut io)
+	}
+	io.wake_at(d.beat)
 }
 
 fn (mut d PqDriver) close(mut io driver.DriverIo) {
-	d.tick(mut io, 0)
+	for res in d.resumed {
+		C.PQclear(res)
+	}
+	d.resumed.clear()
 	for mut pc in d.conns {
 		if !isnil(pc.pg) {
 			io.unwatch(pc.fd)
@@ -387,6 +434,7 @@ fn pq_items(mut c viltrum.Ctx, db Db, min int, max int, limit int, arg u64) {
 				kind:   q_items
 				p:      [min, max, limit]!
 				ticket: t
+				at:     time.sys_mono_now()
 			})
 			return
 		}
@@ -403,6 +451,7 @@ fn pq_fortunes(mut c viltrum.Ctx, db Db, arg u64) {
 			d.submit(PqQuery{
 				kind:   q_fortunes
 				ticket: t
+				at:     time.sys_mono_now()
 			})
 			return
 		}

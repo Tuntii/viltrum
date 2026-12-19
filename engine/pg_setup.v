@@ -25,12 +25,12 @@ pub:
 	max_result   int           = 1024 * 1024      // a query's result; past it the query answers .too_big
 }
 
-// PgHost is where a database's connections go, shared by every worker. It starts at
+// HostAddr is where a database's connections go, shared by every worker. It starts at
 // the address resolved at startup; a lost connection has the name resolved again, on a
 // thread of its own (refresh), so a database that moves (a failover, a managed service's
 // new address) is found by a later connection without the event loop waiting on DNS.
 @[heap]
-pub struct PgHost {
+pub struct HostAddr {
 mut:
 	mu        sync.Mutex
 	name      string // host:port, as the URL gave it
@@ -40,7 +40,7 @@ mut:
 }
 
 // get is the address a new connection dials.
-fn (mut h PgHost) get() net.Addr {
+fn (mut h HostAddr) get() net.Addr {
 	h.mu.lock()
 	a := h.addr
 	h.mu.unlock()
@@ -50,7 +50,7 @@ fn (mut h PgHost) get() net.Addr {
 // refresh resolves the name again on a new thread, unless one is at it or started less
 // than a second ago: a database that is down fails every connection, and DNS should not
 // hear about each one.
-fn (mut h PgHost) refresh() {
+fn (mut h HostAddr) refresh() {
 	if h.name == '' {
 		return
 	}
@@ -67,7 +67,7 @@ fn (mut h PgHost) refresh() {
 	}
 }
 
-fn (mut h PgHost) resolve() {
+fn (mut h HostAddr) resolve() {
 	addrs := net.resolve_addrs(h.name, .unspec, .tcp) or { []net.Addr{} }
 	h.mu.lock()
 	if addrs.len > 0 {
@@ -82,7 +82,7 @@ fn (mut h PgHost) resolve() {
 pub struct PgSpec {
 pub:
 	addr     net.Addr // resolved at startup
-	host     &PgHost = &PgHost{}
+	host     &HostAddr = &HostAddr{}
 	user     string
 	password string
 	database string // Redis: the database number SELECT picks, '' for 0
@@ -118,7 +118,7 @@ pub fn new_postgres(url string, opts PgOptions) !PgSpec {
 	db := u.path.trim_left('/')
 	return PgSpec{
 		addr:     addrs[0]
-		host:     &PgHost{
+		host:     &HostAddr{
 			name: '${host}:${port}'
 			addr: addrs[0]
 		}
@@ -163,7 +163,7 @@ pub fn new_redis(url string, opts PgOptions) !PgSpec {
 	}
 	return PgSpec{
 		addr:     addrs[0]
-		host:     &PgHost{
+		host:     &HostAddr{
 			name: '${host}:${port}'
 			addr: addrs[0]
 		}

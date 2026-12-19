@@ -21,11 +21,14 @@ struct C.PGconn {}
 @[typedef]
 struct C.PGresult {}
 
+fn C.PQconnectStart(conninfo &char) &C.PGconn
+fn C.PQconnectPoll(conn &C.PGconn) int
+fn C.PQsendPrepare(conn &C.PGconn, name &char, query &char, n int, types voidptr) int
+fn C.PQsendQuery(conn &C.PGconn, query &char) int
 fn C.PQconnectdb(conninfo &char) &C.PGconn
 fn C.PQexec(conn &C.PGconn, query &char) &C.PGresult
 fn C.PQstatus(conn &C.PGconn) int
 fn C.PQerrorMessage(conn &C.PGconn) &char
-fn C.PQprepare(conn &C.PGconn, name &char, query &char, n int, types voidptr) &C.PGresult
 fn C.PQresultStatus(res &C.PGresult) int
 fn C.PQclear(res &C.PGresult)
 fn C.PQsetnonblocking(conn &C.PGconn, arg int) int
@@ -58,6 +61,12 @@ const pq_wait_ms = 10000
 const pq_beat = u64(time.second)
 
 const pq_depth = $if pqpipe ? { 16 } $else { 1 }
+
+// what a new connection sends before it takes queries (pq_setup_send), one at a time
+const pq_steps = 3
+
+// PqConn.step of a connection whose connect is still under way (reconnect)
+const pq_connecting = -1
 
 struct Fortune {
 	id      int
@@ -102,10 +111,16 @@ mut:
 	got      bool      // the oldest has its result; its NULL ends it
 	writing  bool
 	unsent   bool // libpq holds output a handler could not flush (submit)
+	step     int  // 0: takes queries; pq_connecting, or the setup statement it waits for
+}
+
+fn (pc &PqConn) ready() bool {
+	return !isnil(pc.pg) && pc.step == 0
 }
 
 // PqDriver is one worker's connections and the queries waiting for one of them.
 struct PqDriver {
+	url string
 mut:
 	conns   []PqConn
 	queue   []PqQuery
@@ -133,49 +148,152 @@ fn new_db(mut app viltrum.App, url string, conns int) Db {
 	}
 }
 
-// new_pq connects a worker's n connections. One that fails is left out: the benchmark
-// starts the server once Postgres is ready and seeded.
-// shortcut: a connection that fails or breaks is not opened again; reconnect in tick
-// if the entry ever has to ride out a database restart.
+// new_pq connects a worker's n connections. The benchmark starts the server once
+// Postgres is ready and seeded, so these connect before the worker serves; one that
+// fails, or later breaks, is opened again by reconnect.
 fn new_pq(mut io driver.DriverIo, url string, n int) &PqDriver {
 	mut d := &PqDriver{
+		url:     url
+		conns:   []PqConn{cap: n}
 		queue:   []PqQuery{cap: 1024}
 		resumed: []&C.PGresult{cap: 64}
 	}
 	for _ in 0 .. n {
+		mut pc := PqConn{
+			inflight: []PqQuery{cap: pq_depth}
+		}
 		pg := C.PQconnectdb(&char(url.str))
-		if C.PQstatus(pg) != C.CONNECTION_OK {
+		if C.PQstatus(pg) == C.CONNECTION_OK {
+			for step in 1 .. pq_steps + 1 {
+				if pq_setup_send(pg, step) {
+					for { // blocking: each result as it comes
+						res := C.PQgetResult(pg)
+						if isnil(res) {
+							break
+						}
+						C.PQclear(res)
+					}
+				}
+			}
+			pc.pg = pg
+			d.ready(mut io, mut pc)
+		} else {
 			eprintln('async-db: ${unsafe { cstring_to_vstring(C.PQerrorMessage(pg)) }}')
+			C.PQfinish(pg)
+		}
+		d.conns << pc
+	}
+	io.wake_at(0) // tick reconnects what failed here, even if no request comes
+	return d
+}
+
+// pq_setup_send sends a new connection's setup statement number step. A statement
+// that fails still counts as sent: a database without the fortune table serves async-db.
+fn pq_setup_send(pg &C.PGconn, step int) bool {
+	return match step {
+		1 { C.PQsendPrepare(pg, c'adb', &char(pg_sql.str), 0, unsafe { nil }) == 1 }
+		2 { C.PQsendPrepare(pg, c'fts', &char(pg_fortune_sql.str), 0, unsafe { nil }) == 1 }
+		else { C.PQsendQuery(pg, c'SET statement_timeout = 10000') == 1 } // pq_wait_ms
+	}
+}
+
+// ready makes a set-up connection take queries: non-blocking, read side watched.
+fn (mut d PqDriver) ready(mut io driver.DriverIo, mut pc PqConn) {
+	C.PQsetnonblocking(pc.pg, 1)
+	$if pqpipe ? {
+		C.PQenterPipelineMode(pc.pg)
+	}
+	pc.step = 0
+	pc.writing = false
+	pc.fd = C.PQsocket(pc.pg)
+	io.watch(pc.fd, true, false)
+}
+
+// reconnect starts a new connection in each slot whose connection failed or broke,
+// without blocking the worker: connect_step goes on as its socket is ready. tick calls
+// it every pq_beat, so a database that is down is tried once a second.
+// shortcut: PQconnectStart resolves a host name blocking (getaddrinfo); fine for the
+// benchmark's localhost, use hostaddr= in the url if a slow DNS ever stalls a worker.
+fn (mut d PqDriver) reconnect(mut io driver.DriverIo) {
+	for mut pc in d.conns {
+		if !isnil(pc.pg) {
+			continue
+		}
+		pg := C.PQconnectStart(&char(d.url.str))
+		if isnil(pg) {
+			continue
+		}
+		if C.PQstatus(pg) == C.CONNECTION_BAD {
 			C.PQfinish(pg)
 			continue
 		}
-		for name, text in {
-			'adb': pg_sql
-			'fts': pg_fortune_sql
-		} {
-			res := C.PQprepare(pg, &char(name.str), &char(text.str), 0, unsafe { nil })
-			C.PQclear(res) // a database without the fortune table still serves async-db
+		pc.pg = pg
+		pc.step = pq_connecting
+		pc.fd = C.PQsocket(pg)
+		if pc.fd >= 0 {
+			io.watch(pc.fd, false, true) // as if PQconnectPoll had asked to write
+		} else {
+			d.connect_step(mut io, mut pc) // no socket yet: the first poll opens it
 		}
-		C.PQclear(C.PQexec(pg, c'SET statement_timeout = 10000')) // pq_wait_ms
-		C.PQsetnonblocking(pg, 1)
-		$if pqpipe ? {
-			C.PQenterPipelineMode(pg)
-		}
-		fd := C.PQsocket(pg)
-		d.conns << PqConn{
-			pg:       pg
-			fd:       fd
-			inflight: []PqQuery{cap: pq_depth}
-		}
-		io.watch(fd, true, false)
 	}
-	return d
+}
+
+// connect_step moves a reconnecting connection on when its socket is ready: through
+// PQconnectPoll, then its setup statements one by one, then ready.
+fn (mut d PqDriver) connect_step(mut io driver.DriverIo, mut pc PqConn) {
+	if pc.step == pq_connecting {
+		// libpq may close the socket and open another, even under the same number, so
+		// it is watched afresh after every poll
+		if pc.fd >= 0 {
+			io.unwatch(pc.fd)
+		}
+		r := C.PQconnectPoll(pc.pg)
+		pc.fd = C.PQsocket(pc.pg)
+		if pc.fd >= 0 && (r == C.PGRES_POLLING_READING || r == C.PGRES_POLLING_WRITING) {
+			io.watch(pc.fd, r == C.PGRES_POLLING_READING, r == C.PGRES_POLLING_WRITING)
+			return
+		}
+		if r != C.PGRES_POLLING_OK {
+			d.broken(mut io, mut pc)
+			return
+		}
+		C.PQsetnonblocking(pc.pg, 1)
+		io.watch(pc.fd, true, false)
+		pc.step = 0
+	} else {
+		if C.PQflush(pc.pg) == -1 || C.PQconsumeInput(pc.pg) == 0 {
+			d.broken(mut io, mut pc)
+			return
+		}
+		for {
+			if C.PQisBusy(pc.pg) == 1 {
+				// the statement's results are still coming
+				return
+			}
+			res := C.PQgetResult(pc.pg)
+			if isnil(res) {
+				break
+			}
+			C.PQclear(res)
+		}
+	}
+	pc.step++
+	if pc.step > pq_steps {
+		d.ready(mut io, mut pc)
+		d.dispatch(mut io)
+		return
+	}
+	if !pq_setup_send(pc.pg, pc.step) {
+		d.broken(mut io, mut pc)
+		return
+	}
+	io.watch(pc.fd, true, C.PQflush(pc.pg) == 1)
 }
 
 // live is whether any connection can take a query.
 fn (d &PqDriver) live() bool {
 	for pc in d.conns {
-		if !isnil(pc.pg) {
+		if pc.ready() {
 			return true
 		}
 	}
@@ -191,7 +309,7 @@ fn (mut d PqDriver) submit(q PqQuery) {
 		return
 	}
 	for mut pc in d.conns {
-		if isnil(pc.pg) || pc.inflight.len >= pq_depth {
+		if !pc.ready() || pc.inflight.len >= pq_depth {
 			continue
 		}
 		$if pqpipe ? {
@@ -225,7 +343,7 @@ fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
 		if d.head == d.queue.len {
 			break
 		}
-		if pc.inflight.len >= pq_depth || isnil(pc.pg) {
+		if pc.inflight.len >= pq_depth || !pc.ready() {
 			continue
 		}
 		mut sent := 0
@@ -261,7 +379,7 @@ fn (mut d PqDriver) dispatch(mut io driver.DriverIo) {
 	if d.unsent {
 		d.unsent = false
 		for mut pc in d.conns {
-			if pc.unsent && !isnil(pc.pg) {
+			if pc.unsent && pc.ready() {
 				pc.unsent = false
 				d.flush(mut io, mut pc)
 			}
@@ -331,6 +449,10 @@ fn (mut d PqDriver) readable(mut io driver.DriverIo, fd int) {
 		return
 	}
 	mut pc := &d.conns[i]
+	if pc.step != 0 {
+		d.connect_step(mut io, mut pc)
+		return
+	}
 	if C.PQconsumeInput(pc.pg) == 0 {
 		d.broken(mut io, mut pc)
 		return
@@ -371,10 +493,14 @@ fn (mut d PqDriver) broken(mut io driver.DriverIo, mut pc PqConn) {
 		io.resume_err(q.ticket, .closed)
 	}
 	pc.inflight.clear()
-	io.unwatch(pc.fd)
+	if pc.fd >= 0 {
+		io.unwatch(pc.fd)
+	}
 	C.PQfinish(pc.pg)
 	pc.pg = unsafe { nil }
 	pc.unsent = false
+	pc.writing = false
+	pc.step = 0
 	if d.live() {
 		d.dispatch(mut io) // the queue moves to the connections left
 		return
@@ -389,14 +515,20 @@ fn (mut d PqDriver) broken(mut io driver.DriverIo, mut pc PqConn) {
 
 fn (mut d PqDriver) writable(mut io driver.DriverIo, fd int) {
 	i := d.conn_of(fd)
-	if i >= 0 {
-		d.flush(mut io, mut d.conns[i])
+	if i < 0 {
+		return
 	}
+	mut pc := &d.conns[i]
+	if pc.step != 0 {
+		d.connect_step(mut io, mut pc)
+		return
+	}
+	d.flush(mut io, mut pc)
 }
 
 // tick runs after this turn's resumes (wake_at(0) in readable): their callbacks are
-// done with the results. At least every pq_beat it also sends what handlers left
-// unsent and queries that wait.
+// done with the results. At least every pq_beat it also reconnects what is lost and
+// sends what handlers left unsent and queries that wait.
 fn (mut d PqDriver) tick(mut io driver.DriverIo, now u64) {
 	for res in d.resumed {
 		C.PQclear(res)
@@ -404,6 +536,7 @@ fn (mut d PqDriver) tick(mut io driver.DriverIo, now u64) {
 	d.resumed.clear()
 	if now >= d.beat {
 		d.beat = now + pq_beat
+		d.reconnect(mut io)
 		d.dispatch(mut io)
 	}
 	io.wake_at(d.beat)

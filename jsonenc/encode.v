@@ -499,10 +499,10 @@ const hex_digits = '0123456789abcdef'
 
 // write_string escapes per RFC 8259: quote, backslash and control bytes. UTF-8
 // passes through unchanged. A string with nothing to escape, the usual case, goes
-// out quotes and all behind one capacity check.
-@[direct_array_access]
+// out quotes and all behind one capacity check, inlined; the rest takes the call.
+@[direct_array_access; inline]
 fn write_string(mut out []u8, s string) bool {
-	mut i := next_special(s, 0)
+	i := next_special(s, 0)
 	if i == s.len && room(out, s.len + 2) {
 		unsafe {
 			mut p := &u8(out.data) + out.len
@@ -513,6 +513,14 @@ fn write_string(mut out []u8, s string) bool {
 		}
 		return true
 	}
+	return write_string_escaped(mut out, s, i)
+}
+
+// write_string_escaped writes s from first, its first byte to escape, or all of s when
+// out had no room.
+@[direct_array_access; noinline]
+fn write_string_escaped(mut out []u8, s string, first int) bool {
+	mut i := first
 	_ = put(mut out, `"`)
 	mut run := 0
 	for i < s.len {
@@ -557,7 +565,9 @@ fn write_string(mut out []u8, s string) bool {
 }
 
 // next_special is the index of the first byte of s at or after from that needs
-// escaping, s.len for none. Eight bytes a turn, then the tail one by one.
+// escaping, s.len for none. Eight bytes a turn; the tail is the last eight bytes of s
+// again when this call has already found their bytes before i clean (an escape below
+// from would flag, and could flag the bytes above it). The rest goes a byte at a time.
 @[direct_array_access; inline]
 fn next_special(s string, from int) int {
 	mut i := from
@@ -568,14 +578,33 @@ fn next_special(s string, from int) int {
 		}
 		i += 8
 	}
+	if i < s.len && s.len - 8 >= from {
+		m := special8(unsafe { s.str + s.len - 8 })
+		if m != 0 {
+			return s.len - 8 + (bits.trailing_zeros_64(m) >> 3)
+		}
+		return s.len
+	}
 	for i < s.len {
-		c := s[i]
-		if c < 0x20 || c == `"` || c == `\\` {
+		if escaped[s[i]] != 0 {
 			return i
 		}
 		i++
 	}
 	return s.len
+}
+
+// escaped flags the bytes write_string escapes: quote, backslash and control bytes.
+const escaped = make_escaped()
+
+fn make_escaped() [256]u8 {
+	mut t := [256]u8{}
+	for c in 0 .. 0x20 {
+		t[c] = 1
+	}
+	t[`"`] = 1
+	t[`\\`] = 1
+	return t
 }
 
 // special8 flags (bit 7 of each byte) which of the eight bytes at p are a quote, a
@@ -607,8 +636,54 @@ fn make_digit_pairs() [200]u8 {
 	return t
 }
 
-@[direct_array_access]
+// write_u64 writes n in decimal straight into out, from its last digit back, when 20
+// bytes fit: a scratch array costs its zeroing and a memcpy call per number. Inlined,
+// like key(): most numbers are a few digits, and a call cost as much as writing them.
+@[direct_array_access; inline]
 fn write_u64(mut out []u8, n u64) bool {
+	if !room(out, 20) {
+		return write_u64_slow(mut out, n)
+	}
+	mut digits := 1
+	for digits < 20 && n >= pow10[digits] {
+		digits++
+	}
+	unsafe {
+		mut p := &u8(out.data) + out.len + digits
+		mut v := n
+		for v >= 100 {
+			r := int(v % 100) * 2
+			v /= 100
+			p -= 2
+			p[0] = digit_pairs[r]
+			p[1] = digit_pairs[r + 1]
+		}
+		if v >= 10 {
+			r := int(v) * 2
+			p[-2] = digit_pairs[r]
+			p[-1] = digit_pairs[r + 1]
+		} else {
+			p[-1] = u8(`0` + v)
+		}
+		out.len += digits
+	}
+	return true
+}
+
+// pow10[k] is 10^k: a number has k + 1 digits when it is below pow10[k + 1].
+const pow10 = make_pow10()
+
+fn make_pow10() [20]u64 {
+	mut t := [20]u64{}
+	t[0] = 1
+	for k in 1 .. 20 {
+		t[k] = t[k - 1] * 10
+	}
+	return t
+}
+
+@[direct_array_access; noinline]
+fn write_u64_slow(mut out []u8, n u64) bool {
 	mut tmp := [20]u8{}
 	mut i := 20
 	mut v := n
@@ -632,6 +707,7 @@ fn write_u64(mut out []u8, n u64) bool {
 	return true
 }
 
+@[inline]
 fn write_i64(mut out []u8, n i64) bool {
 	if n < 0 {
 		_ = put(mut out, `-`)

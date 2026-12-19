@@ -256,6 +256,34 @@ fn test_escapes_are_found_at_every_offset() {
 	assert enc(clean) == '"' + clean + '"'
 }
 
+// Short strings and the tail of long ones take other paths than the eight-byte turns:
+// every length, with an escape at every offset and with none.
+fn test_escapes_are_found_in_strings_of_every_length() {
+	for n in 0 .. 21 {
+		plain := 'b'.repeat(n)
+		assert enc(plain) == '"' + plain + '"'
+		for at in 0 .. n {
+			for c, want in {
+				u8(`"`):  '\\"'
+				u8(0x1f): '\\u001f'
+			} {
+				mut b := []u8{len: n, init: `b`}
+				b[at] = c
+				assert enc(b.bytestr()) == '"' + 'b'.repeat(at) + want + 'b'.repeat(n - 1 - at) +
+					'"'
+			}
+			// and a second escape after it: the scan resumes past the first
+			for at2 in at + 1 .. n {
+				mut b := []u8{len: n, init: `b`}
+				b[at] = `"`
+				b[at2] = `\n`
+				assert enc(b.bytestr()) == '"' + 'b'.repeat(at) + '\\"' + 'b'.repeat(at2 - at - 1) +
+					'\\n' + 'b'.repeat(n - 1 - at2) + '"'
+			}
+		}
+	}
+}
+
 fn test_integers_at_every_digit_count() {
 	mut p := u64(1)
 	for _ in 0 .. 19 {

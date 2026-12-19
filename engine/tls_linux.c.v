@@ -127,12 +127,24 @@ mut:
 	h2        bool     // ALPN offers h2 before http/1.1
 	no_ktls   bool     // the kernel has no kTLS (or VILTRUM_NO_KTLS is set): records stay on mbedtls
 	hs_free   []&TlsHs // handshake states given back (hs_take)
+	rekey_at  u64 = tls13_rekey_at // records a kTLS key seals before ours updates (spend)
 }
 
 // no_ktls_env is VILTRUM_NO_KTLS set to anything but '' or '0'.
 fn no_ktls_env() bool {
 	v := os.getenv('VILTRUM_NO_KTLS')
 	return v != '' && v != '0'
+}
+
+// rekey_at is tls13_rekey_at. A test build reads VILTRUM_TEST_REKEY_AT instead, so a
+// test's body can cross the limit; a release build has no such knob.
+fn rekey_at() u64 {
+	$if test {
+		if n := os.getenv_opt('VILTRUM_TEST_REKEY_AT') {
+			return n.u64()
+		}
+	}
+	return tls13_rekey_at
 }
 
 // new_tls_server sets up a worker's TLS state and loads the pair. cold: startup.
@@ -143,6 +155,7 @@ fn new_tls_server(o TlsOptions, logs bool, h2 bool) !&TlsServer {
 		logs:      logs
 		h2:        h2
 		no_ktls:   no_ktls_env()
+		rekey_at:  rekey_at()
 	}
 	C.mbedtls_entropy_init(&s.entropy)
 	C.mbedtls_ctr_drbg_init(&s.drbg)
@@ -491,10 +504,10 @@ fn ktls_tx_spend(records u64, n int) u64 {
 }
 
 // spend counts what the kernel took from a kTLS session, by send, sendfile or io_uring;
-// at tls13_rekey_at records our KeyUpdate goes before the next send.
+// at the server's rekey_at records our KeyUpdate goes before the next send.
 fn (mut t TlsConn) spend(n int) {
 	t.tx_records = ktls_tx_spend(t.tx_records, n)
-	if t.tx_records >= tls13_rekey_at {
+	if t.tx_records >= t.srv.rekey_at {
 		t.tx_update = true // cold: once per 2^24 records
 	}
 }

@@ -802,6 +802,43 @@ fn test_tls13_records_with_openssl() {
 	}
 }
 
+// Past tls13_rekey_at records a kTLS session sends its own KeyUpdate before the next
+// byte it sends, and goes on under the new key (Linux 6.14 and later). Tests lower the
+// limit with VILTRUM_TEST_REKEY_AT: here each response crosses it, a file (sendfile)
+// and a generated body (write), so the next response on the connection follows a
+// KeyUpdate. One send may seal many records first; at the real limit, 2^24 records
+// (256 GiB at 16 KiB), no single send comes near it.
+fn test_ktls_rekeys_at_its_record_limit() {
+	if !have_openssl() || !ktls_rekeys() {
+		eprintln('skipped: needs openssl and Linux 6.14+ with kTLS')
+		return
+	}
+	os.write_file(file_path, file_body) or { panic(err) }
+	defer {
+		os.rm(file_path) or {}
+	}
+	// set until the end: each worker reads it as it starts, after start_tls returns
+	os.setenv('VILTRUM_TEST_REKEY_AT', '8', true)
+	assert rekey_at() == 8
+	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
+	defer {
+		stop.request()
+		os.unsetenv('VILTRUM_TEST_REKEY_AT')
+	}
+	get := 'printf "GET %s HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n"'
+	reqs := '${get} /file; sleep 1; ${get} /big; sleep 1; printf "GET /p/1 HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n"; sleep 2'
+	out := openssl_session(addrs[0], '-tls1_3 -quiet -ign_eof', reqs)
+	bodies := out.split('HTTP/1.1 200').map(it.all_after('\n\n'))
+	assert bodies.len == 4, out#[-300..]
+	assert bodies[1] == file_body, 'file: ${bodies[1].len} of ${file_body.len}'
+	assert bodies[2] == big_body, 'big: ${bodies[2].len} of ${big_body.len}'
+	assert bodies[3] == '/p/1'
+	// our KeyUpdates as s_client receives them: before /big and before /p/1
+	msg := openssl_session(addrs[0], '-tls1_3 -msg -ign_eof', reqs)
+	updates := msg.split_into_lines().filter(it.starts_with('<<<') && it.contains('KeyUpdate')).len
+	assert updates >= 2, '${updates} KeyUpdates'
+}
+
 // Over TLS a streamed file goes through wbuf one buffer at a time.
 fn test_tls_file_is_streamed_in_order() {
 	os.write_file(file_path, file_body) or { panic(err) }
@@ -898,6 +935,7 @@ fn test_ktls_tx_records() {
 	assert ktls_tx_spend(0, 16384) == 1
 	assert ktls_tx_spend(10, 16385) == 12
 	mut t := TlsConn{
+		srv:        &TlsServer{}
 		tx_records: tls13_rekey_at - 2
 	}
 	t.spend(10)

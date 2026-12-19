@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.13.0](https://github.com/Tuntii/viltrum/compare/v2.12.1...v2.13.0) (2026-12-19)
+
+### Features
+
+* **db:** resolve Postgres and Redis hosts again when a connection is lost ([#225](https://github.com/Tuntii/viltrum/issues/225)) ([1703bcb](https://github.com/Tuntii/viltrum/commit/1703bcb472f1d07a42d2587f49c5ff52ba672760))
+
 ## [2.12.1](https://github.com/Tuntii/viltrum/compare/v2.12.0...v2.12.1) (2026-12-19)
 
 ### Bug Fixes

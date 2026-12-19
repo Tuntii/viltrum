@@ -246,8 +246,9 @@ pub fn (mut app App) upstream(url string, opts UpstreamOptions) !Upstream {
 
 // postgres declares a database handlers can query (Ctx.db_query), as
 // `postgres://user:password@host[:port]/database`, before the app serves. The host is
-// resolved now, once; every worker keeps its own pool of connections to it, opened
-// when the first query needs one. Declare its queries with prepare.
+// resolved now, and again off the event loop whenever a connection is lost; every
+// worker keeps its own pool of connections to it, opened when the first query needs
+// one. Declare its queries with prepare.
 pub fn (mut app App) postgres(url string, opts PgOptions) !Postgres {
 	app.databases << engine.new_postgres(url, opts)!
 	return Postgres{
@@ -257,8 +258,8 @@ pub fn (mut app App) postgres(url string, opts PgOptions) !Postgres {
 
 // redis declares a Redis server handlers can send commands to (Ctx.redis), as
 // `redis://[[user]:password@]host[:port][/db]`, before the app serves. As with
-// postgres, the host is resolved now and every worker keeps its own pool of
-// connections, opened when the first command needs one.
+// postgres, the host is resolved now (and again when a connection is lost) and every
+// worker keeps its own pool of connections, opened when the first command needs one.
 pub fn (mut app App) redis(url string, opts RedisOptions) !Redis {
 	app.databases << engine.new_redis(url, opts)!
 	return Redis{

@@ -319,3 +319,33 @@ fn test_wake_at_from_the_factory() {
 	assert ticks.n == 1 // the one the factory asked for
 	assert http1_get(addr, '/slow').contains('500') // served: no SockDriver here
 }
+
+// server_options after app.driver keeps the driver: the id app.driver returned still
+// names it.
+fn test_server_options_keep_the_drivers() {
+	addr := free_addr()
+	mut factory := &SockFactory{}
+	mut stop := engine.new_stop()
+	defer {
+		stop.request()
+	}
+	mut app := viltrum.new()
+	app.driver(factory.make)
+	app.server_options(viltrum.Options{ workers: 1, stop: stop })
+	app.get('/slow', slow_handler)
+	spawn app.serve([viltrum.Listener{ addr: addr }])
+	for _ in 0 .. 100 {
+		if factory.peer_fd != 0 {
+			break
+		}
+		time.sleep(10 * time.millisecond)
+	}
+	mut result := &[]string{}
+	spawn http1_get_async(mut result, addr, '/slow')
+	fake_db_reply(factory.peer_fd, 1)
+	time.sleep(300 * time.millisecond)
+	assert result.len == 1
+	unsafe {
+		assert result[0].contains('slow ok'), result[0]
+	}
+}

@@ -16,6 +16,7 @@ Link the module first (from the repo root): `bash scripts/install.sh`.
 | `gateway` | 8090 | calling another service from a handler with `c.fetch`: `/profile/:id` asks `/users/:id` at `UPSTREAM` (default: itself) and answers with a field of the reply, 502 when the upstream does not answer |
 | `templates` | 8087 | HTML pages from Mustache templates with `c.render`: a list (a section over an array of structs), a detail page with a `:param`, a `<script>` field that comes out escaped, `handle_raw` tests |
 | `realworld` | 8088 | the [RealWorld](https://realworld-docs.netlify.app/) (Conduit) API on Postgres with `c.db_query`: one SQL statement per endpoint, JWT auth, typed request structs (`c.read_json`, `c.read_query`), `handle_raw` tests; needs a database, see its [README](realworld/README.md) |
+| `driver` | 8089 | your own client on the event loop with `app.driver`: `/kv/:key` asks a small key-value service (started in the same process) and parks until the reply; one connection per worker, replies in a per-worker table, writable only while a request is left, reconnect from `tick`, 504 on timeout, tests that serve for real (Linux) |
 
 ```bash
 v run examples/features
@@ -72,5 +73,13 @@ curl -i http://127.0.0.1:8090/profile/1   # 502 users service: connect
 v run examples/templates                # then open http://127.0.0.1:8087/
 curl -s http://127.0.0.1:8087/items/3 | grep script   # &lt;script&gt;..., escaped
 ```
+
+```bash
+v run examples/driver
+curl -s http://127.0.0.1:8089/kv/ada     # Lovelace
+curl -i http://127.0.0.1:8089/kv/slow    # 504: the service answers after 300 ms, the park waits 100
+```
+
+Writing a driver for a protocol viltrum does not ship is in [docs/driver.md](../docs/driver.md).
 
 Calling another service from a handler (`c.fetch`) is in [docs/client.md](../docs/client.md); `gateway` runs it.

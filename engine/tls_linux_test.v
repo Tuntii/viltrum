@@ -815,12 +815,13 @@ fn test_ktls_rekeys_at_its_record_limit() {
 	defer {
 		os.rm(file_path) or {}
 	}
+	// set until the end: each worker reads it as it starts, after start_tls returns
 	os.setenv('VILTRUM_TEST_REKEY_AT', '8', true)
 	assert rekey_at() == 8
 	addrs, mut stop := start_tls([tls_opts(tls_testdata, 'a')], Options{})
-	os.unsetenv('VILTRUM_TEST_REKEY_AT')
 	defer {
 		stop.request()
+		os.unsetenv('VILTRUM_TEST_REKEY_AT')
 	}
 	for path, want in {
 		'/file': file_body
@@ -833,13 +834,6 @@ fn test_ktls_rekeys_at_its_record_limit() {
 		// each of our KeyUpdates as s_client receives it
 		msg := openssl_session(addrs[0], '-tls1_3 -msg -ign_eof', req)
 		updates := msg.split_into_lines().filter(it.starts_with('<<<') && it.contains('KeyUpdate')).len
-		mut kinds := map[string]int{}
-		for line in msg.split_into_lines() {
-			if line.starts_with('<<<') || line.starts_with('>>>') {
-				kinds[line.all_before('[')]++
-			}
-		}
-		eprintln('DEBUG ${path} ${kinds}')
 		assert updates >= want.len / (8 * 16384), '${path}: ${updates} KeyUpdates'
 	}
 }

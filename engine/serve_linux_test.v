@@ -1447,11 +1447,11 @@ fn test_port_zero_is_one_port_for_every_worker() {
 	lfds := open_listeners(mut lns, 3) or { panic(err) }
 	assert lns[0].addr != '127.0.0.1:0' && lns[0].addr.starts_with('127.0.0.1:')
 	assert lns[1].addr == fixed
-	port := net.addr_from_socket_handle(lfds[0][0]).port() or { panic(err) }
+	port := sock_port(lfds[0][0]) or { panic(err) }
 	assert lns[0].addr == '127.0.0.1:${port}'
 	for row in lfds {
 		assert row.len == 2
-		assert (net.addr_from_socket_handle(row[0]).port() or { panic(err) }) == port
+		assert (sock_port(row[0]) or { panic(err) }) == port
 	}
 	for row in lfds {
 		for fd in row {

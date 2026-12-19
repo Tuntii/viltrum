@@ -878,19 +878,19 @@ fn test_ktls_refused_tx_passes_bytes_through() {
 	a.close() or {}
 }
 
-// A kTLS session counts the records it hands the kernel and stops at 2^24, where
-// AES-GCM's margin ends (RFC 8446 5.5): at least one record a send, one per 16 KiB.
+// A kTLS session counts the records it hands the kernel, at least one a send and one
+// per 16 KiB. At 2^24, where AES-GCM's margin ends (RFC 8446 5.5), its KeyUpdate is due.
 fn test_ktls_tx_records() {
-	mut n, mut ok := ktls_tx_spend(0, 1)
-	assert n == 1 && ok
-	n, ok = ktls_tx_spend(0, 16384)
-	assert n == 1 && ok
-	n, ok = ktls_tx_spend(10, 16385)
-	assert n == 12 && ok
-	n, ok = ktls_tx_spend(tls13_rekey_at - 1, 10)
-	assert n == tls13_rekey_at && ok
-	_, ok = ktls_tx_spend(tls13_rekey_at, 10)
-	assert !ok
+	assert ktls_tx_spend(0, 1) == 1
+	assert ktls_tx_spend(0, 16384) == 1
+	assert ktls_tx_spend(10, 16385) == 12
+	mut t := TlsConn{
+		tx_records: tls13_rekey_at - 2
+	}
+	t.spend(10)
+	assert !t.tx_update
+	t.spend(10)
+	assert t.tx_update
 }
 
 // sh runs cmd through /bin/sh like os.execute, which V master deprecates.

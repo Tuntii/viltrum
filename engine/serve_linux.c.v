@@ -10,6 +10,7 @@ import viltrum.router
 
 fn C.sched_getaffinity(pid int, size u64, mask voidptr) int
 fn C.sched_setaffinity(pid int, size u64, mask voidptr) int
+fn C.getsockname(fd i32, addr voidptr, len &u32) i32
 
 const listen_backlog = 4096
 
@@ -288,8 +289,19 @@ fn bound_addr(addr string, fd int) string {
 	if !addr.ends_with(':0') {
 		return addr
 	}
-	port := net.addr_from_socket_handle(fd).port() or { return addr }
+	port := sock_port(fd) or { return addr }
 	return addr[..addr.len - 1] + port.str()
+}
+
+// sock_port is the port fd is bound to. Not net.addr_from_socket_handle: it returns an
+// Addr on V 0.5.2 and a !Addr on V master, so no call compiles on both.
+fn sock_port(fd int) !u16 {
+	mut a := net.Addr{}
+	mut n := u32(sizeof(net.Addr))
+	if C.getsockname(i32(fd), voidptr(&a), &n) != 0 {
+		return error('getsockname: ${os.get_error_msg(C.errno)}')
+	}
+	return a.port()
 }
 
 fn listen_reuseport(addr string) !int {

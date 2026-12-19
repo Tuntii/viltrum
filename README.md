@@ -1,15 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-white.svg">
-    <img src="assets/logo.svg" alt="Viltrum" width="140" height="140">
-  </picture>
-</p>
-
-<h1 align="center">Viltrum</h1>
-
-<p align="center">
-  <strong>A web framework for V that owns the wire.</strong><br>
-  Its own HTTP/1.1, HTTP/2, HTTP/3, WebSocket and TLS 1.3 engine. One epoll worker per CPU. No allocation per request.
+  <img src="assets/social/github-social.png" alt="Viltrum: a web framework for V that owns the wire. Its own HTTP/1.1, HTTP/2, HTTP/3, WebSocket and TLS 1.3 engine. One epoll worker per CPU. No allocation per request.">
 </p>
 
 > viltrum is part of V's standard library as [vlib/viltrum](https://github.com/vlang/v/tree/master/vlib/viltrum) since December 13, 2026 ([vlang/v#34097](https://github.com/vlang/v/pull/34097)). On a recent V, `import viltrum` works without installing anything.

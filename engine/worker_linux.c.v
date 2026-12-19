@@ -155,13 +155,13 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 			l:   l
 			idx: l.drivers.len
 		}
+		l.driver_deadlines << 0 // first, so the factory may call io.wake_at
 		d := factory(mut io) or {
 			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}') // cold: startup failure
 			ok = false
 			break
 		}
 		l.drivers << d
-		l.driver_deadlines << 0
 	}
 	l.w.ctx.drivers = l.drivers
 	ok = ok && l.epfd >= 0 && l.ctl(C.EPOLL_CTL_ADD, l.inbox.efd, u32(C.EPOLLIN))

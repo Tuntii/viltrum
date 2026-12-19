@@ -884,3 +884,18 @@ fn test_ktls_tx_records() {
 fn sh(cmd string) os.Result {
 	return os.exec(['/bin/sh', '-c', cmd])
 }
+
+// VILTRUM_NO_KTLS turns kTLS off with any value but '' and '0'.
+fn test_no_ktls_env() {
+	defer {
+		os.unsetenv('VILTRUM_NO_KTLS')
+	}
+	os.unsetenv('VILTRUM_NO_KTLS')
+	assert !no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', '0', true)
+	assert !no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', '1', true)
+	assert no_ktls_env()
+	os.setenv('VILTRUM_NO_KTLS', 'yes', true)
+	assert no_ktls_env()
+}

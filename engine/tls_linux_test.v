@@ -932,6 +932,7 @@ fn test_ktls_tx_records() {
 	assert ktls_tx_spend(0, 16384) == 1
 	assert ktls_tx_spend(10, 16385) == 12
 	mut t := TlsConn{
+		srv:        &TlsServer{}
 		tx_records: tls13_rekey_at - 2
 	}
 	t.spend(10)

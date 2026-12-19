@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.13.1](https://github.com/Tuntii/viltrum/compare/v2.13.0...v2.13.1) (2026-12-19)
+
+### Bug Fixes
+
+* **engine:** a driver's close may call watch and wake_at without a panic at shutdown ([#230](https://github.com/Tuntii/viltrum/issues/230)) ([c9751f3](https://github.com/Tuntii/viltrum/commit/c9751f3cf2c186e28dd97403dd4fbf0867d1aafb))
+
 ## [2.13.0](https://github.com/Tuntii/viltrum/compare/v2.12.1...v2.13.0) (2026-12-19)
 
 ### Features

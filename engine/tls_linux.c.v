@@ -120,6 +120,12 @@ mut:
 	hs_free   []&TlsHs // handshake states given back (hs_take)
 }
 
+// no_ktls_env is VILTRUM_NO_KTLS set to anything but '' or '0'.
+fn no_ktls_env() bool {
+	v := os.getenv('VILTRUM_NO_KTLS')
+	return v != '' && v != '0'
+}
+
 // new_tls_server sets up a worker's TLS state and loads the pair. cold: startup.
 fn new_tls_server(o TlsOptions, logs bool, h2 bool) !&TlsServer {
 	mut s := &TlsServer{
@@ -127,7 +133,7 @@ fn new_tls_server(o TlsOptions, logs bool, h2 bool) !&TlsServer {
 		key_file:  o.key_file
 		logs:      logs
 		h2:        h2
-		no_ktls:   os.getenv('VILTRUM_NO_KTLS') != ''
+		no_ktls:   no_ktls_env()
 	}
 	C.mbedtls_entropy_init(&s.entropy)
 	C.mbedtls_ctr_drbg_init(&s.drbg)

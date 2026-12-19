@@ -95,8 +95,8 @@ Two layers:
   secrets mbedtls exports, and from then on the socket reads and writes plaintext. Responses go out in one
   `send` as on cleartext, and static files with `sendfile`, sealed by the kernel. TLS 1.2 sessions, and every
   session the kernel does not take (no module, an older kernel, a suite it lacks), keep their records on
-  mbedtls. `VILTRUM_NO_KTLS=1` keeps them there everywhere. In a container the kernel loads the module only
-  for a process with `CAP_NET_ADMIN`, so load it on the host (`modprobe tls`, or a line in
+  mbedtls. `VILTRUM_NO_KTLS=1` (any value but empty or `0`) keeps them there everywhere. In a container
+  the kernel loads the module only for a process with `CAP_NET_ADMIN`, so load it on the host (`modprobe tls`, or a line in
   `/etc/modules-load.d/`); a server that finds no module says so once at its first TLS session.
 
 The kernel rekeys TLS 1.3 only from Linux 6.14, so a kTLS session ends when the client sends a KeyUpdate, and

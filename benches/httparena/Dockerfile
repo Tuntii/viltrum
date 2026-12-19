@@ -9,12 +9,14 @@ RUN curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.2/
     unzip -q /tmp/v.zip -d /opt && rm /tmp/v.zip
 ENV PATH=/opt/v:$PATH
 
-ARG VILTRUM_REF=v2.15.0
+ARG VILTRUM_REF=v2.15.2
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app
 COPY main.v pg.v grpc.v fortunes.html ./
-RUN v -cc gcc -prod -o server .
+# The image is built on the host that runs it, so the compiler may use all of its CPU's
+# instructions (BMI2 shifts, AVX2 copies), as other entries build with -march=native.
+RUN v -cc gcc -prod -cflags -march=native -o server .
 
 FROM debian:bookworm-slim
 # libpq, PostgreSQL's client library, for async-db and fortunes (pg.v)

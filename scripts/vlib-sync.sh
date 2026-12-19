@@ -86,14 +86,20 @@ find "$dst" -type d -empty -delete
 "$v" fmt -verify "$dst"
 "$v" check-md "$dst/README.md"
 "$v" doc -f md -o "$tmp/doc" "$dst" >/dev/null
+failed=0
 if [ "${SKIP_TESTS:-}" != 1 ]; then
-	"$v" test "$dst"
+	"$v" test "$dst" || failed=1
 fi
+# listed after the tests too: a vlib test that no longer builds is usually one of these
 if [ -n "$was" ]; then
 	tests=$(git -C "$here" diff --name-only "v$was" "$ref" -- "${module[@]}" | grep -E '_test\.v$|^tests/' || true)
 	if [ -n "$tests" ]; then
 		echo "vlib-sync: tests changed in this repo since v$was (vlib keeps its own test files; port by hand):"
 		echo "$tests" | sed 's/^/  /'
 	fi
+fi
+if [ "$failed" = 1 ]; then
+	echo "vlib-sync: v test failed in $dst; port the test changes above, then run it again" >&2
+	exit 1
 fi
 echo "vlib-sync: $dst is ready; review with: git -C $v_root status"

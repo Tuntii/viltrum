@@ -757,3 +757,37 @@ fn test_client_gone_mid_fetch() {
 		c.close() or {}
 	}
 }
+
+// An upstream whose name now points elsewhere is found again after a failed connect.
+fn test_fetch_resolves_its_host_again_after_a_failed_connect() {
+	up, mut up_stop := start(Options{})
+	defer {
+		up_stop.request()
+	}
+	port := up.all_after_last(':')
+	spec := new_upstream('http://${up}', UpstreamOptions{}) or { panic(err) }
+	// as if the name had pointed at 127.0.0.2 at startup: nothing listens there
+	mut host := spec.dial
+	host.addr = (net.resolve_addrs('127.0.0.2:${port}', .ip, .tcp) or { panic(err) })[0]
+	front, mut stop := serve_on(front_router(), Options{
+		upstreams: [spec]
+	}, false)
+	defer {
+		stop.request()
+	}
+	mut c := dial(front)
+	mut r := Reader{}
+	st, body := get(mut c, mut r, '/f/p/a')
+	assert st == 599 && body == 'connect', body
+	mut last := ''
+	for _ in 0 .. 50 {
+		time.sleep(20 * time.millisecond)
+		st2, body2 := get(mut c, mut r, '/f/p/b')
+		last = '${st2} ${body2}'
+		if st2 == 200 {
+			break
+		}
+	}
+	assert last == '200 /p/b', last
+	c.close() or {}
+}

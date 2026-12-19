@@ -95,7 +95,7 @@ fn test_md5_password() {
 // A database that is down fails every connection: its name is resolved again at most
 // once a second, not once per failure.
 fn test_pg_host_resolves_at_most_once_a_second() {
-	mut h := &PgHost{
+	mut h := &HostAddr{
 		name: '127.0.0.1:1'
 	}
 	h.refresh()
@@ -105,7 +105,7 @@ fn test_pg_host_resolves_at_most_once_a_second() {
 	h.refresh()
 	assert h.last == first
 	// a spec built without a URL has no name: nothing to resolve
-	mut bare := &PgHost{}
+	mut bare := &HostAddr{}
 	bare.refresh()
 	assert bare.last == 0
 }

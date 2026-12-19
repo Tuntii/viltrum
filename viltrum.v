@@ -235,8 +235,9 @@ pub fn (mut app App) server_options(opts Options) {
 }
 
 // upstream declares a server handlers can fetch from (Ctx.fetch), as
-// `http://host[:port]`, before the app serves. The host is resolved now, once; every
-// worker keeps its own pool of keep-alive connections to it.
+// `http://host[:port]`, before the app serves. The host is resolved now, and again off the
+// event loop after a connection to it failed; every worker keeps its own pool of keep-alive
+// connections to it.
 pub fn (mut app App) upstream(url string, opts UpstreamOptions) !Upstream {
 	app.upstreams << engine.new_upstream(url, opts)!
 	return Upstream{

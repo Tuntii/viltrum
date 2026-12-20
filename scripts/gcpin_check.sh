@@ -12,7 +12,7 @@ trap 'rm -rf "$out"' EXIT
 v -prod -o "$out/probe.c" benches/httparena/
 # cold: startup (HTTP/3's UDP sockets included), route registration, and the
 # once-a-second TLS reload check
-allow='^(viltrum__engine__serve|viltrum__engine__serve_listeners|viltrum__engine__open_listeners|viltrum__engine__run_worker|viltrum__engine__new_tls_server|viltrum__engine__TlsServer_reload|viltrum__engine__Quic_open|viltrum__engine__ConnCount_open_udp|viltrum__App_[a-z_]+|viltrum__new)$'
+allow='^(viltrum__engine__serve|viltrum__engine__serve_listeners|viltrum__engine__serve_workers|viltrum__engine__open_listeners|viltrum__engine__run_worker|viltrum__engine__new_tls_server|viltrum__engine__tls_op_server|viltrum__engine__TlsServer_reload|viltrum__engine__Quic_open|viltrum__engine__ConnCount_open_udp|viltrum__App_[a-z_]+|viltrum__new)$'
 bad=$(awk '
 	/^[A-Za-z_].*\) \{$/ {
 		fn = $0

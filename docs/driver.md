@@ -47,7 +47,9 @@ driver. `cb` may park again.
 | `tick(mut io, now)` | at the time it asked for with `io.wake_at`; `now` is `time.sys_mono_now()` |
 | `close(mut io)` | the worker stops: close the sockets (parked requests have answered `.closed`; `watch` and `wake_at` do nothing now) |
 
-`io` (a `driver.DriverIo`) is the worker's loop, valid only inside these calls and the factory:
+`io` (a `driver.DriverIo`) is the worker's loop. Each driver gets one `io` for the worker's life: the same
+one in the factory and in every call, so a driver may keep it and use it from handlers and callbacks on its
+worker too (never from another thread):
 
 | Call | Does |
 |------|------|
@@ -102,7 +104,7 @@ Keep the table on the driver, not in a global: the instance is per worker, so th
 
 ## Writing: writable only while something is left
 
-A handler has no `io`: it sends what the socket takes right away and keeps the rest. `readable` and
+The example sends from the handler what the socket takes right away and keeps the rest. `readable` and
 `writable` send the rest, and watch the socket for writing only while there is some. A socket with room is
 always writable, so watching it then would wake the loop every turn:
 
@@ -124,6 +126,24 @@ fn (mut d KvDriver) writable(mut io driver.DriverIo, fd int) {
 A request that cannot be sent is not lost: a socket only fills up while replies to earlier requests are on
 their way, and the `readable` they cause sends the rest.
 
+A driver that keeps its `io` can send once per turn instead of once per request: the handler appends the
+request and asks for a `tick` this turn, and `tick`, which runs after every handler and callback of the turn,
+sends everything at once. Many requests then cost one `send`:
+
+```v
+fn (mut d KvDriver) get(t driver.Ticket, key string) {
+	d.waiting << t
+	d.out << 'GET ${key}\n'.bytes()
+	d.io.wake_at(0) // d.io is the io the factory got
+}
+
+fn (mut d KvDriver) tick(mut io driver.DriverIo, now u64) {
+	d.flush()
+	d.arm(mut io)
+	// ... and whatever else tick does; ask again for the next deadline if there is one
+}
+```
+
 ## Timers: wake_at and tick
 
 A driver has one deadline. `io.wake_at(ns)` sets it (a later call replaces it), and the worker calls `tick`
@@ -131,6 +151,9 @@ once it is due, then forgets it: a `tick` that wants another one calls `wake_at`
 first `tick` on the worker's first turn. Use it for reconnecting after a delay, for a driver's own timeouts,
 for pings and for emptying the reply table (`wake_at(0)`). The example keeps both in one deadline: a lost
 connection asks for `tick` this turn, and `tick` empties the table and then asks again for the retry time.
+
+A ticket resumed from `tick` (a driver's own timeout, a failed reconnect) is answered at the start of the
+next turn, without waiting for an event.
 
 ## When the connection is lost
 
@@ -148,6 +171,4 @@ instead of parking.
 - **A late resume is dropped without a word.** After the timeout, or for a connection or HTTP/2 stream that
   is gone, the engine drops the resume; the driver cannot tell. Free per-request state in `tick`, not in the
   callback.
-- **Do not call `io.wake_at` from the factory** in v2.12: the deadline does not exist yet and it panics with
-  an index out of range. The first `tick` comes on the first turn anyway.
 - Linux only, like the engine.

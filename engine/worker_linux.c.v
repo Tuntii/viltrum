@@ -99,9 +99,10 @@ mut:
 	spin       Spin // adaptive busy-poll before a blocking wait
 
 	drivers          []driver.Driver
-	driver_deadlines []i64  // parallel to drivers, max_i64 when no deadline
-	driver_by_fd     []int  // indexed by fd, -1 when not a driver fd
-	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
+	driver_ios       []&DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
+	driver_deadlines []i64       // parallel to drivers, max_i64 when no deadline
+	driver_by_fd     []int       // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool      // indexed by fd, ADD vs MOD for epoll
 	driver_resumes   []driver.DriverResume
 	drivers_closed   bool
 }
@@ -151,10 +152,11 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 	}
 	mut ok := true
 	for factory in opts.driver_factories {
-		mut io := DriverIo{
+		mut io := &DriverIo{
 			l:   l
 			idx: l.drivers.len
-		}
+		} // cold: once per driver and worker
+		l.driver_ios << io
 		l.driver_deadlines << 0 // first, so the factory may call io.wake_at
 		d := factory(mut io) or {
 			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}') // cold: startup failure
@@ -333,6 +335,9 @@ fn (mut l Loop) wait_spin(events &C.epoll_event, wait i64) int {
 // wait_ns is the epoll timeout: until the next deferred response is due, and at most
 // a second so stop and sweep are noticed.
 fn (l &Loop) wait_ns() i64 {
+	if l.driver_resumes.len > 0 {
+		return 0 // queued after this turn's resumes ran (from a tick): run them next turn, not after the wait
+	}
 	mut due := u64(max_i64)
 	if l.w.timers.a.len > 0 {
 		due = l.w.timers.due_at()
@@ -429,10 +434,7 @@ fn (mut l Loop) fire_driver_ticks() {
 	for i, mut d in l.drivers {
 		if l.driver_deadlines[i] != max_i64 && u64(l.driver_deadlines[i]) <= u64(now) {
 			l.driver_deadlines[i] = max_i64 // driver re-arms in tick if it still needs one
-			mut io := DriverIo{
-				l:   l
-				idx: i
-			}
+			mut io := l.driver_ios[i]
 			d.tick(mut io, now)
 		}
 	}
@@ -468,10 +470,7 @@ fn (mut l Loop) close_drivers() {
 		l.after_wait(mut c, fd)
 	}
 	for i, mut d in l.drivers {
-		mut io := DriverIo{
-			l:   l
-			idx: i
-		}
+		mut io := l.driver_ios[i]
 		d.close(mut io)
 	}
 	l.drivers.clear()
@@ -775,10 +774,7 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
 			idx := l.driver_by_fd[fd]
 			mut d := l.drivers[idx]
-			mut io := DriverIo{
-				l:   l
-				idx: idx
-			}
+			mut io := l.driver_ios[idx]
 			if ev & (u32(C.EPOLLIN) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
 				d.readable(mut io, fd)
 			}

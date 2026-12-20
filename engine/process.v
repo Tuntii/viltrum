@@ -10,7 +10,7 @@ fn C.GC_expand_hp(n usize) int
 fn C.GC_get_heap_size() usize
 fn C.GC_get_free_bytes() usize
 
-pub const read_buf_size = 8 * 1024
+pub const read_buf_size = $if ktls_rbuf ? { 32 * 1024 } $else { 8 * 1024 }
 pub const write_buf_size = 16 * 1024
 
 // buffers one large request or response grew past these are given back when done

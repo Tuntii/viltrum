@@ -1,0 +1,55 @@
+name: ktls-ab
+on:
+  push:
+    branches: [exp/ktls-ab]
+jobs:
+  ab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: new
+          fetch-depth: 0
+      - name: host
+        run: |
+          uname -a; nproc; grep -m1 'model name' /proc/cpuinfo
+          sudo modprobe tls; cat /proc/sys/net/ipv4/tcp_available_ulp
+          sudo ip link set lo mtu 1500
+          sudo apt-get -qq update && sudo apt-get -qy install wrk libpq-dev >/dev/null
+      - name: inputs
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/http-arena/HttpArena /tmp/ha-src
+          cd /tmp/ha-src && git sparse-checkout set data/static requests certs && git checkout -q
+          git -C /tmp/ha-src show HEAD:data/dataset.json > /tmp/ha-src/data/dataset.json
+          sudo ln -s /tmp/ha-src /ha
+          sudo ln -s /tmp/ha-src/data /data
+          sudo ln -s /tmp/ha-src/certs /certs
+          sudo ln -s /tmp/ha-src/certs /certs-tls
+          sed 's/^local SIZE = 10240 .*/local SIZE = 102400/' /ha/requests/8gbit-rotate.lua > /tmp/big100.lua
+          curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.2/v_linux.zip
+          unzip -q /tmp/v.zip -d /opt
+      - name: build
+        env:
+          V_C_ERROR_BUG_REPORT_DISABLED: 1
+        run: |
+          git -C new worktree add -q ../old v2.11.1
+          for d in new old; do mkdir -p /tmp/m-$d && ln -s $PWD/$d /tmp/m-$d/viltrum; done
+          build() { # build <tree> <out> [flags]
+            rm -rf /tmp/app && mkdir /tmp/app && cp $1/benches/httparena/{main.v,pg.v,grpc.v,fortunes.html} /tmp/app/
+            (cd /tmp/app && VMODULES=/tmp/m-$1 /opt/v/v -cc gcc -prod -cflags -march=native $3 -o $2 . 2>&1 | grep -E 'error' || true)
+            ls -la $2
+          }
+          build old /tmp/srv-old
+          build new /tmp/srv-new
+          build new /tmp/srv-rbuf "-d ktls_rbuf"
+      - name: measure
+        run: |
+          ulimit -n 65536
+          chmod +x new/.github/ktls-ab.sh
+          for p in json static big; do
+            new/.github/ktls-ab.sh old $p /tmp/srv-old
+            new/.github/ktls-ab.sh new $p /tmp/srv-new
+            new/.github/ktls-ab.sh rbuf $p /tmp/srv-rbuf
+            new/.github/ktls-ab.sh mbed $p /tmp/srv-new VILTRUM_NO_KTLS=1
+          done

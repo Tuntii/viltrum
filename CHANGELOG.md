@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.6](https://github.com/Tuntii/viltrum/compare/v2.15.5...v2.15.6) (2026-12-20)
+
+### Performance Improvements
+
+* **engine:** reach TLS and HTTP/3 through a protocol table ([#246](https://github.com/Tuntii/viltrum/issues/246)) ([a351a78](https://github.com/Tuntii/viltrum/commit/a351a7801c8c8ee811e07022d909216de71ad3c5))
+
 ## [2.15.5](https://github.com/Tuntii/viltrum/compare/v2.15.4...v2.15.5) (2026-12-20)
 
 ### Bug Fixes

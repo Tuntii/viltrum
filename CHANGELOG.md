@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.3](https://github.com/Tuntii/viltrum/compare/v2.15.2...v2.15.3) (2026-12-20)
+
+### Performance Improvements
+
+* json profile runs 28% fewer instructions per request (floats without libc, SSE2 scan, stack writer) ([#239](https://github.com/Tuntii/viltrum/issues/239)) ([96febf9](https://github.com/Tuntii/viltrum/commit/96febf91149c7bde65c3599bf14131f72e018a2f))
+
 ## [2.15.2](https://github.com/Tuntii/viltrum/compare/v2.15.1...v2.15.2) (2026-12-19)
 
 ### Performance Improvements

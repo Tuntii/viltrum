@@ -101,8 +101,9 @@ mut:
 	retry_at u64             // when to dial again, after the service went away
 }
 
-// get queues `GET key` and sends what the socket takes. It runs in a handler, where
-// there is no DriverIo: whatever is left goes out from readable and writable.
+// get queues `GET key` and sends what the socket takes; whatever is left goes out from
+// readable and writable. A driver that keeps its io can instead send once per turn
+// from tick (docs/driver.md, "Writing").
 fn (mut d KvDriver) get(t driver.Ticket, key string) {
 	d.waiting << t
 	d.out << 'GET ${key}\n'.bytes()

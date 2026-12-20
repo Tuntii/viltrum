@@ -101,8 +101,8 @@ mut:
 	drivers          []driver.Driver
 	driver_ios       []&DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
 	driver_deadlines []i64       // parallel to drivers, max_i64 when no deadline
-	driver_by_fd     []int  // indexed by fd, -1 when not a driver fd
-	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
+	driver_by_fd     []int       // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool      // indexed by fd, ADD vs MOD for epoll
 	driver_resumes   []driver.DriverResume
 	drivers_closed   bool
 }

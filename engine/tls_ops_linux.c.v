@@ -10,21 +10,46 @@ module engine
 // Quic.due), so a turn with nothing for HTTP/3 makes no call through it either.
 @[heap]
 struct TlsOps {
-	server      fn (o TlsOptions, logs bool, h2 bool, index int) &TlsServer = unsafe { nil }
-	free_server fn (mut s TlsServer) = unsafe { nil }
-	reload      fn (mut s TlsServer) = unsafe { nil }
-	start       fn (mut c Conn, srv &TlsServer, mut w Worker) bool = unsafe { nil }
-	fresh       fn (t &TlsConn) bool                   = unsafe { nil }
-	handshake   fn (mut t TlsConn) int                 = unsafe { nil }
-	pending     fn (t &TlsConn) bool                   = unsafe { nil }
-	read        fn (mut t TlsConn, buf &u8, n int) int = unsafe { nil }
-	write       fn (mut t TlsConn, buf &u8, n int) int = unsafe { nil }
-	spend       fn (mut t TlsConn, n int)              = unsafe { nil }
-	close       fn (mut t TlsConn)                     = unsafe { nil }
-	quic_open   fn (w &Worker, count &ConnCount, index int, listeners []Listener, srvs []&TlsServer) &Quic = unsafe { nil }
-	quic_read   fn (mut q Quic, fi int) = unsafe { nil }
-	quic_tick   fn (mut q Quic)         = unsafe { nil }
+	server      TlsServerFn = unsafe { nil }
+	free_server TlsSrvFn    = unsafe { nil }
+	reload      TlsSrvFn    = unsafe { nil }
+	start       TlsStartFn  = unsafe { nil }
+	fresh       TlsTestFn   = unsafe { nil }
+	handshake   TlsStepFn   = unsafe { nil }
+	pending     TlsTestFn   = unsafe { nil }
+	read        TlsIoFn     = unsafe { nil }
+	write       TlsIoFn     = unsafe { nil }
+	spend       TlsSpendFn  = unsafe { nil }
+	close       TlsCloseFn  = unsafe { nil }
+	quic_open   QuicOpenFn  = unsafe { nil }
+	quic_read   QuicReadFn  = unsafe { nil }
+	quic_tick   QuicTickFn  = unsafe { nil }
 }
+
+// Named, not written out in the fields: V 0.5.2 resolves an anonymous fn type in a struct
+// field under the module's short name, so with viltrum linked into ~/.vmodules (CI) it
+// called TlsConn and the others private to `engine` inside `viltrum.engine`.
+type TlsServerFn = fn (o TlsOptions, logs bool, h2 bool, index int) &TlsServer
+
+type TlsSrvFn = fn (mut s TlsServer)
+
+type TlsStartFn = fn (mut c Conn, srv &TlsServer, mut w Worker) bool
+
+type TlsTestFn = fn (t &TlsConn) bool
+
+type TlsStepFn = fn (mut t TlsConn) int
+
+type TlsIoFn = fn (mut t TlsConn, buf &u8, n int) int
+
+type TlsSpendFn = fn (mut t TlsConn, n int)
+
+type TlsCloseFn = fn (mut t TlsConn)
+
+type QuicOpenFn = fn (w &Worker, count &ConnCount, index int, listeners []Listener, srvs []&TlsServer) &Quic
+
+type QuicReadFn = fn (mut q Quic, fi int)
+
+type QuicTickFn = fn (mut q Quic)
 
 // new_tls_ops is the table of the TLS and HTTP/3 code; only serve_listeners calls it.
 fn new_tls_ops() &TlsOps {

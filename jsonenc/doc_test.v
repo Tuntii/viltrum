@@ -274,6 +274,36 @@ fn test_doc_float_edges() {
 	}
 }
 
+// A float of up to 19 significant digits below 10^308 is kept as the decimal it was read
+// as and written back with those digits; others, and floats made in code, as doubles.
+fn test_doc_keeps_parsed_floats_as_decimals() {
+	mut d := jsondoc.Doc{}
+	root := d.parse('[1.50,-0.0,-2.7,1.5e300,4.35e-7,1e308,12345678901234567890.5]'.bytes())?
+	m, e, neg, ok := root.at(0).as_decimal()
+	assert ok && m == 150 && e == -2 && !neg
+	_, _, neg1, ok1 := root.at(1).as_decimal()
+	assert ok1 && neg1
+	assert math.signbit(root.at(1).as_f64())
+	assert root.at(2).as_int() == -2
+	assert root.at(3).as_f64() == 1.5e300
+	assert root.at(4).as_f64() == 4.35e-7
+	_, _, _, ok5 := root.at(5).as_decimal() // 10^308: past where decimals are kept
+	assert !ok5 && root.at(5).as_f64() == 1e308
+	_, _, _, ok6 := root.at(6).as_decimal() // 21 significant digits
+	assert !ok6 && root.at(6).kind() == .float
+	_, _, _, ok7 := d.new_float(1.5).as_decimal()
+	assert !ok7
+	mut out := []u8{}
+	encode_into(mut out, root)
+	assert out.bytestr().starts_with('[1.50,-0.0,-2.7,1.5e300,4.35e-7,1e308,'), out.bytestr()
+	back := d.parse(out)?
+	assert back.at(6).as_f64() == 12345678901234567890.5
+	// 19 digits and a power of ten come back with zeros past the 19th digit, which still
+	// read as the same decimal: written again, the text is the same
+	assert round_trip('[1234567901234567890e1]')? == '[12345679012345678900.0]'
+	assert round_trip('[12345679012345678900.0]')? == '[12345679012345678900.0]'
+}
+
 fn test_doc_parses_again_without_growing() {
 	mut d := jsondoc.Doc{}
 	src := r'{"a":[1,2.5,"x\n",{"b":null}],"c":true}'.bytes()

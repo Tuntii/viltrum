@@ -93,7 +93,7 @@ app.post('/orders', fn (mut c viltrum.Ctx) {
 	}
 	// doc.kind(): .null .bool .int .float .string .array .object
 	// arrays: len(), at(i); objects: len(), key(i), value(i), get('name') (changing: below)
-	// scalars: as_int(), as_f64(), as_bool(), as_string()
+	// scalars: as_int(), as_f64(), as_bool(), as_string(); as_decimal() for a parsed float's digits
 	c.json(200, doc)
 })
 ```
@@ -128,7 +128,8 @@ A value put in two places is shared, as a reference is. Changes need no allocati
 document has grown to the largest one seen; the next request's parse resets them.
 
 `c.json` writes a `jsondoc.Value` back as the document it is: integers as integers (`i64`), floats as text
-that reads back as the same double (plain decimals when they have few, else Grisu2's short form; a `.0`
+that reads back as the same double (a parsed float with the digits it came with; others as plain decimals
+when they have few, else Grisu2's short form; a `.0`
 when whole), members in the order they came.
 Outside a handler, `mut d := jsondoc.Doc{}` then `d.parse(bytes)` does the same. Design: [design/2.x-json-doc.md](design/2.x-json-doc.md).
 

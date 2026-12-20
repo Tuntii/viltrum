@@ -120,7 +120,8 @@ fn encode[T](mut out []u8, val T) bool {
 }
 
 // write_doc writes a parsed document's value as it is. A float keeps a fraction or an
-// exponent, so it does not read back as an int.
+// exponent, so it does not read back as an int, and goes back as the decimal it was
+// read as when the parser kept it that way (Value.as_decimal).
 //
 // It walks the document with a stack of open arrays and objects rather than a call
 // per value: most values are leaves, and the call was a tenth of the writer. Past
@@ -139,7 +140,14 @@ fn write_doc(mut out []u8, root jsondoc.Value) bool {
 				_ = write_i64(mut out, v.as_int())
 			}
 			.float {
-				_ = write_doc_float(mut out, v.as_f64())
+				// a parsed float goes back with the digits it came with: the same
+				// decimal, so the same double, with no rounding to binary and back
+				m, e, neg, ok := v.as_decimal()
+				if ok {
+					_ = write_decimal(mut out, m, e, neg)
+				} else {
+					_ = write_doc_float(mut out, v.as_f64())
+				}
 			}
 			.bool {
 				if v.as_bool() {

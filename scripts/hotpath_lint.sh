@@ -4,7 +4,7 @@
 set -uo pipefail
 files="http1/locals.v http1/bytes.v http1/frame.v http1/chunked.v http1/parse.v http1/scan.v http1/writer.v http1/date.v
 http1/ctx.v http1/gzip.v http1/deflate.v http1/ws.v jsonenc/encode.v jsonenc/grisu.v jsondoc/doc.v jsondoc/float.v protobuf/protobuf.v http1/grpc.v engine/process.v engine/timers.v engine/sched.v engine/worker_linux.c.v
-engine/tls_linux.c.v engine/ws.v router/router.v http2/hpack.v http2/huffman.v http2/frame.v engine/h2.v
+engine/tls_linux.c.v engine/tls_ops_linux.c.v engine/ws.v router/router.v http2/hpack.v http2/huffman.v http2/frame.v engine/h2.v
 http1/stream.v engine/stream.v engine/h2_stream.v http1/reply.v engine/client.v engine/client_linux.c.v
 http1/file.v http1/form.v http1/file_cache.v http1/dx.v engine/hub.v engine/hub_linux.c.v engine/aesgcm_linux.c.v engine/hs13_linux.c.v
 engine/quic_linux.c.v engine/quic_conn_linux.c.v engine/h3_linux.c.v http2/qpack.v http1/template.v

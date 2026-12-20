@@ -46,9 +46,9 @@ fn (mut cc ConnCount) release() {
 // serve runs one epoll worker per CPU, each with its own SO_REUSEPORT listener, and
 // blocks until SIGINT/SIGTERM or opts.stop asks it to stop.
 pub fn serve(addr string, r &router.Router, opts Options) ! {
-	serve_listeners([Listener{
+	serve_workers([Listener{
 		addr: addr
-	}], r, opts)!
+	}], r, opts, unsafe { nil })!
 }
 
 // serve_listeners is serve for several addresses at once, cleartext or TLS: every
@@ -58,17 +58,24 @@ pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 	if listeners.len == 0 {
 		return error('viltrum: no listeners')
 	}
-	mut tls := false
+	mut ops := unsafe { &TlsOps(nil) }
 	for ln in listeners {
 		if t := ln.tls {
-			if !tls {
+			if isnil(ops) {
 				tls_init()!
-				tls = true
+				ops = new_tls_ops()
 			}
 			mut probe := new_tls_server(t, false, ln.http2)!
 			probe.free()
 		}
 	}
+	serve_workers(listeners, r, opts, ops)!
+}
+
+// serve_workers runs the workers. tls is the table of the TLS and HTTP/3 code (tls_ops_linux.c.v),
+// nil when no listener has a certificate: only serve_listeners passes one, so an app that
+// calls serve alone does not link that code.
+fn serve_workers(listeners []Listener, r &router.Router, opts Options, tls &TlsOps) ! {
 	n := worker_count(opts.workers)
 	mut stop := if isnil(opts.stop) { new_stop() } else { opts.stop }
 	mut lns := listeners.clone()
@@ -115,10 +122,10 @@ pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 	pin := opts.pin_workers && env_int('VILTRUM_PIN', 1) != 0 && mask_cpus(mask) == n
 	for i in 1 .. n {
 		cpu := if pin { nth_cpu(mask, i) } else { -1 }
-		threads << spawn run_worker(i, cpu, lfds[i], lns, r, opts, hub, mut stop, mut count)
+		threads << spawn run_worker(i, cpu, lfds[i], lns, r, opts, tls, hub, mut stop, mut count)
 	}
 	cpu0 := if pin { nth_cpu(mask, 0) } else { -1 }
-	run_worker(0, cpu0, lfds[0], lns, r, opts, hub, mut stop, mut count)
+	run_worker(0, cpu0, lfds[0], lns, r, opts, tls, hub, mut stop, mut count)
 	if pin {
 		set_affinity(mask) // worker 0 ran on the caller's thread: give it its CPUs back
 	}

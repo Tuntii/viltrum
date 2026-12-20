@@ -417,3 +417,69 @@ fn test_driver_io_ignores_a_negative_fd() {
 	time.sleep(200 * time.millisecond)
 	assert http1_get(addr, '/slow').contains('500') // served: no SockDriver here
 }
+
+// KeptDriver keeps the io its factory got and resumes from tick what handlers queued.
+struct KeptDriver {
+mut:
+	io     driver.DriverIo
+	queued []driver.Ticket
+}
+
+fn (mut d KeptDriver) readable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d KeptDriver) writable(mut io driver.DriverIo, fd int) {}
+
+fn (mut d KeptDriver) tick(mut io driver.DriverIo, now u64) {
+	for t in d.queued {
+		io.resume(t, 7)
+	}
+	d.queued.clear()
+}
+
+fn (mut d KeptDriver) close(mut io driver.DriverIo) {}
+
+fn kept_done(mut c viltrum.Ctx, arg u64) {
+	r := c.resumed()
+	if r.err == driver.ResumedErr.none && r.val == 7 {
+		c.text(200, 'kept ok')
+		return
+	}
+	c.text(200, 'kept err')
+}
+
+fn kept_handler(mut c http1.Ctx) {
+	mut d := c.driver(driver.DriverId{})
+	if mut d is KeptDriver {
+		d.queued << c.park(3000, kept_done, 0)
+		d.io.wake_at(0) // a handler has no io of its own: the kept one asks for a tick this turn
+		return
+	}
+	c.text(500, 'no driver')
+}
+
+// A driver may keep its io and use it from a handler on its worker; what its tick
+// resumes is answered on the next turn, not after the worker's next wait (up to 1 s).
+fn test_kept_io_and_resume_from_tick() {
+	addr := free_addr()
+	mut stop := engine.new_stop()
+	defer {
+		stop.request()
+	}
+	mut app := viltrum.new()
+	app.server_options(viltrum.Options{ workers: 1, stop: stop })
+	app.driver(fn (mut io driver.DriverIo) !driver.Driver {
+		return &KeptDriver{
+			io: io
+		}
+	})
+	app.get('/slow', kept_handler)
+	spawn app.serve([viltrum.Listener{ addr: addr }])
+	time.sleep(200 * time.millisecond)
+	for _ in 0 .. 3 {
+		sw := time.new_stopwatch()
+		r := http1_get(addr, '/slow')
+		ms := sw.elapsed().milliseconds()
+		assert r.contains('kept ok'), r
+		assert ms < 300, '${ms} ms'
+	}
+}

@@ -11,6 +11,8 @@ esac
 env "$@" taskset -c 0,1 $bin >/tmp/srv.log 2>&1 &
 pid=$!
 sleep 2
+trap 'echo "failed at line $LINENO"; cat /tmp/srv.log; ls -la /data/ /certs/ | head' ERR
+kill -0 $pid
 hz=$(getconf CLK_TCK)
 taskset -c 2,3 wrk -t2 -c$conns -d4s -s $script https://127.0.0.1:8081 >/dev/null
 for i in 1 2 3; do

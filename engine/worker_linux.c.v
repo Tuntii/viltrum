@@ -83,11 +83,10 @@ mut:
 	touched    []&Conn         // connections a batch wrote to, to flush
 	hs         []int           // fds whose first handshake step waits, oldest first from hs_head
 	hs_head    int
-	peers      []&Peer   // connections to upstreams (client_linux.c.v), indexed by fd
-	pgpeers    []&PgPeer // connections to databases (pg_linux.c.v), indexed by fd
-	made       int       // Conns this worker allocated (conn_for)
-	gc_watch   bool      // worker 0: grows the GC heap when collections come too often (gc_pace)
-	gc_no      usize     // the collection count at the last sweep
+	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
+	made       int     // Conns this worker allocated (conn_for)
+	gc_watch   bool    // worker 0: grows the GC heap when collections come too often (gc_pace)
+	gc_no      usize   // the collection count at the last sweep
 	quic       &Quic   = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	tls        &TlsOps = unsafe { nil } // the TLS and HTTP/3 code (tls_ops_linux.c.v); nil: cleartext only
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
@@ -100,10 +99,10 @@ mut:
 	spin       Spin // adaptive busy-poll before a blocking wait
 
 	drivers          []driver.Driver
-	driver_ios       []&DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
-	driver_deadlines []i64       // parallel to drivers, max_i64 when no deadline
-	driver_by_fd     []int       // indexed by fd, -1 when not a driver fd
-	driver_watched   []bool      // indexed by fd, ADD vs MOD for epoll
+	driver_ios       []driver.DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
+	driver_deadlines []i64             // parallel to drivers, max_i64 when no deadline
+	driver_by_fd     []int             // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool            // indexed by fd, ADD vs MOD for epoll
 	driver_resumes   []driver.DriverResume
 	drivers_closed   bool
 }
@@ -154,10 +153,12 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 	}
 	mut ok := true
 	for factory in opts.driver_factories {
-		mut io := &DriverIo{
+		// made an interface value once: V 0.5.2 converts a &DriverIo to driver.DriverIo
+		// with a heap copy, which was one allocation per readable and per tick
+		mut io := driver.DriverIo(&DriverIo{
 			l:   l
 			idx: l.drivers.len
-		} // cold: once per driver and worker
+		}) // cold: once per driver and worker
 		l.driver_ios << io
 		l.driver_deadlines << 0 // first, so the factory may call io.wake_at
 		d := factory(mut io) or {
@@ -282,8 +283,8 @@ fn (mut l Loop) run() {
 				l.tls.quic_tick(mut q)
 			}
 		}
-		if l.w.ready.len > 0 || l.w.fails.len > 0 || l.w.pg_ready.len > 0 || l.w.pg_fails.len > 0 {
-			l.kick() // only with fetches or queries to start: the call alone cost 32 Ir a turn
+		if l.w.ready.len > 0 || l.w.fails.len > 0 {
+			l.kick() // only with fetches to start: the call alone cost 32 Ir a turn
 		}
 		if l.now - l.last_sweep >= 1000 {
 			l.sweep()
@@ -305,7 +306,6 @@ fn (mut l Loop) run() {
 		C.viltrum_ring_free(l.ring)
 	}
 	l.close_peers()
-	l.close_pg()
 	if !isnil(l.quic) {
 		for fd in l.quic.fds {
 			C.close(fd)
@@ -770,10 +770,6 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		if fd < l.peers.len && !isnil(l.peers[fd]) {
 			mut peer := l.peers[fd]
 			l.on_peer(mut peer, ev)
-		} else if fd < l.pgpeers.len && !isnil(l.pgpeers[fd]) {
-			mut peer := l.pgpeers[fd]
-			l.on_pgpeer(mut peer, ev)
-			return
 		}
 
 		if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
@@ -1461,9 +1457,8 @@ fn (mut l Loop) sweep() {
 		}
 		l.close(mut c)
 	}
-	l.sweep_pg()
 	// a stream ended above may have let a pipelined request run and fetch
-	if l.w.ready.len > 0 || l.w.fails.len > 0 || l.w.pg_ready.len > 0 || l.w.pg_fails.len > 0 {
+	if l.w.ready.len > 0 || l.w.fails.len > 0 {
 		l.kick()
 	}
 }

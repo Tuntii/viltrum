@@ -8,11 +8,11 @@ engine/tls_linux.c.v engine/tls_ops_linux.c.v engine/ws.v router/router.v http2/
 http1/stream.v engine/stream.v engine/h2_stream.v http1/reply.v engine/client.v engine/client_linux.c.v
 http1/file.v http1/form.v http1/file_cache.v http1/dx.v engine/hub.v engine/hub_linux.c.v engine/aesgcm_linux.c.v engine/hs13_linux.c.v
 engine/quic_linux.c.v engine/quic_conn_linux.c.v engine/h3_linux.c.v http2/qpack.v http1/template.v
-http1/pg.v http1/redis.v engine/pg.v engine/pg_linux.c.v engine/driver.v http1/read.v jsondoc/decode.v jsondoc/edit.v"
+http1/pg.v http1/redis.v pg/client.v pg/client_linux.c.v pg/proto.v engine/driver.v http1/read.v jsondoc/decode.v jsondoc/edit.v"
 # Files that only run at startup, at route registration, or in tests. A source file in
 # neither list fails the lint, so a new file cannot go unlinted by being forgotten.
 cold="http1/testing.v engine/options.v engine/serve_default.v engine/tls_default.c.v
-engine/serve_linux.c.v engine/upstream.v engine/pg_setup.v router/add.v http1/template_parse.v"
+engine/serve_linux.c.v engine/upstream.v engine/hostaddr.v router/add.v pg/pg.v pg/login.v pg/client_default.c.v http1/template_parse.v"
 pattern='\$\{|\.str\(\)|\.split\(|\.to_lower\(|\.to_upper\(|\.trim|\.bytestr\(\)|\.clone\(\)|\[([^]]*[^. ])?\.\.[^]]*\]'
 bad=0
 for f in $files; do
@@ -24,7 +24,7 @@ for f in $files; do
 		bad=1
 	fi
 done
-for f in http1/*.v http2/*.v engine/*.v router/*.v jsonenc/*.v jsondoc/*.v protobuf/*.v; do
+for f in http1/*.v http2/*.v engine/*.v router/*.v jsonenc/*.v jsondoc/*.v protobuf/*.v pg/*.v; do
 	case "$f" in *_test.v) continue ;; esac
 	case " $(echo $files $cold) " in
 	*" $f "*) ;;

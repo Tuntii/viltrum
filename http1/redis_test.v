@@ -102,8 +102,7 @@ fn test_redis_binds_a_command() {
 	c.bind_str('SET')
 	c.bind_str('k')
 	c.bind_int(5)
-	c.redis(Redis{ id: 3 }, fn (mut c Context, arg u64) {}, 9)
-	assert c.querying && c.deferred
-	assert c.query_stmt.db == 3 && c.query_stmt.idx == -1
 	assert c.nq == 3 && c.qparams.bytestr() == 'SETk5'
+	c.redis(Redis{ id: 3 }, fn (mut c Context, arg u64) {}, 9)
+	assert !c.deferred && c.queried().err == .invalid
 }

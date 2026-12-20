@@ -1105,12 +1105,7 @@ fn (mut w Worker) h2_defer(mut c Conn, id u32, send_win i64) {
 		})
 		return
 	}
-	if x.querying {
-		w.pg_start(Waiter{
-			fd:     c.fd
-			gen:    c.gen
-			stream: id
-		})
+	if x.parking && x.defer_ms < 0 {
 		return
 	}
 	w.timers.push(time.sys_mono_now() + u64(x.defer_ms) * 1_000_000, c.fd, c.gen, id)

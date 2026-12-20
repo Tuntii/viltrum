@@ -174,12 +174,6 @@ pub mut:
 	ready     []&Peer
 	fails     []Fail
 	peer_free []&Peer
-	// the Postgres client (pg.v), the same way: a pool per database, connections to
-	// write or connect on this turn, queries to answer at once, closed connections
-	pgpools  []PgPool
-	pg_ready []&PgPeer
-	pg_fails []PgFail
-	pg_free  []&PgPeer
 }
 
 pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
@@ -196,11 +190,6 @@ pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
 	w.st.worker = index
 	for spec in opts.upstreams {
 		w.pools << Pool{
-			spec: spec
-		}
-	}
-	for spec in opts.postgres {
-		w.pgpools << PgPool{
 			spec: spec
 		}
 	}
@@ -578,12 +567,9 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
 		}
 	}
 	w.timers = Timers{}
-	// no event loop here to reach an upstream or a database: a fetch or a query is
-	// answered .timeout at once
+	// no event loop here to reach an upstream: a fetch is answered .timeout at once
 	w.ready.clear()
 	w.fails.clear()
-	w.pg_ready.clear()
-	w.pg_fails.clear()
 }
 
 // inline_file appends what is left of a streamed file to wbuf, for process_waiting:
@@ -632,7 +618,8 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.pending.close = x.close_after
 		// park_names gave a park's ticket this same serial
 		c.pending.serial = next_serial(c.pending.serial)
-		c.pending.due = time.sys_mono_now() + u64(x.defer_ms) * 1_000_000
+		c.pending.due = time.sys_mono_now() +
+			u64(if x.defer_ms > 0 { x.defer_ms } else { 0 }) * 1_000_000
 		c.pending.token = x.defer_token
 		if x.defer_token != 0 && !isnil(w.hub) {
 			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
@@ -648,12 +635,7 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 			})
 			return
 		}
-		if x.querying {
-			// the result, or the query's timeout, answers it (Loop.pg_answer)
-			w.pg_start(Waiter{
-				fd:  c.fd
-				gen: c.gen
-			})
+		if x.parking && x.defer_ms < 0 {
 			return
 		}
 		w.timers.push_serial(c.pending.due, c.fd, c.gen, 0, c.pending.serial)

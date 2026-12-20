@@ -66,14 +66,12 @@ pub mut:
 	// the reply a fetch callback reads (fetched), and its head (fetched_header)
 	reply      Fetched
 	reply_head []u8
-	// query (pg.v): a deferred response that a database's result ends. The bound
-	// parameters are back to back in qparams, their lengths in qlens (-1 is NULL).
-	querying   bool
-	query_stmt Statement
-	qparams    []u8
-	qlens      [16]int // pg_max_params
-	nq         int     // past pg_max_params when too many were bound
-	qres       Queried
+	// query (pg.v): the parameters bound for the next db_query or redis, back to back
+	// in qparams, their lengths in qlens (-1 is NULL); qres is what set_queried left
+	qparams []u8
+	qlens   [16]int // pg_max_params
+	nq      int     // past pg_max_params when too many were bound
+	qres    Queried
 	// WebSocket upgrade (ws_upgrade): the engine takes the connection over after a 101
 	ws       &WsHandler = unsafe { nil }
 	ws_proto int
@@ -158,7 +156,6 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.deferred = false
 	c.defer_token = 0
 	c.fetching = false
-	c.querying = false
 	c.parking = false
 	c.nq = 0
 	unsafe {
@@ -587,7 +584,8 @@ pub fn (mut c Context) driver(id driver.DriverId) driver.Driver {
 // DriverIo.resume, or with an error through resume_err. cb(mut c, arg) then runs on
 // this worker with the result in c.resumed(); after ms it runs with .timeout. As with
 // after, the request is gone by then: pass what cb needs in arg. cb may park again.
-// Works on HTTP/1.1 and HTTP/2.
+// Works on HTTP/1.1 and HTTP/2. A negative ms sets no timer: the driver keeps its own
+// deadlines and must resume every ticket it takes (viltrum.pg does).
 pub fn (mut c Context) park(ms int, cb Resume, arg u64) driver.Ticket {
 	if c.responded || c.deferred {
 		$if viltrum_debug ? {

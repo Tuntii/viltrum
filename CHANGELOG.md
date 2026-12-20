@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.4](https://github.com/Tuntii/viltrum/compare/v2.15.3...v2.15.4) (2026-12-20)
+
+### Performance Improvements
+
+* jsondoc keeps parsed floats as the decimals they were read as ([#241](https://github.com/Tuntii/viltrum/issues/241)) ([4685465](https://github.com/Tuntii/viltrum/commit/4685465d44701e7697e01144ab678471937b4da6))
+
 ## [2.15.3](https://github.com/Tuntii/viltrum/compare/v2.15.2...v2.15.3) (2026-12-20)
 
 ### Performance Improvements

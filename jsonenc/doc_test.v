@@ -192,8 +192,9 @@ fn test_doc_fuzz() {
 	}
 }
 
-// The float fast paths (Clinger's on reading, plain decimals on writing) against strtod,
-// on short decimals of every scale and on doubles from random bits.
+// The float paths (Clinger's and Eisel-Lemire's on reading, plain decimals and Grisu2
+// on writing) against strtod, on decimals of up to 15 and of 16 to 20 digits at every
+// scale the table covers and past it, and on doubles from random bits.
 // On Linux only: msvcrt's printf and strtod, which the slow paths use, miss some
 // roundings (599771929095915e2 is a tie strtod rounds the wrong way).
 fn test_doc_floats_read_and_write_exactly() {
@@ -206,13 +207,23 @@ fn test_doc_floats_read_and_write_exactly() {
 	mut out := []u8{}
 	for n in 0 .. iters {
 		mut f := 0.0
-		if n % 2 == 0 {
-			digits := rand.u64n(1000000000000000) or { 0 }
-			scale := (rand.intn(60) or { 0 }) - 30
-			s := '${digits}e${scale}'
+		if n % 3 != 2 {
+			mut s := ''
+			if n % 3 == 0 {
+				digits := rand.u64n(1000000000000000) or { 0 }
+				s = '${digits}e${(rand.intn(60) or { 0 }) - 30}'
+			} else {
+				// 16 to 20 significant digits, as 17-digit doubles are written
+				hi := rand.u64n(10000000000) or { 0 } + 1
+				lo := rand.u64n(1000000000) or { 0 }
+				s = '${hi}${lo:09}${'0'.repeat(rand.intn(2) or { 0 })}e${(rand.intn(160) or { 0 }) - 90}'
+				if n % 7 == 0 {
+					s = '0.${s.replace('e', 'E')}'
+				}
+			}
 			doc := d.parse('[${s}]'.bytes()) or { panic('not taken: ${s}') }
 			f = doc.at(0).as_f64()
-			assert f == C.strtod(&char(s.str), unsafe { nil }), s
+			assert math.f64_bits(f) == math.f64_bits(C.strtod(&char(s.str), unsafe { nil })), s
 		} else {
 			f = math.f64_from_bits(rand.u64())
 			if math.is_nan(f) || math.is_inf(f, 0) {
@@ -226,6 +237,27 @@ fn test_doc_floats_read_and_write_exactly() {
 		back := d.parse(out) or { panic('wrote what it does not take: ${out.bytestr()}') }
 		assert back.at(0).kind() == .float, out.bytestr()
 		assert math.f64_bits(back.at(0).as_f64()) == math.f64_bits(f), out.bytestr()
+		text := out[1..out.len - 1].bytestr()
+		assert math.f64_bits(C.strtod(&char(text.str), unsafe { nil })) == math.f64_bits(f), text
+	}
+}
+
+// Doubles at the edges, written by Grisu2 and read back by the parser and by strtod.
+fn test_doc_float_edges() {
+	mut d := jsondoc.Doc{}
+	for s in ['0.30000000000000004', '5e-324', '2.2250738585072014e-308', '1.7976931348623157e308',
+		'1e21', '1e22', '123456789012345680000.0', '9007199254740993.5', '0.1', '-2.5E-3', '1.255E+2',
+		'-1.5e-7', '4.35e-7', '0.000001', '1e-7', '1234567.8901234567'] {
+		doc := d.parse('[${s}]'.bytes()) or { panic('not taken: ${s}') }
+		f := doc.at(0).as_f64()
+		$if linux {
+			assert math.f64_bits(f) == math.f64_bits(C.strtod(&char(s.str), unsafe { nil })), s
+		}
+		mut out := []u8{}
+		_ = write_doc_float(mut out, f)
+		back := d.parse(out) or { panic('wrote what it does not take: ${out.bytestr()}') }
+		assert back.kind() == .float, out.bytestr()
+		assert math.f64_bits(back.as_f64()) == math.f64_bits(f), '${s} -> ${out.bytestr()}'
 	}
 }
 

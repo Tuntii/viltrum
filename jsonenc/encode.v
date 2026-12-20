@@ -173,18 +173,18 @@ const pow10_f64 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
 	1e15, 1e16, 1e17]!
 const pow10_u64 = [u64(1), 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
 	10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000,
-	10000000000000000, 100000000000000000]!
+	10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000]!
 
 // write_doc_float writes a document's float as plain decimals when it has few: the first
 // p for which f * 10^p is a whole number x below 2^53 with x / 10^p == f, where both are
 // exact doubles, so the text reads back as f (its reader rounds x / 10^p correctly too).
-// That takes no printf for the fractions JSON bodies carry. Others are written with 17
-// significant digits. Either way the text keeps a fraction or an exponent: it reads
-// back as a float, not an int.
+// That is cheapest for the short fractions JSON bodies carry (prices, coordinates); the
+// others go through Grisu2 (grisu.v). Either way the text keeps a fraction or an
+// exponent: it reads back as a float, not an int.
 @[direct_array_access]
 fn write_doc_float(mut out []u8, f f64) bool {
 	a := math.abs(f)
-	for p in 0 .. pow10_f64.len {
+	for p in 0 .. 8 { // past 7 places Grisu2 is cheaper than more tries
 		x := a * pow10_f64[p]
 		if x >= 9007199254740992.0 {
 			break
@@ -211,18 +211,7 @@ fn write_doc_float(mut out []u8, f f64) bool {
 	if math.is_nan(f) || math.is_inf(f, 0) {
 		return push(mut out, 'null')
 	}
-	// 17 significant digits always read back as the same double: not always the
-	// shortest text, but one printf instead of write_float's search with strtod
-	mut tmp := [32]u8{}
-	start := out.len
-	_ = put_many(mut out, &tmp[0], unsafe { C.snprintf(&char(&tmp[0]), 32, c'%.17g', f) })
-	for i in start .. out.len {
-		c := out[i]
-		if c == `.` || c == `e` || c == `n` {
-			return true
-		}
-	}
-	return push(mut out, '.0')
+	return write_grisu(mut out, f)
 }
 
 // encode_variant writes a sum type's value; a struct gets a `"_type"` member naming
@@ -565,12 +554,17 @@ fn write_string_escaped(mut out []u8, s string, first int) bool {
 }
 
 // next_special is the index of the first byte of s at or after from that needs
-// escaping, s.len for none. Eight bytes a turn; the tail is the last eight bytes of s
+// escaping, s.len for none. 16 bytes a turn with SSE2, then eight; the tail is the last eight bytes of s
 // again when this call has already found their bytes before i clean (an escape below
 // from would flag, and could flag the bytes above it). The rest goes a byte at a time.
 @[direct_array_access; inline]
 fn next_special(s string, from int) int {
 	mut i := from
+	$if amd64 && !tinyc {
+		if s.len - i >= 16 {
+			i = skip16(s, i)
+		}
+	}
 	for i + 8 <= s.len {
 		m := special8(unsafe { s.str + i })
 		if m != 0 {
@@ -592,6 +586,24 @@ fn next_special(s string, from int) int {
 		i++
 	}
 	return s.len
+}
+
+// skip16 returns the first byte of s at or after from that needs escaping, or where
+// fewer than 16 are left: SSE2, 16 bytes a turn. Out of line, so that the short strings
+// most bodies carry pay one comparison for it in next_special, inlined everywhere.
+@[direct_array_access; noinline]
+fn skip16(s string, from int) int {
+	mut i := from
+	$if amd64 && !tinyc {
+		for i + 16 <= s.len {
+			m := C.viltrum_json_special16(unsafe { s.str + i })
+			if m != 0 {
+				return i + bits.trailing_zeros_32(m)
+			}
+			i += 16
+		}
+	}
+	return i
 }
 
 // escaped flags the bytes write_string escapes: quote, backslash and control bytes.
@@ -660,10 +672,12 @@ fn write_u64(mut out []u8, n u64) bool {
 		}
 		if v >= 10 {
 			r := int(v) * 2
-			p[-2] = digit_pairs[r]
-			p[-1] = digit_pairs[r + 1]
+			p -= 2
+			p[0] = digit_pairs[r]
+			p[1] = digit_pairs[r + 1]
 		} else {
-			p[-1] = u8(`0` + v)
+			p--
+			p[0] = u8(`0` + v)
 		}
 		out.len += digits
 	}
@@ -717,8 +731,10 @@ fn write_i64(mut out []u8, n i64) bool {
 }
 
 #include <stdlib.h>
+#include "@VMODROOT/jsondoc/scan.h"
 
 fn C.strtod(&char, voidptr) f64
+fn C.viltrum_json_special16(p &u8) u32
 
 // write_float prints the shortest of %.15g, %.16g, %.17g that parses back to the same
 // value (f32: %.6g to %.9g, compared as f32); NaN and infinities are null.

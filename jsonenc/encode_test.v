@@ -286,7 +286,7 @@ fn test_escapes_are_found_in_strings_of_every_length() {
 
 fn test_integers_at_every_digit_count() {
 	mut p := u64(1)
-	for _ in 0 .. 19 {
+	for _ in 0 .. 20 {
 		for v in [p - 1, p, p + 1] {
 			assert enc(v) == v.str()
 		}

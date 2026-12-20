@@ -243,7 +243,10 @@ fn reorder(v jsondoc.Value, k i64) bool {
 		.array {
 			n := v.len()
 			for i in 0 .. n {
-				_ = reorder(v.at(i), k)
+				x := v.at(i)
+				if is_container(x) {
+					_ = reorder(x, k)
+				}
 			}
 			if n > 1 {
 				r := int(k % i64(n))
@@ -253,13 +256,23 @@ fn reorder(v jsondoc.Value, k i64) bool {
 		}
 		.object {
 			for i in 0 .. v.len() {
-				_ = reorder(v.value(i), k)
+				x := v.value(i)
+				if is_container(x) {
+					_ = reorder(x, k)
+				}
 			}
 		}
 		else {}
 	}
 
 	return true
+}
+
+// is_container is whether reorder has anything to do in v: no call per leaf.
+@[inline]
+fn is_container(v jsondoc.Value) bool {
+	k := v.kind()
+	return k == .array || k == .object
 }
 
 // reverse reverses items from .. to-1 of the array v.

@@ -538,6 +538,9 @@ fn (mut q Quic) open(listeners []Listener, srvs []&TlsServer) bool {
 	return true
 }
 
+// fd_index is fd's index in q.fds, -1 for another socket. Like due, the worker calls it
+// directly.
+@[inline]
 fn (q &Quic) fd_index(fd int) int {
 	for i, f in q.fds {
 		if f == fd {
@@ -1954,8 +1957,10 @@ fn (mut q Quic) arm(mut c QuicConn) {
 	}
 }
 
-// tick runs the timers that are due.
-fn (mut q Quic) tick() {
+// due reads the clock and reports whether a timer is due, for tick. The worker calls it
+// on every turn, directly: it touches only q's fields, so it links none of the QUIC code.
+@[inline]
+fn (mut q Quic) due() bool {
 	q.now = i64(time.sys_mono_now())
 	if q.steer && q.now - q.load_ns >= 1_000_000_000 {
 		// shortcut: a Retry never answered, or a second one for an Initial in two
@@ -1965,9 +1970,11 @@ fn (mut q Quic) tick() {
 		q.load_ns = q.now
 		stdatomic.store_i64(&q.share.quic_load[q.index], q.all.len)
 	}
-	if q.now < q.next_ns {
-		return
-	}
+	return q.now >= q.next_ns
+}
+
+// tick runs the timers that are due, once due said some are.
+fn (mut q Quic) tick() {
 	q.next_ns = max_i64
 	mut i := 0
 	for i < q.all.len {

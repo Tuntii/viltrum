@@ -1,0 +1,113 @@
+module engine
+
+// TlsOps is how the worker reaches TLS and HTTP/3: through these pointers, never by a
+// direct call. serve_listeners fills the table when a listener has a certificate;
+// serve (cleartext only) leaves Loop.tls nil. Nothing reachable from serve then calls
+// the TLS code, so V's mark-used and the linker drop it, mbedtls and QUIC with it,
+// from an app that never serves TLS (docs/design/3.x-modules.md, "A protocol table").
+// A cleartext connection never reads the table: the worker tests c.tls or l.quic
+// first, as it did before, and finds QUIC's sockets and due timers itself (Quic.fd_index,
+// Quic.due), so a turn with nothing for HTTP/3 makes no call through it either.
+@[heap]
+struct TlsOps {
+	server      fn (o TlsOptions, logs bool, h2 bool, index int) &TlsServer = unsafe { nil }
+	free_server fn (mut s TlsServer) = unsafe { nil }
+	reload      fn (mut s TlsServer) = unsafe { nil }
+	start       fn (mut c Conn, srv &TlsServer, mut w Worker) bool = unsafe { nil }
+	fresh       fn (t &TlsConn) bool                   = unsafe { nil }
+	handshake   fn (mut t TlsConn) int                 = unsafe { nil }
+	pending     fn (t &TlsConn) bool                   = unsafe { nil }
+	read        fn (mut t TlsConn, buf &u8, n int) int = unsafe { nil }
+	write       fn (mut t TlsConn, buf &u8, n int) int = unsafe { nil }
+	spend       fn (mut t TlsConn, n int)              = unsafe { nil }
+	close       fn (mut t TlsConn)                     = unsafe { nil }
+	quic_open   fn (w &Worker, count &ConnCount, index int, listeners []Listener, srvs []&TlsServer) &Quic = unsafe { nil }
+	quic_read   fn (mut q Quic, fi int) = unsafe { nil }
+	quic_tick   fn (mut q Quic)         = unsafe { nil }
+}
+
+// new_tls_ops is the table of the TLS and HTTP/3 code; only serve_listeners calls it.
+fn new_tls_ops() &TlsOps {
+	return &TlsOps{ // cold: once per serve_listeners
+		server:      tls_op_server
+		free_server: tls_op_free_server
+		reload:      tls_op_reload
+		start:       tls_op_start
+		fresh:       tls_op_fresh
+		handshake:   tls_op_handshake
+		pending:     tls_op_pending
+		read:        tls_op_read
+		write:       tls_op_write
+		spend:       tls_op_spend
+		close:       tls_op_close
+		quic_open:   quic_op_open
+		quic_read:   quic_op_read
+		quic_tick:   quic_op_tick
+	}
+}
+
+// tls_op_server is new_tls_server for a worker: nil, after saying why, when it fails.
+fn tls_op_server(o TlsOptions, logs bool, h2 bool, index int) &TlsServer {
+	return new_tls_server(o, logs, h2) or {
+		eprintln('[viltrum] worker ${index}: ${err.msg()}') // cold: startup failure
+		unsafe { &TlsServer(nil) }
+	}
+}
+
+fn tls_op_free_server(mut s TlsServer) {
+	s.free()
+}
+
+fn tls_op_reload(mut s TlsServer) {
+	s.reload()
+}
+
+fn tls_op_start(mut c Conn, srv &TlsServer, mut w Worker) bool {
+	return c.tls_start(srv, mut w)
+}
+
+fn tls_op_fresh(t &TlsConn) bool {
+	return t.fresh()
+}
+
+fn tls_op_handshake(mut t TlsConn) int {
+	return t.handshake()
+}
+
+fn tls_op_pending(t &TlsConn) bool {
+	return t.pending()
+}
+
+fn tls_op_read(mut t TlsConn, buf &u8, n int) int {
+	return t.read(buf, n)
+}
+
+fn tls_op_write(mut t TlsConn, buf &u8, n int) int {
+	return t.write(buf, n)
+}
+
+fn tls_op_spend(mut t TlsConn, n int) {
+	t.spend(n)
+}
+
+fn tls_op_close(mut t TlsConn) {
+	t.close()
+}
+
+// quic_op_open opens worker index's HTTP/3 sockets: nil when that fails.
+fn quic_op_open(w &Worker, count &ConnCount, index int, listeners []Listener, srvs []&TlsServer) &Quic {
+	mut q := new_quic(w, count, index)
+	if !q.open(listeners, srvs) {
+		return unsafe { nil }
+	}
+	return q
+}
+
+// quic_op_read reads the datagrams waiting on q's socket fi.
+fn quic_op_read(mut q Quic, fi int) {
+	q.read(fi)
+}
+
+fn quic_op_tick(mut q Quic) {
+	q.tick()
+}

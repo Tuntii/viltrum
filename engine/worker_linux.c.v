@@ -88,7 +88,8 @@ mut:
 	made       int       // Conns this worker allocated (conn_for)
 	gc_watch   bool      // worker 0: grows the GC heap when collections come too often (gc_pace)
 	gc_no      usize     // the collection count at the last sweep
-	quic       &Quic = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
+	quic       &Quic   = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
+	tls        &TlsOps = unsafe { nil } // the TLS and HTTP/3 code (tls_ops_linux.c.v); nil: cleartext only
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
 	sendq      []C.viltrum_send // the output waiting for send_batch: the first nsend
 	sconns     []&Conn          // and its connections
@@ -117,7 +118,7 @@ mut:
 	sent int
 }
 
-fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Router, opts Options, hub &Hub, mut stop Stop, mut count ConnCount) {
+fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Router, opts Options, tls &TlsOps, hub &Hub, mut stop Stop, mut count ConnCount) {
 	if cpu >= 0 {
 		pin_cpu(cpu) // before the worker's memory is first touched
 	}
@@ -129,6 +130,7 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 		epfd:     C.epoll_create1(0)
 		lfds:     lfds
 		opts:     opts
+		tls:      tls
 		stop:     stop
 		count:    count
 		inbox:    hub.boxes[index]
@@ -170,7 +172,7 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 	defer {
 		for mut srv in l.srvs {
 			if !isnil(srv) {
-				srv.free()
+				l.tls.free_server(mut srv)
 			}
 		}
 	}
@@ -183,11 +185,8 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 		l.h2c << h2c
 		l.h2only << (h2c && ln.h2_only)
 		if t := ln.tls {
-			srv := new_tls_server(t, index == 0, ln.http2) or {
-				eprintln('[viltrum] worker ${index}: ${err.msg()}') // cold: startup failure
-				ok = false
-				unsafe { &TlsServer(nil) }
-			}
+			srv := l.tls.server(t, index == 0, ln.http2, index)
+			ok = ok && !isnil(srv)
 			l.srvs << srv
 		} else {
 			l.srvs << unsafe { &TlsServer(nil) }
@@ -196,10 +195,12 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 	}
 	for ln in listeners {
 		if ln.http3 && ok {
-			mut q := new_quic(l.w, l.count, index)
-			ok = q.open(listeners, l.srvs)
-			for fd in q.fds {
-				ok = ok && l.ctl(C.EPOLL_CTL_ADD, fd, u32(C.EPOLLIN))
+			q := l.tls.quic_open(l.w, l.count, index, listeners, l.srvs)
+			ok = !isnil(q)
+			if ok {
+				for fd in q.fds {
+					ok = ok && l.ctl(C.EPOLL_CTL_ADD, fd, u32(C.EPOLLIN))
+				}
 			}
 			l.quic = q
 			break
@@ -259,7 +260,8 @@ fn (mut l Loop) run() {
 			if !isnil(l.quic) {
 				qi := l.quic.fd_index(fd)
 				if qi >= 0 {
-					l.quic.read(qi)
+					mut q := l.quic
+					l.tls.quic_read(mut q, qi)
 					continue
 				}
 			}
@@ -275,7 +277,10 @@ fn (mut l Loop) run() {
 		l.fire_driver_resumes()
 		l.fire_driver_ticks()
 		if !isnil(l.quic) {
-			l.quic.tick()
+			mut q := l.quic
+			if q.due() {
+				l.tls.quic_tick(mut q)
+			}
 		}
 		if l.w.ready.len > 0 || l.w.fails.len > 0 || l.w.pg_ready.len > 0 || l.w.pg_fails.len > 0 {
 			l.kick() // only with fetches or queries to start: the call alone cost 32 Ir a turn
@@ -692,7 +697,7 @@ fn (mut l Loop) accept_all(li int) {
 		if !isnil(srv) {
 			// the handshake runs under the read timeout, like a partial request
 			c.deadline_ms = l.now + l.opts.read_timeout.milliseconds()
-			if !c.tls_start(srv, mut l.w) {
+			if !l.tls.start(mut c, srv, mut l.w) {
 				l.conns[fd] = unsafe { nil }
 				c.fd = -1
 				if counted {
@@ -800,7 +805,7 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 	if !isnil(c.tls) {
 		c.tls.readable()
 		if c.tls.handshaking {
-			if c.tls.fresh() {
+			if l.tls.fresh(c.tls) {
 				l.queue_handshake(mut c)
 			} else {
 				l.handshake(mut c)
@@ -860,7 +865,8 @@ fn (mut l Loop) next_handshake() {
 // any other; the client's first request may already be buffered.
 fn (mut l Loop) handshake(mut c Conn) {
 	l.w.lend(mut c)
-	r := c.tls.handshake()
+	mut t := c.tls
+	r := l.tls.handshake(mut t)
 	if r == hs_failed {
 		l.close(mut c)
 		return
@@ -886,7 +892,7 @@ fn (mut l Loop) handshake(mut c Conn) {
 // read_pending reads input a TLS session already holds: epoll reports only the
 // socket, so once output stops blocking the connection nothing else would.
 fn (mut l Loop) read_pending(mut c Conn) {
-	if c.fd >= 0 && !c.out_armed && !isnil(c.tls) && c.tls.pending() {
+	if c.fd >= 0 && !c.out_armed && !isnil(c.tls) && l.tls.pending(c.tls) {
 		l.on_readable(mut c)
 	}
 }
@@ -903,7 +909,8 @@ fn (c &Conn) plain_io() bool {
 // -1 when nothing is available now, -2 on error.
 fn (mut l Loop) read(mut c Conn, buf &u8, n int) int {
 	if !isnil(c.tls) {
-		return c.tls.read(buf, n)
+		mut t := c.tls
+		return l.tls.read(mut t, buf, n)
 	}
 	for {
 		r := int(C.recv(c.fd, buf, n, 0))
@@ -921,7 +928,8 @@ fn (mut l Loop) read(mut c Conn, buf &u8, n int) int {
 // full, -2 on error.
 fn (mut l Loop) write(mut c Conn, buf &u8, n int) int {
 	if !isnil(c.tls) {
-		return c.tls.write(buf, n)
+		mut t := c.tls
+		return l.tls.write(mut t, buf, n)
 	}
 	for {
 		r := int(C.send(c.fd, buf, n, C.MSG_NOSIGNAL))
@@ -1170,7 +1178,8 @@ fn (mut l Loop) send_batch() {
 		mut c := l.sconns[i]
 		c.sending = false
 		if !isnil(c.tls) && e.sent > 0 {
-			c.tls.spend(e.sent) // kTLS: the kernel sealed it
+			mut t := c.tls
+			l.tls.spend(mut t, e.sent) // kTLS: the kernel sealed it
 		}
 		if e.sent == e.len && c.wbuf.len == 0 && !c.close_after && c.file_fd < 0 && isnil(c.st)
 			&& isnil(c.h2) {
@@ -1261,7 +1270,8 @@ fn (mut l Loop) send_file(mut c Conn, moved bool) bool {
 			c.file_left -= r
 			progressed = true
 			if !isnil(c.tls) {
-				c.tls.spend(int(r)) // kTLS: the kernel sealed it
+				mut t := c.tls
+				l.tls.spend(mut t, int(r)) // kTLS: the kernel sealed it
 				if c.tls.tx_update && c.file_left > 0 {
 					return true // cold: the KeyUpdate goes first, through flush and write
 				}
@@ -1296,7 +1306,8 @@ fn (mut l Loop) linger(mut c Conn) {
 	C.setsockopt(c.fd, C.SOL_SOCKET, C.SO_RCVBUF, &small, sizeof(i32))
 	if !isnil(c.tls) {
 		l.w.lend(mut c) // close_notify is sealed in the record buffer
-		c.tls.close() // close_notify; what the client sends next is not decrypted
+		mut t := c.tls
+		l.tls.close(mut t) // close_notify; what the client sends next is not decrypted
 		c.tls = unsafe { nil }
 	}
 	if c.out_armed {
@@ -1371,7 +1382,8 @@ fn (mut l Loop) close(mut c Conn) {
 	l.ctl(C.EPOLL_CTL_DEL, c.fd, 0)
 	if !isnil(c.tls) {
 		l.w.lend(mut c) // close_notify is sealed in the record buffer
-		c.tls.close()
+		mut t := c.tls
+		l.tls.close(mut t)
 		c.tls = unsafe { nil }
 	}
 	if !isnil(c.tls_keep) {
@@ -1417,7 +1429,7 @@ fn (mut l Loop) sweep() {
 	}
 	for mut srv in l.srvs {
 		if !isnil(srv) {
-			srv.reload()
+			l.tls.reload(mut srv)
 		}
 	}
 	l.sweep_peers()

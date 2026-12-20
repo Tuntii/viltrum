@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.5](https://github.com/Tuntii/viltrum/compare/v2.15.4...v2.15.5) (2026-12-20)
+
+### Bug Fixes
+
+* **driver:** a driver may keep its io, and resumes from tick do not wait for the next event ([#244](https://github.com/Tuntii/viltrum/issues/244)) ([b101187](https://github.com/Tuntii/viltrum/commit/b1011871d562acff88220529fd6c309065b0e45d))
+
 ## [2.15.4](https://github.com/Tuntii/viltrum/compare/v2.15.3...v2.15.4) (2026-12-20)
 
 ### Performance Improvements

@@ -121,52 +121,88 @@ fn encode[T](mut out []u8, val T) bool {
 
 // write_doc writes a parsed document's value as it is. A float keeps a fraction or an
 // exponent, so it does not read back as an int.
-fn write_doc(mut out []u8, v jsondoc.Value) bool {
-	match v.kind() {
-		.null {
-			_ = push(mut out, 'null')
-		}
-		.bool {
-			if v.as_bool() {
-				_ = push(mut out, 'true')
-			} else {
-				_ = push(mut out, 'false')
+//
+// It walks the document with a stack of open arrays and objects rather than a call
+// per value: most values are leaves, and the call was a tenth of the writer. Past
+// doc_depth levels it recurses, with a fresh stack.
+@[direct_array_access]
+fn write_doc(mut out []u8, root jsondoc.Value) bool {
+	mut st := [doc_depth]DocFrame{}
+	mut top := 0
+	mut v := root
+	for {
+		match v.kind() {
+			.string {
+				_ = write_string(mut out, v.as_string())
 			}
-		}
-		.int {
-			_ = write_i64(mut out, v.as_int())
-		}
-		.float {
-			_ = write_doc_float(mut out, v.as_f64())
-		}
-		.string {
-			_ = write_string(mut out, v.as_string())
-		}
-		.array {
-			_ = put(mut out, `[`)
-			for i in 0 .. v.len() {
-				if i > 0 {
-					_ = put(mut out, `,`)
+			.int {
+				_ = write_i64(mut out, v.as_int())
+			}
+			.float {
+				_ = write_doc_float(mut out, v.as_f64())
+			}
+			.bool {
+				if v.as_bool() {
+					_ = push(mut out, 'true')
+				} else {
+					_ = push(mut out, 'false')
 				}
-				_ = write_doc(mut out, v.at(i))
 			}
-			_ = put(mut out, `]`)
-		}
-		.object {
-			_ = put(mut out, `{`)
-			for i in 0 .. v.len() {
-				if i > 0 {
-					_ = put(mut out, `,`)
+			.null {
+				_ = push(mut out, 'null')
+			}
+			.array, .object {
+				if top == doc_depth {
+					_ = write_doc(mut out, v)
+				} else {
+					obj := v.kind() == .object
+					_ = put(mut out, if obj { `{` } else { `[` })
+					st[top] = DocFrame{
+						v:   v
+						n:   v.len()
+						obj: obj
+					}
+					top++
 				}
-				_ = write_string(mut out, v.key(i))
-				_ = put(mut out, `:`)
-				_ = write_doc(mut out, v.value(i))
 			}
-			_ = put(mut out, `}`)
+		}
+
+		// on to the next item of the innermost open array or object, closing the
+		// ones that are done
+		for top > 0 && st[top - 1].i == st[top - 1].n {
+			top--
+			_ = put(mut out, if st[top].obj { `}` } else { `]` })
+		}
+		if top == 0 {
+			return true
+		}
+		t := top - 1
+		i := st[t].i
+		st[t].i = i + 1
+		if i > 0 {
+			_ = put(mut out, `,`)
+		}
+		if st[t].obj {
+			_ = write_string(mut out, st[t].v.key(i))
+			_ = put(mut out, `:`)
+			v = st[t].v.value(i)
+		} else {
+			v = st[t].v.at(i)
 		}
 	}
-
 	return true
+}
+
+// doc_depth is how many open arrays and objects write_doc keeps on its own stack.
+const doc_depth = 64
+
+// DocFrame is an array or object write_doc is in: i of its n items are written.
+struct DocFrame {
+	v   jsondoc.Value
+	n   int
+	obj bool
+mut:
+	i int
 }
 
 const pow10_f64 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
@@ -186,14 +222,14 @@ fn write_doc_float(mut out []u8, f f64) bool {
 	a := math.abs(f)
 	for p in 0 .. 8 { // past 7 places Grisu2 is cheaper than more tries
 		x := a * pow10_f64[p]
-		if x >= 9007199254740992.0 {
+		if !(x < 9007199254740992.0) { // NaN and infinities too: C's cast of them is undefined
 			break
 		}
-		if x == math.floor(x) && x / pow10_f64[p] == a {
+		n := C.viltrum_f2u(x)
+		if f64(n) == x && x / pow10_f64[p] == a {
 			if math.signbit(f) {
 				_ = put(mut out, `-`)
 			}
-			n := u64(x)
 			_ = write_u64(mut out, n / pow10_u64[p])
 			_ = put(mut out, `.`)
 			if p == 0 {
@@ -627,7 +663,7 @@ fn make_escaped() [256]u8 {
 fn special8(p &u8) u64 {
 	mut w := u64(0)
 	// Callers ensure eight readable bytes. The lowest byte must come first.
-	unsafe { vmemcpy(&w, p, 8) }
+	unsafe { C.memcpy(&w, p, 8) }
 	$if big_endian {
 		w = bits.reverse_bytes_64(w)
 	}
@@ -656,10 +692,8 @@ fn write_u64(mut out []u8, n u64) bool {
 	if !room(out, 20) {
 		return write_u64_slow(mut out, n)
 	}
-	mut digits := 1
-	for digits < 20 && n >= pow10[digits] {
-		digits++
-	}
+	// the bit scan costs more than two compares for the small numbers most bodies carry
+	digits := if n < 100 { 1 + int(n >= 10) } else { C.viltrum_digits64(n) }
 	unsafe {
 		mut p := &u8(out.data) + out.len + digits
 		mut v := n
@@ -682,18 +716,6 @@ fn write_u64(mut out []u8, n u64) bool {
 		out.len += digits
 	}
 	return true
-}
-
-// pow10[k] is 10^k: a number has k + 1 digits when it is below pow10[k + 1].
-const pow10 = make_pow10()
-
-fn make_pow10() [20]u64 {
-	mut t := [20]u64{}
-	t[0] = 1
-	for k in 1 .. 20 {
-		t[k] = t[k - 1] * 10
-	}
-	return t
 }
 
 @[direct_array_access; noinline]
@@ -732,9 +754,12 @@ fn write_i64(mut out []u8, n i64) bool {
 
 #include <stdlib.h>
 #include "@VMODROOT/jsondoc/scan.h"
+#include "@VMODROOT/jsondoc/mul128.h"
 
 fn C.strtod(&char, voidptr) f64
 fn C.viltrum_json_special16(p &u8) u32
+fn C.viltrum_digits64(n u64) int
+fn C.viltrum_f2u(x f64) u64
 
 // write_float prints the shortest of %.15g, %.16g, %.17g that parses back to the same
 // value (f32: %.6g to %.9g, compared as f32); NaN and infinities are null.

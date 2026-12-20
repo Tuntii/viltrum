@@ -63,6 +63,19 @@ fn test_doc_round_trips_values_as_they_came() {
 	assert root.at(2).as_f64() == 5e-324
 }
 
+// write_doc keeps 64 open arrays and objects on its own stack and recurses past that.
+fn test_doc_writes_documents_deeper_than_its_stack() {
+	mut s := ''
+	for i in 0 .. 300 {
+		s += if i % 2 == 0 { '[1,' } else { '{"a":[],"b":' }
+	}
+	s += '"x"'
+	for i := 299; i >= 0; i-- {
+		s += if i % 2 == 0 { ',{}]' } else { '}' }
+	}
+	assert round_trip(s)? == s
+}
+
 fn test_doc_decodes_strings() {
 	assert round_trip(r'["Arena","\"\\\/\b\f\n\r\t","é价","🚀","\u0000"]')? == '["Arena","\\"\\\\/\\b\\f\\n\\r\\t","é价","🚀","\\u0000"]'
 	assert round_trip(r'{"\\u0041":"\\u0041"}')? == r'{"\\u0041":"\\u0041"}'

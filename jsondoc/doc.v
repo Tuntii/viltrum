@@ -441,7 +441,7 @@ fn (d &Doc) plain_end(from int) int {
 fn special8(p &u8) u64 {
 	mut w := u64(0)
 	// Callers ensure eight readable bytes. The lowest byte must come first.
-	unsafe { vmemcpy(&w, p, 8) }
+	unsafe { C.memcpy(&w, p, 8) }
 	$if big_endian {
 		w = bits.reverse_bytes_64(w)
 	}

@@ -205,7 +205,9 @@ fn (mut q Quic) h3_request(mut c QuicConn, mut st QStream) {
 	w.h2out = x.out
 	file_fd := x.file_fd
 	x.file_fd = -1
-	q.h3_respond(mut c, mut st, file_fd, x.file_off, x.file_left)
+	mem := x.file_mem
+	x.file_mem = unsafe { nil }
+	q.h3_respond(mut c, mut st, file_fd, x.file_off, x.file_left, mem)
 	if w.h2out.cap > shrink_wbuf_above {
 		w.h2out = []u8{cap: write_buf_size} // cold: a large response
 	}
@@ -226,13 +228,13 @@ fn (mut q Quic) h3_error(mut c QuicConn, mut st QStream, status int, reason stri
 	x.begin(http1.view(w.h2req, 0, 0))
 	x.text(status, reason)
 	w.h2out = x.out
-	q.h3_respond(mut c, mut st, -1, 0, 0)
+	q.h3_respond(mut c, mut st, -1, 0, 0, unsafe { nil })
 }
 
 // h3_respond turns the HTTP/1.1 response in w.h2out into the stream's frames: the head
 // as a QPACK HEADERS frame, the body (and the file after it, when file_fd >= 0) as one
-// DATA frame, then the FIN.
-fn (mut q Quic) h3_respond(mut c QuicConn, mut st QStream, file_fd int, file_off i64, file_left i64) {
+// DATA frame, then the FIN. A body in the file cache (Ctx.file_mem) comes from mem.
+fn (mut q Quic) h3_respond(mut c QuicConn, mut st QStream, file_fd int, file_off i64, file_left i64, mem &u8) {
 	w := q.w
 	out := w.h2out
 	has_file := file_fd >= 0 && file_left > 0
@@ -255,8 +257,12 @@ fn (mut q Quic) h3_respond(mut c QuicConn, mut st QStream, file_fd int, file_off
 		return
 	}
 	blk, bn := q.h3_block(mut c, out, hend)
-	body := hend + 4
-	body_len := out.len - body
+	mut bp := unsafe { &u8(out.data) + hend + 4 }
+	mut body_len := out.len - hend - 4
+	if !isnil(mem) {
+		bp = unsafe { mem }
+		body_len = int(file_left)
+	}
 	q.take_buf(mut st, 1 + 8 + bn + 1 + 8 + body_len)
 	unsafe {
 		st.tx.len = 0
@@ -268,7 +274,7 @@ fn (mut q Quic) h3_respond(mut c QuicConn, mut st QStream, file_fd int, file_off
 	if total > 0 {
 		st.tx << u8(0x00)
 		h3_varint(mut st.tx, u64(total))
-		unsafe { st.tx.push_many(&u8(out.data) + body, body_len) }
+		unsafe { st.tx.push_many(bp, body_len) }
 	}
 	if has_file {
 		st.file_fd = file_fd

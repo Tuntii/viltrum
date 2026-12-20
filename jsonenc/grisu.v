@@ -149,24 +149,58 @@ fn count_digits32(n u32) int {
 	return d
 }
 
-// write_grisu writes f (finite, not 0) as JSON: plain decimals while the point falls
-// within 21 digits of them, else d.ddde±x; always with a fraction or an exponent. The
-// scratch arrays are only ever addressed in call arguments: a pointer kept in a local
-// makes V move them to the heap, an allocation per float.
-@[direct_array_access]
+// write_grisu writes f (finite, not 0) as JSON through write_digits.
 fn write_grisu(mut out []u8, f f64) bool {
 	mut dig := [20]u8{}
 	n, k := grisu2(math.abs(f), &dig[0])
+	return write_digits(mut out, &dig[0], n, k, f < 0)
+}
+
+// write_decimal writes m * 10^e (m below 10^19), negative when neg, as JSON through
+// write_digits: the digits a parsed float was read with.
+@[direct_array_access]
+fn write_decimal(mut out []u8, m u64, e int, neg bool) bool {
+	if m == 0 {
+		return push(mut out, if neg { '-0.0' } else { '0.0' })
+	}
+	mut dig := [20]u8{}
+	n := C.viltrum_digits64(m)
+	mut i := n
+	mut v := m
+	for v >= 100 {
+		r := int(v % 100) * 2
+		v /= 100
+		i -= 2
+		dig[i] = digit_pairs[r]
+		dig[i + 1] = digit_pairs[r + 1]
+	}
+	if v >= 10 {
+		r := int(v) * 2
+		dig[0] = digit_pairs[r]
+		dig[1] = digit_pairs[r + 1]
+	} else {
+		dig[0] = u8(`0` + v)
+	}
+	return write_digits(mut out, &dig[0], n, e, neg)
+}
+
+// write_digits writes the n digits at dig times 10^k, negative when neg (n + k within
+// -340 .. 330): plain decimals while the point falls within 21 digits of them, else
+// d.ddde±x; always with a fraction or an exponent. The scratch array is only ever
+// addressed in call arguments: a pointer kept in a local makes V move it to the heap,
+// an allocation per float.
+@[direct_array_access]
+fn write_digits(mut out []u8, dig &u8, n int, k int, neg bool) bool {
 	mut t := [32]u8{}
 	mut i := 0
-	if f < 0 {
+	if neg {
 		t[0] = `-`
 		i = 1
 	}
 	kk := n + k // where the point goes, counted from the first digit
 	if k >= 0 && kk <= 21 {
 		// a whole number: digits, zeros, .0
-		unsafe { vmemcpy(&t[i], &dig[0], n) }
+		unsafe { vmemcpy(&t[i], dig, n) }
 		i += n
 		for _ in n .. kk {
 			t[i] = `0`
@@ -176,11 +210,11 @@ fn write_grisu(mut out []u8, f f64) bool {
 		t[i + 1] = `0`
 		i += 2
 	} else if kk > 0 && kk <= 21 {
-		unsafe { vmemcpy(&t[i], &dig[0], kk) }
+		unsafe { vmemcpy(&t[i], dig, kk) }
 		i += kk
 		t[i] = `.`
 		i++
-		unsafe { vmemcpy(&t[i], &dig[kk], n - kk) }
+		unsafe { vmemcpy(&t[i], dig + kk, n - kk) }
 		i += n - kk
 	} else if kk > -6 && kk <= 0 {
 		t[i] = `0`
@@ -190,15 +224,15 @@ fn write_grisu(mut out []u8, f f64) bool {
 			t[i] = `0`
 			i++
 		}
-		unsafe { vmemcpy(&t[i], &dig[0], n) }
+		unsafe { vmemcpy(&t[i], dig, n) }
 		i += n
 	} else {
-		t[i] = dig[0]
+		t[i] = unsafe { dig[0] }
 		i++
 		if n > 1 {
 			t[i] = `.`
 			i++
-			unsafe { vmemcpy(&t[i], &dig[1], n - 1) }
+			unsafe { vmemcpy(&t[i], dig + 1, n - 1) }
 			i += n - 1
 		}
 		t[i] = `e`

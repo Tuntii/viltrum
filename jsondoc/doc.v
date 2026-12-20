@@ -27,14 +27,15 @@ pub const max_depth = 512
 // Node is one value. For a string, off and n are where its bytes are (in the source when
 // raw, else in strs); for an array or object, where its children are in kids (an
 // object's members as key node, value node pairs), how many items or members it has, and
-// in num its room in kids once changed (0 from parse: just its children; edit.v).
+// in num its room in kids once changed (0 from parse: just its children; edit.v). A raw
+// float is the decimal parse read: num * 10^i32(off), negative when n is 1.
 struct Node {
 mut:
 	kind Kind
 	raw  bool
 	n    u32
 	off  u32
-	num  u64 // bool 0/1, int as i64 bits, float as f64 bits
+	num  u64 // bool 0/1, int as i64 bits, float as f64 bits (raw: its decimal digits)
 }
 
 // Doc is a parsed JSON document (docs/design/2.x-json-doc.md). Parsing again replaces what
@@ -522,7 +523,8 @@ fn (mut d Doc) number() u32 {
 	}
 	mut m := u64(0) // the first 19 significant digits: below 10^19, so no overflow
 	mut nd := 0 // significant digits seen; past 19, m is short of the number
-	mut e10 := 0 // m * 10^e10 is the number while nd <= 19
+	mut e10 := 0 // m * 10^e10 is the number unless cut
+	mut cut := false // a nonzero digit past the first 19 significant ones was dropped
 	if d.src[i] == `0` {
 		i++
 	} else {
@@ -531,6 +533,7 @@ fn (mut d Doc) number() u32 {
 				m = m * 10 + u64(d.src[i] - `0`)
 			} else {
 				e10++
+				cut = cut || d.src[i] != `0`
 			}
 			nd++
 			i++
@@ -553,6 +556,7 @@ fn (mut d Doc) number() u32 {
 				e10--
 			} else {
 				nd++
+				cut = cut || c != `0`
 			}
 			i++
 		}
@@ -590,20 +594,23 @@ fn (mut d Doc) number() u32 {
 			})
 		}
 	}
+	sig := if nd > 19 { 19 } else { nd }
+	if !cut && e10 >= -340 && sig + e10 <= 308 {
+		// kept as the decimal it was read as, m * 10^e10 (below 10^308, so a double holds
+		// it): as_f64 rounds it when asked, and the writer prints its digits back. Zeros
+		// past 19 digits drop nothing, so what the writer prints is read as the same decimal.
+		return d.add(Node{
+			kind: .float
+			raw:  true
+			n:    if neg { u32(1) } else { u32(0) }
+			off:  u32(e10)
+			num:  m
+		})
+	}
 	mut f := 0.0
 	mut exact := false
-	if nd <= 19 {
-		if m == 0 {
-			f = 0.0
-			exact = true
-		} else if nd <= 15 && e10 >= -22 && e10 <= 22 {
-			// Clinger's fast path: m and 10^|e10| are exact doubles, so one multiplication
-			// or division rounds correctly
-			f = if e10 < 0 { f64(m) / pow10[-e10] } else { f64(m) * pow10[e10] }
-			exact = true
-		} else {
-			f, exact = eisel_lemire(m, e10, false)
-		}
+	if !cut {
+		f, exact = decimal_f64(m, e10)
 	}
 	if !exact {
 		f = math.abs(d.strtod(start, i))
@@ -616,6 +623,30 @@ fn (mut d Doc) number() u32 {
 		kind: .float
 		num:  math.f64_bits(if neg { -f } else { f })
 	})
+}
+
+// decimal_f64 is m * 10^e10 rounded to the nearest double; false when it takes strtod.
+fn decimal_f64(m u64, e10 int) (f64, bool) {
+	if m == 0 {
+		return 0.0, true
+	}
+	if m <= 9007199254740992 && e10 >= -22 && e10 <= 22 {
+		// Clinger's fast path: m and 10^|e10| are exact doubles, so one multiplication
+		// or division rounds correctly
+		return if e10 < 0 { f64(m) / pow10[-e10] } else { f64(m) * pow10[e10] }, true
+	}
+	return eisel_lemire(m, e10, false)
+}
+
+// decimal_node_f64 is the double nearest a float node kept as a decimal.
+fn decimal_node_f64(n &Node) f64 {
+	e10 := int(i32(n.off))
+	mut f, exact := decimal_f64(n.num, e10)
+	if !exact {
+		s := '${n.num}e${e10}' // cold: past Eisel-Lemire's reach, about one double in 10^4
+		f = C.strtod(&char(s.str), unsafe { nil })
+	}
+	return if n.n == 1 { -f } else { f }
 }
 
 const pow10 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
@@ -732,7 +763,7 @@ pub fn (v Value) as_int() i64 {
 	n := v.node()
 	return match n.kind {
 		.int { i64(n.num) }
-		.float { i64(math.f64_from_bits(n.num)) }
+		.float { i64(v.as_f64()) }
 		else { 0 }
 	}
 }
@@ -741,10 +772,31 @@ pub fn (v Value) as_int() i64 {
 pub fn (v Value) as_f64() f64 {
 	n := v.node()
 	return match n.kind {
-		.int { f64(i64(n.num)) }
-		.float { math.f64_from_bits(n.num) }
-		else { 0 }
+		.int {
+			f64(i64(n.num))
+		}
+		.float {
+			if n.raw {
+				decimal_node_f64(n)
+			} else {
+				math.f64_from_bits(n.num)
+			}
+		}
+		else {
+			0
+		}
 	}
+}
+
+// as_decimal is a float as parse read it: m * 10^e exactly, negative when neg, m below
+// 10^19. ok is false for any other value, and for floats not kept that way: made by
+// new_float, or read with more than 19 significant digits or at 10^308 and past.
+pub fn (v Value) as_decimal() (u64, int, bool, bool) {
+	n := v.node()
+	if n.kind != .float || !n.raw {
+		return 0, 0, false, false
+	}
+	return n.num, int(i32(n.off)), n.n == 1, true
 }
 
 // as_bool is true for true, false for anything else.

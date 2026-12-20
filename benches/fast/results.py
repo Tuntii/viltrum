@@ -155,7 +155,7 @@ def chart_svg(page, key="baseline"):
 <circle cx="{x(len(vals) - 1):.1f}" cy="{y(last):.1f}" r="9" fill="#ffffff" stroke="#111111" stroke-width="4"/>
 <line x1="2" y1="568" x2="1198" y2="568" stroke="#111111" stroke-width="2"/>
 <text x="72" y="606" fill="#4a4a4a" font-size="20">callgrind, one worker, one keep-alive connection · {len(vals)} commits · {date}</text>
-<text x="1128" y="606" fill="#111111" font-size="20" font-weight="600" text-anchor="end">v.rustapi.cloud/fast</text>
+<text x="1128" y="606" fill="#111111" font-size="20" font-weight="600" text-anchor="end">v.tuntii.com/fast</text>
 </svg>
 """
 

@@ -20,7 +20,7 @@
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="https://github.com/users/Tuntii/projects/3">Roadmap</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="https://v.rustapi.cloud">Live demo</a> ·
+  <a href="https://v.tuntii.com">Live demo</a> ·
   <a href="https://discord.gg/NbMmHHUAyM">Discord</a>
 </p>
 
@@ -33,8 +33,8 @@ engine, TLS records in the kernel (kTLS), its own DEFLATE encoder, HTTP/2, HTTP/
 request allocates a single byte.
 
 <p align="center">
-  <a href="https://v.rustapi.cloud/fast/"><img src="https://v.rustapi.cloud/fast/chart.svg" width="600" alt="Instructions per request on GET /baseline11 for every commit on main since v1.0.0"></a><br>
-  <sub>Every commit on <code>main</code>, measured with callgrind: <a href="https://v.rustapi.cloud/fast/">v.rustapi.cloud/fast</a></sub>
+  <a href="https://v.tuntii.com/fast/"><img src="https://v.tuntii.com/fast/chart.svg" width="600" alt="Instructions per request on GET /baseline11 for every commit on main since v1.0.0"></a><br>
+  <sub>Every commit on <code>main</code>, measured with callgrind: <a href="https://v.tuntii.com/fast/">v.tuntii.com/fast</a></sub>
 </p>
 
 ## Quick start
@@ -168,7 +168,7 @@ per response together, so their places do not follow the req/s order.
 
 Between HttpArena runs, every commit on `main` is measured on its own: callgrind instructions per request on one
 worker and one keep-alive connection, which do not move with machine noise, at
-[v.rustapi.cloud/fast](https://v.rustapi.cloud/fast/). Pull requests get the same measurement against their base and
+[v.tuntii.com/fast](https://v.tuntii.com/fast/). Pull requests get the same measurement against their base and
 fail if a scenario is more than 1% slower.
 
 **Experimental** is HttpArena's category for young frameworks without much production use yet; its default
@@ -191,7 +191,7 @@ Ports and `curl` lines for each are in [examples/README.md](examples/README.md).
 
 For a whole application (API, UI, login, CRUD in one process), start from
 **[full-stack-viltrum-template](https://github.com/Tuntii/full-stack-viltrum-template)**. It runs the
-[live demo](https://v.rustapi.cloud).
+[live demo](https://v.tuntii.com).
 
 ## Documentation
 

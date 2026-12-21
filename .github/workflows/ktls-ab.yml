@@ -53,6 +53,9 @@ jobs:
           chmod +x new/.github/ktls-8g.sh
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x new/.github/ktls-hsprof.sh
+          for v in old new; do new/.github/ktls-hsprof.sh $v /tmp/srv-$v; done
+          exit 0
           chmod +x new/.github/ktls-zj.sh
           for v in old new; do new/.github/ktls-zj.sh $v /tmp/srv-$v 8000; done
           new/.github/ktls-zj.sh new64 /tmp/srv-new 8000 VILTRUM_WORKERS=64

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.16.2](https://github.com/Tuntii/viltrum/compare/v2.16.1...v2.16.2) (2026-12-21)
+
+### Performance Improvements
+
+* **http1:** parse request heads without a Result on the hot path ([#247](https://github.com/Tuntii/viltrum/issues/247)) ([de31c59](https://github.com/Tuntii/viltrum/commit/de31c59888bea92fd1b32142fcead4225f50d63a))
+
 ## [2.16.1](https://github.com/Tuntii/viltrum/compare/v2.16.0...v2.16.1) (2026-12-21)
 
 ### Performance Improvements

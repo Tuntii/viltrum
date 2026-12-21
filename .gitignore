@@ -22,6 +22,7 @@ vls.log
 !/benches/RESULTS.md
 !/benches/HTTP_PROFILE.md
 !/benches/httparena/
+!/benches/httparena-engine/
 !/benches/autobahn/
 !/benches/AUTOBAHN.md
 !/benches/h2spec/

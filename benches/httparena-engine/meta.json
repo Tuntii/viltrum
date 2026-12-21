@@ -1,0 +1,14 @@
+{
+  "display_name": "viltrum-engine",
+  "language": "V",
+  "engine": "viltrum",
+  "type": "engine",
+  "description": "viltrum, the V HTTP framework, with its own TLS 1.3 and its own Postgres client: the same code as the viltrum framework entry, built on the engine's own stacks where the framework rules ask for published libraries. One SO_REUSEPORT epoll worker per CPU, pipelined responses batched into one write, no allocation per request inside the framework (CI-enforced). TLS 1.3 on the same workers with TlsOptions.own_stack: viltrum's own handshake (X25519, RSA-PSS) and AES-GCM record layer serve the sessions they can, mbedtls 3.6 the rest (other suites, TLS 1.2), whose TLS 1.3 records go to the kernel (kTLS). HTTP/2 with its own HPACK and flow control, HTTP/3 on its own QUIC and QPACK, WebSocket, gRPC unary with its compile-time protobuf codec, all through the same router and Ctx. async-db and fortunes go through viltrum's own Postgres client (wire protocol v3, SCRAM-SHA-256, App.postgres and Ctx.db_query): each worker keeps a few connections and pipelines prepared statements on them, and the request waits deferred until its result resumes it on the same worker; fortunes renders with viltrum's template engine. Default configuration otherwise.",
+  "repo": "https://github.com/Tuntii/viltrum",
+  "enabled": true,
+  "tests": ["baseline", "limited-conn", "json", "json-comp", "latency-1m", "latency-10k", "async", "connections-1m", "json-tls", "8gbit", "static-tls", "async-db", "fortunes", "baseline-h2", "static-h2", "baseline-h3", "static-h3", "baseline-h2c", "json-h2c", "unary-grpc", "unary-grpc-tls", "echo-ws", "echo-ws-pipeline", "echo-ws-limited"],
+  "tls_check": true,
+  "spec": ["h1", "h2", "ws"],
+  "resilience": true,
+  "maintainers": ["Tuntii"]
+}

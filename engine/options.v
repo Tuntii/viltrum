@@ -38,6 +38,10 @@ pub struct TlsOptions {
 pub:
 	cert_file string // certificate chain, leaf first
 	key_file  string // private key, unencrypted
+	// viltrum's own TLS 1.3 handshake (X25519, RSA-PSS) and AES-GCM records serve the
+	// sessions they can, mbedtls and kTLS the rest (Linux). Off: mbedtls shakes every
+	// hand and the kernel (kTLS) does the records.
+	own_stack bool
 }
 
 // Listener is one address to serve; with tls set it speaks HTTPS. With http2 set it

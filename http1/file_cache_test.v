@@ -69,6 +69,35 @@ fn test_cache_follows_the_disk() {
 	assert static_get(mut c, dir, 'a.txt', '').starts_with('HTTP/1.1 404 ')
 }
 
+// Over HTTP/2 and HTTP/3 a cached body stays in the cache for the engine to frame
+// (file_mem, out holds the head), and follows the disk the same way.
+fn test_cached_body_is_left_for_h2_and_h3() {
+	dir := cache_dir('mem')
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	p := os.join_path(dir, 'a.txt')
+	os.write_file(p, 'aaaa') or { panic(err) }
+	mut c := Ctx.new()
+	c.send_date = false
+	c.out = []u8{cap: 4096}
+	c.proto = 2
+	r := static_get(mut c, dir, 'a.txt', '')
+	$if windows {
+		assert r.ends_with('\r\n\r\naaaa') // nothing is cached
+		return
+	}
+	assert r.ends_with('\r\n\r\n') && unsafe { tos(c.file_mem, int(c.file_left)) } == 'aaaa'
+	assert static_get(mut c, dir, 'a.txt', 'Range: bytes=1-2\r\n').ends_with('\r\n\r\n')
+	assert unsafe { tos(c.file_mem, int(c.file_left)) } == 'aa'
+	time.sleep(20 * time.millisecond)
+	os.write_file(p, 'bbbb') or { panic(err) }
+	assert static_get(mut c, dir, 'a.txt', '').ends_with('\r\n\r\n')
+	assert unsafe { tos(c.file_mem, int(c.file_left)) } == 'bbbb'
+	c.proto = 0
+	assert static_get(mut c, dir, 'a.txt', '').ends_with('\r\n\r\nbbbb') && isnil(c.file_mem)
+}
+
 // Past file_cache_max, files are still served, from disk.
 fn test_cache_stays_within_its_budget() {
 	dir := cache_dir('budget')

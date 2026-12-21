@@ -45,6 +45,7 @@ app.serve([
 | Symbol | Role |
 |--------|------|
 | `TlsOptions{ cert_file, key_file }` | PEM certificate chain (leaf first) and unencrypted private key |
+| `TlsOptions{ own_stack: true }` | viltrum's own TLS 1.3 handshake and records for the sessions they serve (below) |
 | `app.listen_tls(addr, tls)` | serve HTTPS on one address until SIGINT/SIGTERM or `Options.stop` |
 | `Listener{ addr, tls }` | one address; `tls` unset means cleartext |
 | `app.serve(listeners)` | several listeners, cleartext and TLS, on the same workers |
@@ -106,6 +107,12 @@ the client reconnects. Browsers and HTTP clients do not send KeyUpdate on their 
 
 HTTP/3's QUIC handshake is viltrum's own TLS 1.3 code (`hs13`, RSA certificates), because mbedtls has no QUIC
 interface: see [http3.md](./http3.md).
+
+With `own_stack` set (Linux), that code serves TCP too: `hs13` does a TLS 1.3 handshake with X25519 and an
+RSA-PSS signature, and viltrum's own AES-GCM record layer (AES-NI and PCLMUL) carries its records, and those of
+any TLS 1.3 AES-GCM session mbedtls finished. Whatever they do not serve (ChaCha20, TLS 1.2, other groups or
+keys, a CPU without AES-NI) goes to mbedtls and kTLS as above. A handshake costs about a third of mbedtls' CPU.
+Off by default: mbedtls and the kernel are the established stacks.
 
 A handshake's expensive step runs one per turn of a worker's loop, with the requests that are ready served in
 between, so a burst of new connections does not hold up the open ones.

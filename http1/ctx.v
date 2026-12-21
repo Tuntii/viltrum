@@ -49,6 +49,9 @@ pub mut:
 	file_fd   int = -1
 	file_off  i64
 	file_left i64
+	// or, over HTTP/2 and HTTP/3 (proto 2, 3), its file_left bytes in the file cache,
+	// which their engines frame from there: one copy less than through out
+	file_mem &u8 = unsafe { nil }
 	// deferred response (after): the engine reads these once the chain returns
 	deferred    bool
 	defer_ms    int
@@ -166,6 +169,7 @@ pub fn (mut c Context) begin(msg []u8) {
 	c.capture = false
 	c.wrote = false
 	c.file_fd = -1
+	c.file_mem = unsafe { nil }
 	c.close_after = !c.head.keep_alive
 	c.idx = 0
 	c.nextra = 0

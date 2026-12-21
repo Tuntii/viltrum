@@ -22,8 +22,9 @@ const h2_small_window = 16 * 1024 // a SETTINGS_INITIAL_WINDOW_SIZE below this h
 const h2_max_held = 64 * 1024 // what the windows of such a client may hold back before new streams are refused
 // Output staged in wbuf before it is flushed: by h2_pump, and by h2_process answering
 // the requests of one read. Past it the frames wait in rbuf for the next round. With
-// a response on top it stays within a 64 KiB write buffer: a 64 KiB batch was no
-// faster and needed 128 KiB buffers.
+// a response on top it still fits the TLS records one send takes (tls13_out_records),
+// so the write buffer is all sealed and can go back while the socket is full, and it
+// stays 64 KiB: a 64 KiB batch was no faster and needed 128 KiB buffers.
 const h2_pump_max = 32 * 1024
 
 // H2Stream is a stream still in progress: its request's body is coming, or its
@@ -1064,10 +1065,12 @@ fn (mut w Worker) h2_finish(mut c Conn, id u32, idx int, send_win i64) {
 	w.h2out = x.out
 	file_fd := x.file_fd
 	x.file_fd = -1
+	mem := x.file_mem
+	x.file_mem = unsafe { nil }
 	if file_fd < 0 {
 		x.write_trailers(mut w.h2tr)
 	}
-	w.h2_respond(mut c, id, file_fd, x.file_off, x.file_left, send_win, false)
+	w.h2_respond(mut c, id, file_fd, x.file_off, x.file_left, send_win, false, mem)
 	unsafe {
 		w.h2tr.len = 0
 	}
@@ -1193,15 +1196,16 @@ fn (mut w Worker) h2_error(mut c Conn, id u32, status int, reason string, send_w
 	x.begin(http1.view(w.h2req, 0, 0))
 	x.text(status, reason)
 	w.h2out = x.out
-	w.h2_respond(mut c, id, -1, 0, 0, send_win, false)
+	w.h2_respond(mut c, id, -1, 0, 0, send_win, false, unsafe { nil })
 }
 
 // h2_respond turns the HTTP/1.1 response in w.h2out into frames on stream id: the
 // head into a HEADERS block, the body (and the file after it, when file_fd >= 0)
 // into DATA as the windows allow, the stream's starting at send_win. What they hold
 // back waits on the stream. With open set the head alone goes, a stream's: its body
-// follows. False when the stream was reset instead.
-fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file_left i64, send_win i64, open bool) bool {
+// follows. A body in the file cache (Ctx.file_mem) comes from mem. False when the
+// stream was reset instead.
+fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file_left i64, send_win i64, open bool, mem &u8) bool {
 	mut h := c.h2
 	out := w.h2out
 	has_file := file_fd >= 0 && file_left > 0
@@ -1272,7 +1276,12 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 		h.enc.keep(text, hend - 9, w.h2blk.data, w.h2blk.len)
 	}
 	p = hend + 4 // past the last field's CRLF and the empty line
-	body_len := out.len - p
+	mut bp := unsafe { &u8(out.data) + p }
+	mut body_len := out.len - p
+	if !isnil(mem) {
+		bp = unsafe { mem }
+		body_len = int(file_left)
+	}
 	// trailers (set by h2_finish in w.h2tr) end the stream instead of the body
 	tr := !open && w.h2tr.len > 0
 	h2_headers_frames(mut c.wbuf, id, w.h2blk, body_len == 0 && !has_file && !open && !tr)
@@ -1284,7 +1293,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	}
 	k := h.sendable(body_len, send_win)
 	done := k == body_len && !has_file
-	h2_data_frames(mut c.wbuf, id, unsafe { &u8(out.data) + p }, k, done && !tr)
+	h2_data_frames(mut c.wbuf, id, bp, k, done && !tr)
 	h.send_win -= k
 	if done {
 		if tr {
@@ -1295,7 +1304,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	// held back: the rest waits on a stream, sent by h2_pump
 	i := h.take(id, send_win - k)
 	mut s := &h.streams[i]
-	unsafe { s.out.push_many(&u8(out.data) + p + k, body_len - k) }
+	unsafe { s.out.push_many(bp + k, body_len - k) }
 	if tr {
 		unsafe { s.trailer.push_many(w.h2tr.data, w.h2tr.len) } // encoded when sent: HPACK goes in order
 	}

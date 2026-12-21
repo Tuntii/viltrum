@@ -20,7 +20,7 @@ fn (mut w Worker) h2_st_open(mut c Conn, id u32, send_win i64) {
 	hd := x.st
 	sse := x.st_sse
 	x.st = unsafe { nil }
-	if !w.h2_respond(mut c, id, -1, 0, 0, send_win, true) {
+	if !w.h2_respond(mut c, id, -1, 0, 0, send_win, true, unsafe { nil }) {
 		return
 	}
 	mut h := c.h2

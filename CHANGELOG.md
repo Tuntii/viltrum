@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.16.1](https://github.com/Tuntii/viltrum/compare/v2.16.0...v2.16.1) (2026-12-21)
+
+### Performance Improvements
+
+* **static:** serve a precompressed copy on one stat, frame cached files from the cache ([#248](https://github.com/Tuntii/viltrum/issues/248)) ([c012583](https://github.com/Tuntii/viltrum/commit/c0125839e379e4483a34ebc80daed80b8f22673e))
+
+## [2.16.0](https://github.com/Tuntii/viltrum/compare/v2.15.6...v2.16.0) (2026-12-21)
+
+### Features
+
+* **tls:** own TLS 1.3 stack as an option, and a viltrum-engine HttpArena entry ([#250](https://github.com/Tuntii/viltrum/issues/250)) ([2460c71](https://github.com/Tuntii/viltrum/commit/2460c715b87395eb33b245883210e24732cc69dd))
+
 ## [2.15.6](https://github.com/Tuntii/viltrum/compare/v2.15.5...v2.15.6) (2026-12-20)
 
 ### Performance Improvements

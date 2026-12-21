@@ -53,6 +53,11 @@ jobs:
           chmod +x new/.github/ktls-8g.sh
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          sudo apt-get -qy install nghttp2-client >/dev/null 2>&1; h2load --version | head -1
+          chmod +x new/.github/ktls-h2.sh
+          for v in old new; do new/.github/ktls-h2.sh $v /tmp/srv-$v; new/.github/ktls-h2.sh $v /tmp/srv-$v; done
+          new/.github/ktls-h2.sh mbed /tmp/srv-new VILTRUM_NO_KTLS=1
+          exit 0
           chmod +x new/.github/ktls-hs3.sh
           for v in old new; do
             new/.github/ktls-hs3.sh $v /tmp/srv-$v 0 VILTRUM_WORKERS=1

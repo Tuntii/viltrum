@@ -53,7 +53,8 @@ jobs:
           chmod +x new/.github/ktls-8g.sh
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          chmod +x new/.github/ktls-sys.sh
-          for r in 500 2000 8000; do
-            for v in old new; do new/.github/ktls-sys.sh $v /tmp/srv-$v $r; done
+          chmod +x new/.github/ktls-low.sh
+          for v in old new; do
+            new/.github/ktls-low.sh $v /tmp/srv-$v 500 https://127.0.0.1:8081/echo
+            new/.github/ktls-low.sh $v /tmp/srv-$v 500 http://127.0.0.1:8080/echo
           done

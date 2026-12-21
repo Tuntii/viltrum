@@ -51,15 +51,9 @@ jobs:
           tar xzf /tmp/zrk.tgz -C /tmp && chmod +x /tmp/zrk && /tmp/zrk --version || true
           python3 -c "n=10240; u=b'echo-body:'; open('/tmp/body.bin','wb').write((u*(n//len(u)+1))[:n])"
           chmod +x new/.github/ktls-8g.sh
-          for mtu in 1500 65536; do
-            sudo ip link set lo mtu $mtu; echo "=== lo mtu $mtu"
-            for v in old new; do
-              cat /proc/net/tls_stat > /tmp/t0
-              cs0=$(grep ctxt /proc/stat | awk '{print $2}')
-              new/.github/ktls-8g.sh $v /tmp/srv-$v 8000
-              cs1=$(grep ctxt /proc/stat | awk '{print $2}')
-              echo "$v context switches/req $(( (cs1 - cs0) / 112000 ))"
-              paste /tmp/t0 /proc/net/tls_stat | awk '$4 - $2 > 0 { print "  " $1, $4 - $2 }'
-            done
+          sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x new/.github/ktls-sys.sh
+          for r in 500 2000 8000; do
+            for v in old new; do new/.github/ktls-sys.sh $v /tmp/srv-$v $r; done
           done
-          sudo ip link set lo mtu 1500

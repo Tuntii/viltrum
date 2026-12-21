@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.16.1](https://github.com/Tuntii/viltrum/compare/v2.16.0...v2.16.1) (2026-12-21)
+
+### Performance Improvements
+
+* **static:** serve a precompressed copy on one stat, frame cached files from the cache ([#248](https://github.com/Tuntii/viltrum/issues/248)) ([c012583](https://github.com/Tuntii/viltrum/commit/c0125839e379e4483a34ebc80daed80b8f22673e))
+
 ## [2.16.0](https://github.com/Tuntii/viltrum/compare/v2.15.6...v2.16.0) (2026-12-21)
 
 ### Features

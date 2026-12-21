@@ -120,11 +120,11 @@ jobs:
         run: VILTRUM_IO_URING=0 v test engine/serve_linux_test.v
 
       # a test cannot load the tls module itself: without it every kTLS test skips
-      - name: TLS (mbedtls, kTLS) and QUIC's handshake (hs13) and AES-GCM, built with gcc
+      - name: TLS (mbedtls, kTLS, own stack) and QUIC's handshake (hs13) and AES-GCM, built with gcc
         run: |
           sudo modprobe tls
           uname -r
-          v -cc gcc test engine/aesgcm_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
+          v -cc gcc test engine/aesgcm_linux_test.v engine/tls13_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
 
       - name: Encoders built with gcc (the CRC carry-less multiply path; tcc skips it)
         run: v -cc gcc test http1/deflate_test.v jsonenc/

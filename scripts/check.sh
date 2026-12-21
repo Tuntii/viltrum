@@ -40,7 +40,7 @@ all)
 	if [ "$(uname -s)" = Linux ]; then
 		bash scripts/gcpin_check.sh
 		if command -v gcc >/dev/null 2>&1; then
-			v -cc gcc test engine/aesgcm_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
+			v -cc gcc test engine/aesgcm_linux_test.v engine/tls13_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
 			v -cc gcc test http1/deflate_test.v jsonenc/
 		fi
 	else

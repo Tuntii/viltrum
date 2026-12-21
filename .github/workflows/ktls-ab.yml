@@ -54,6 +54,11 @@ jobs:
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           sudo apt-get -qy install nghttp2-client >/dev/null 2>&1; h2load --version | head -1
+          chmod +x new/.github/ktls-h2len.sh new/.github/ktls-h2.sh
+          for v in old new; do new/.github/ktls-h2len.sh $v /tmp/srv-$v; done
+          sudo ip link set lo mtu 65536
+          for v in old new; do new/.github/ktls-h2len.sh $v /tmp/srv-$v; new/.github/ktls-h2.sh $v /tmp/srv-$v; done
+          exit 0
           chmod +x new/.github/ktls-h2.sh
           new/.github/ktls-h2.sh old /tmp/srv-old
           new/.github/ktls-h2.sh new /tmp/srv-new

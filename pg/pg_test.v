@@ -46,6 +46,27 @@ fn test_bind_execute_sync() {
 	assert b == want
 }
 
+// One-digit names, counts and lengths are written as one block, longer ones digit by digit.
+fn test_short_and_long_numbers() {
+	mut x := http1.Ctx.new()
+	x.begin([]u8{})
+	mut b := []u8{}
+	pg_put_query(mut b, &x, 0)
+	mut want := [u8(`B`), 0, 0, 0, 14, 0, `v`, `0`, 0, 0, 0, 0, 0, 0, 0]
+	want << [u8(`E`), 0, 0, 0, 9, 0, 0, 0, 0, 0, `S`, 0, 0, 0, 4]
+	assert b == want
+
+	x.bind_str('SET')
+	x.bind_str('0123456789')
+	x.bind_null()
+	b.clear()
+	rd_put_cmd(mut b, &x)
+	assert b.bytestr() == '*3\r\n\$3\r\nSET\r\n\$10\r\n0123456789\r\n\$0\r\n\r\n'
+	b.clear()
+	rd_put_len(mut b, `:`, -7)
+	assert b.bytestr() == ':-7\r\n'
+}
+
 fn test_startup_message() {
 	spec := new_postgres('postgres://bench:pw@127.0.0.1:5433/hello', Options{}) or { panic(err) }
 	assert spec.user == 'bench' && spec.password == 'pw' && spec.database == 'hello'

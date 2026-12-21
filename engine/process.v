@@ -625,9 +625,14 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.pending.close = x.close_after
 		// park_names gave a park's ticket this same serial
 		c.pending.serial = next_serial(c.pending.serial)
+		c.pending.token = x.defer_token
+		if x.parking && x.defer_ms < 0 {
+			c.pending.due = 0 // no timer: only the driver answers it, and no clock is read
+			c.wbuf = x.out
+			return
+		}
 		c.pending.due = time.sys_mono_now() +
 			u64(if x.defer_ms > 0 { x.defer_ms } else { 0 }) * 1_000_000
-		c.pending.token = x.defer_token
 		if x.defer_token != 0 && !isnil(w.hub) {
 			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
 				c.pending.due = time.sys_mono_now() // wake already arrived
@@ -640,9 +645,6 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 				fd:  c.fd
 				gen: c.gen
 			})
-			return
-		}
-		if x.parking && x.defer_ms < 0 {
 			return
 		}
 		w.timers.push_serial(c.pending.due, c.fd, c.gen, 0, c.pending.serial)

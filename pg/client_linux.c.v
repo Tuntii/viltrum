@@ -7,7 +7,8 @@ import viltrum.http1
 // The client's sockets, and the driver.Driver methods the worker calls: connections
 // sit in the worker's epoll set beside its own (DriverIo.watch). Results come back in
 // the order the queries went out; each one resumes the request that waits for it, with
-// a view of the read buffer that stays put until tick, after every callback of the turn.
+// a view of the read buffer. The buffer stays put until the connection is read again, or
+// until tick: both come after every callback of the turn.
 
 fn new_client(spec &Spec, mut io driver.DriverIo) !driver.Driver {
 	cl := &Client{
@@ -174,6 +175,9 @@ fn (mut cl Client) send(mut peer Peer) {
 }
 
 fn (mut cl Client) read(mut peer Peer) {
+	// what the last read answered was used in its own turn. Doing this here and not in a
+	// tick of its own saves the loop a second tick per round trip.
+	cl.tail(mut peer)
 	limit := cl.spec.opts.max_result + 64 * 1024
 	mut eof := false
 	for {
@@ -323,16 +327,16 @@ fn (mut cl Client) internal(mut peer Peer, start int, end int, err http1.QueryEr
 	return true
 }
 
-// read_done ends a read: a result past max_result before it is whole fails its query,
-// and tick moves what was read to the start of rbuf once the turn's callbacks have
-// read their results in place.
+// read_done ends a read: a result past max_result before it is whole fails its query.
+// The results stay in rbuf for the turn's callbacks; the next read drops them, or this
+// turn's tick when they grew it, so that an idle connection does not hold a large block.
 fn (mut cl Client) read_done(mut peer Peer) {
 	// the oldest query's result so far, unanswered, past what it may take
 	if peer.fd >= 0 && peer.state == .open && peer.rbuf.len - peer.qstart > cl.spec.opts.max_result {
 		cl.lost_front(mut peer, .too_big, .closed)
 		return
 	}
-	if peer.fd >= 0 && peer.qstart > 0 {
+	if peer.fd >= 0 && peer.qstart > 0 && peer.rbuf.cap > shrink_rbuf_above {
 		cl.flag(mut peer)
 	}
 }

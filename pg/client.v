@@ -39,8 +39,8 @@ struct Queued {
 }
 
 // Reply is a result a callback reads (Client.queried): a view of a connection's read
-// buffer, or how the query failed. The table lives for one turn of the loop: tick
-// empties it, after every callback of the turn has run.
+// buffer, or how the query failed. A callback reads it in the turn that filled it; the
+// next tick (the next query sent, or the check once a second) empties the table.
 struct Reply {
 	buf []u8
 	err http1.QueryError
@@ -145,8 +145,7 @@ pub fn (cl &Client) queried(val u64) http1.Queried {
 	return if cl.spec.redis { http1.replied_from(r.buf) } else { http1.queried_from(r.buf) }
 }
 
-// answer resumes t with a result: a view of a connection's buffer, or an error. tick
-// empties the table: the read that found a result flags its connection, fail asks.
+// answer resumes t with a result: a view of a connection's buffer, or an error.
 fn (mut cl Client) answer(t driver.Ticket, buf []u8, err http1.QueryError) {
 	cl.replies << Reply{
 		buf: buf
@@ -157,9 +156,7 @@ fn (mut cl Client) answer(t driver.Ticket, buf []u8, err http1.QueryError) {
 
 fn (mut cl Client) fail(t driver.Ticket, err http1.QueryError) {
 	if t.fd >= 0 {
-		if cl.replies.len == 0 {
-			cl.io.wake_at(0)
-		}
+		cl.io.wake_at(0) // no connection may be left to ask for the tick that empties the table
 		cl.answer(t, []u8{}, err)
 	}
 }

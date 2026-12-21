@@ -101,8 +101,9 @@ mut:
 	drivers          []driver.Driver
 	driver_ios       []driver.DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
 	driver_deadlines []i64             // parallel to drivers, max_i64 when no deadline
-	driver_by_fd     []int             // indexed by fd, -1 when not a driver fd
-	driver_watched   []bool            // indexed by fd, ADD vs MOD for epoll
+	driver_due       i64 = max_i64 // no later than the earliest of driver_deadlines: 0 is a tick this turn
+	driver_by_fd     []int  // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
 	driver_resumes   []driver.DriverResume
 	drivers_closed   bool
 }
@@ -161,6 +162,7 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 		}) // cold: once per driver and worker
 		l.driver_ios << io
 		l.driver_deadlines << 0 // first, so the factory may call io.wake_at
+		l.driver_due = 0
 		d := factory(mut io) or {
 			eprintln('[viltrum] worker ${index}: driver failed: ${err.msg()}') // cold: startup failure
 			ok = false
@@ -276,7 +278,11 @@ fn (mut l Loop) run() {
 		}
 		l.fire()
 		l.fire_driver_resumes()
-		l.fire_driver_ticks()
+		// a deadline that passed while events came in is seen by the next wait_ns, which then
+		// does not wait: the turns between need not read the clock for it
+		if l.driver_due == 0 || (l.driver_due != max_i64 && (wait <= 0 || n == 0)) {
+			l.fire_driver_ticks()
+		}
 		if !isnil(l.quic) {
 			mut q := l.quic
 			if q.due() {
@@ -350,12 +356,9 @@ fn (l &Loop) wait_ns() i64 {
 	if !isnil(l.quic) && u64(l.quic.next_ns) < due {
 		due = u64(l.quic.next_ns)
 	}
-	for d in l.driver_deadlines {
-		if d != max_i64 && u64(d) < due {
-			due = u64(d)
-		}
+	if u64(l.driver_due) < due {
+		due = u64(l.driver_due)
 	}
-
 	if due == u64(max_i64) {
 		return max_wait_ns
 	}
@@ -372,7 +375,11 @@ pub fn (mut io DriverIo) wake_at(ns u64) {
 		// Driver.close at shutdown: no tick follows, and the table is gone
 		return
 	}
-	l.driver_deadlines[io.idx] = i64(ns)
+	due := if ns > u64(max_i64) { max_i64 } else { i64(ns) }
+	l.driver_deadlines[io.idx] = due
+	if due < l.driver_due {
+		l.driver_due = due
+	}
 }
 
 pub fn (mut io DriverIo) resume(t driver.Ticket, val u64) {
@@ -432,15 +439,17 @@ pub fn (mut io DriverIo) unwatch(fd int) {
 }
 
 fn (mut l Loop) fire_driver_ticks() {
-	if l.drivers.len == 0 {
-		return
-	}
 	now := time.sys_mono_now()
+	l.driver_due = max_i64
 	for i, mut d in l.drivers {
 		if l.driver_deadlines[i] != max_i64 && u64(l.driver_deadlines[i]) <= u64(now) {
 			l.driver_deadlines[i] = max_i64 // driver re-arms in tick if it still needs one
 			mut io := l.driver_ios[i]
 			d.tick(mut io, now)
+		}
+		// after the tick: it may have armed the next one
+		if l.driver_deadlines[i] < l.driver_due {
+			l.driver_due = l.driver_deadlines[i]
 		}
 	}
 }

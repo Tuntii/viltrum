@@ -55,6 +55,13 @@ jobs:
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           sudo apt-get -qy install nghttp2-client >/dev/null 2>&1; h2load --version | head -1
           chmod +x new/.github/ktls-h2.sh
+          new/.github/ktls-h2.sh old /tmp/srv-old
+          new/.github/ktls-h2.sh new /tmp/srv-new
+          new/.github/ktls-h2.sh kx1 /tmp/srv-new VILTRUM_KX=1
+          new/.github/ktls-h2.sh kx3cork /tmp/srv-new VILTRUM_KX=3
+          new/.github/ktls-h2.sh sndbuf4m /tmp/srv-new VILTRUM_SNDBUF=4194304
+          exit 0
+          chmod +x new/.github/ktls-h2.sh
           for v in old new; do new/.github/ktls-h2.sh $v /tmp/srv-$v; done
           exit 0
           chmod +x new/.github/ktls-h2p.sh

@@ -5,6 +5,7 @@
 #define VILTRUM_TLS_LINUX_H
 
 #include <errno.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -391,6 +392,13 @@ static int viltrum_ktls_install(int fd, mbedtls_ssl_context *ssl, viltrum_tls_se
 		return keys;
 	}
 	s->suite = suite;
+	{
+		const char *sb = getenv("VILTRUM_SNDBUF"); // exp
+		if (sb) {
+			int v = atoi(sb);
+			setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &v, sizeof v);
+		}
+	}
 #ifdef TLS_RX_EXPECT_NO_PAD
 	// clients do not pad: let the kernel decrypt straight into our buffer
 	int one = 1;
@@ -496,7 +504,27 @@ static void viltrum_ktls_close_notify(int fd) {
 // records go with MSG_MORE and the last one without, which pushes them all; a write cut
 // short by a full socket is taken up again from where it stopped, and its last send
 // still closes the record.
+static int viltrum_kx_mode = -1; // exp: VILTRUM_KX
+static int viltrum_kx(void) {
+	if (viltrum_kx_mode < 0) {
+		const char *e = getenv("VILTRUM_KX");
+		viltrum_kx_mode = e ? atoi(e) : 0;
+	}
+	return viltrum_kx_mode;
+}
 static int viltrum_ktls_send(int fd, const unsigned char *buf, size_t n) {
+	int kx = viltrum_kx();
+	if (kx == 1) { // one send, no MSG_MORE split
+		ssize_t r = send(fd, buf, n, MSG_NOSIGNAL);
+		return r >= 0 ? (int)r : (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? -1 : -2;
+	}
+	if (kx == 3) { // TCP_CORK around the batch
+		int one = 1, zero = 0;
+		setsockopt(fd, IPPROTO_TCP, TCP_CORK, &one, sizeof one);
+		ssize_t r = send(fd, buf, n, MSG_NOSIGNAL);
+		setsockopt(fd, IPPROTO_TCP, TCP_CORK, &zero, sizeof zero);
+		return r >= 0 ? (int)r : (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? -1 : -2;
+	}
 	size_t head = n > 16384 ? (n - 1) / 16384 * 16384 : 0;
 	size_t done = 0;
 	if (head > 0) {

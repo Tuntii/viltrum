@@ -53,7 +53,7 @@ jobs:
           chmod +x new/.github/ktls-8g.sh
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          for w in 2 16 64; do
-            echo "=== VILTRUM_WORKERS=$w"
-            for v in old new; do new/.github/ktls-8g.sh $v /tmp/srv-$v 4000 VILTRUM_WORKERS=$w; done
-          done
+          chmod +x new/.github/ktls-hs.sh
+          for v in old new; do new/.github/ktls-hs.sh $v /tmp/srv-$v 512; done
+          openssl s_client -connect 127.0.0.1:8081 -brief </dev/null 2>&1 | head -5 &
+          /tmp/srv-new >/dev/null 2>&1 & sleep 2; openssl s_client -connect 127.0.0.1:8081 -brief </dev/null 2>&1 | head -6; kill %2 2>/dev/null; wait 2>/dev/null

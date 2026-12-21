@@ -47,10 +47,11 @@ jobs:
         run: |
           ulimit -n 65536
           chmod +x new/.github/ktls-ab.sh
-          sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
-          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          chmod +x new/.github/ktls-prof.sh
-          for p in json static big; do
-            new/.github/ktls-prof.sh old $p /tmp/srv-old
-            new/.github/ktls-prof.sh new $p /tmp/srv-new
+          curl -fsSL -o /tmp/zrk.tgz https://github.com/zoxy-io/zrk/releases/download/v2.3.0/zrk-2.3.0-x86_64-linux.tar.gz
+          tar xzf /tmp/zrk.tgz -C /tmp && chmod +x /tmp/zrk && /tmp/zrk --version || true
+          python3 -c "n=10240; u=b'echo-body:'; open('/tmp/body.bin','wb').write((u*(n//len(u)+1))[:n])"
+          chmod +x new/.github/ktls-8g.sh
+          for r in 8000 16000; do
+            for v in old new rbuf; do new/.github/ktls-8g.sh $v /tmp/srv-$v $r; done
+            new/.github/ktls-8g.sh mbed /tmp/srv-new $r VILTRUM_NO_KTLS=1
           done

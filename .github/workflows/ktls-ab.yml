@@ -53,6 +53,10 @@ jobs:
           chmod +x new/.github/ktls-8g.sh
           sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x new/.github/ktls-lat.sh
+          for v in old new; do new/.github/ktls-lat.sh $v /tmp/srv-$v 1 50; done
+          for v in old new; do new/.github/ktls-lat.sh $v /tmp/srv-$v 64 2000; done
+          exit 0
           chmod +x new/.github/ktls-ss.sh
           head -30 /proc/cpuinfo | grep -E "model name|flags" | cut -c1-200
           for r in 500 2000 8000; do

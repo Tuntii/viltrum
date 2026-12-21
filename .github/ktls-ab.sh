@@ -1,8 +1,8 @@
 #!/bin/bash
-# ktls-ab.sh <name> <server> <profile> [env...]: server on CPUs 0-1, wrk on 2-3 over loopback
+# ktls-ab.sh <name> <profile> <server> [env...]: server on CPUs 0-1, wrk on 2-3 over loopback
 # (MTU 1500 as on the arena); prints rps and server CPU microseconds per request.
 set -e
-name=$1; bin=$2; prof=$3; shift 3
+name=$1; prof=$2; bin=$3; shift 3
 case $prof in
 json) script=/ha/requests/json-tls-rotate.lua; conns=512 ;;
 static) script=/ha/requests/static-rotate.lua; conns=256 ;;

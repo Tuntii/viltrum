@@ -47,9 +47,10 @@ jobs:
         run: |
           ulimit -n 65536
           chmod +x new/.github/ktls-ab.sh
+          sudo apt-get -qy install linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || sudo apt-get -qy install linux-tools-aws >/dev/null
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x new/.github/ktls-prof.sh
           for p in json static big; do
-            new/.github/ktls-ab.sh old $p /tmp/srv-old
-            new/.github/ktls-ab.sh new $p /tmp/srv-new
-            new/.github/ktls-ab.sh rbuf $p /tmp/srv-rbuf
-            new/.github/ktls-ab.sh mbed $p /tmp/srv-new VILTRUM_NO_KTLS=1
+            new/.github/ktls-prof.sh old $p /tmp/srv-old
+            new/.github/ktls-prof.sh new $p /tmp/srv-new
           done

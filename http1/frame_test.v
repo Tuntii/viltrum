@@ -163,3 +163,51 @@ fn test_framing_allocates_nothing() {
 	}
 	assert allocated_bytes() - before == 0
 }
+
+// frame_fast_n is frame_fast with the refusal in a slot: the same length, -1 or the
+// same status and reason, and no allocation on success through either.
+fn test_frame_fast_n_matches_frame_fast() {
+	cases := [
+		'GET / HTTP/1.1\r\nHost: x\r\n\r\n',
+		'GET / HTTP/1.1\r\nHost: x\r\n',
+		'GET / HTTP/1.1',
+		'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab',
+		chunked_req,
+		'GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n',
+		'GET  / HTTP/1.1\r\n\r\n',
+		'GET / HTTP/2.0\r\n\r\n',
+		'GET / HTTP/1.1\nHost: x\r\n\r\n',
+		'GET / HTTP/1.1\r\n Host: x\r\n\r\n',
+		'GET / HTTP/1.1\r\nHost: a b\r\n\r\n',
+		'POST / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n',
+		'POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n',
+	]
+	for raw in cases {
+		b := raw.bytes()
+		mut f1 := Frame{}
+		mut h1 := Head{}
+		mut want := 'n=0'
+		if n := frame_fast(b, mut f1, mut h1, Limits{}) {
+			want = 'n=${n}'
+		} else {
+			want = '${err.code()} ${err.msg()}'
+		}
+		mut f2 := Frame{}
+		mut h2 := Head{}
+		mut rej := HttpError{}
+		n := frame_fast_n(b, mut f2, mut h2, Limits{}, mut rej)
+		got := if n == -2 { '${rej.status} ${rej.reason}' } else { 'n=${n}' }
+		assert got == want, raw
+	}
+	get := 'GET /plaintext HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n'.bytes()
+	mut rej := HttpError{}
+	before := allocated_bytes()
+	for _ in 0 .. 10000 {
+		mut f := Frame{}
+		mut h := Head{}
+		_ = frame_fast_n(get, mut f, mut h, Limits{}, mut rej)
+		f.reset()
+		_ = frame_fast(get, mut f, mut h, Limits{}) or { -2 }
+	}
+	assert allocated_bytes() - before == 0
+}

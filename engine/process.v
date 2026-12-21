@@ -177,6 +177,7 @@ pub mut:
 	ready     []&Peer
 	fails     []Fail
 	peer_free []&Peer
+	refused   http1.HttpError // why frame_fast_n refused the last request
 }
 
 pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
@@ -398,8 +399,9 @@ pub fn (mut w Worker) process(mut c Conn) {
 		}
 		msg := http1.view(c.rbuf, off, c.rbuf.len - off)
 		resumed := c.frame.head_end != 0
-		n := http1.frame_fast(msg, mut c.frame, mut w.ctx.head, w.opts.limits) or {
-			w.refuse(mut c, err)
+		n := http1.frame_fast_n(msg, mut c.frame, mut w.ctx.head, w.opts.limits, mut w.refused)
+		if n == -2 {
+			w.refuse(mut c, w.refused)
 			off = c.rbuf.len
 			break
 		}

@@ -61,6 +61,10 @@ fn h2_file(mut c http1.Ctx) {
 	c.file(h2_file_path, http1.FileOptions{})
 }
 
+fn h2_static(mut c http1.Ctx) {
+	c.static_file(os.temp_dir(), 'viltrum_h2_static_test.bin')
+}
+
 // h2_defer_cb defers again arg more times, then answers
 fn h2_defer_cb(mut c http1.Ctx, arg u64) {
 	if arg > 0 {
@@ -176,6 +180,7 @@ fn h2_router() &router.Router {
 	r.add(.post, '/bench.Svc/GetSum', [http1.Handler(h2_grpc_sum)]) or { panic(err) }
 	r.add(.get, '/headers', [http1.Handler(h2_headers_back)]) or { panic(err) }
 	r.add(.get, '/file', [http1.Handler(h2_file)]) or { panic(err) }
+	r.add(.get, '/static', [http1.Handler(h2_static)]) or { panic(err) }
 	r.add(.get, '/defer', [http1.Handler(h2_defer)]) or { panic(err) }
 	r.add(.get, '/status/:n', [http1.Handler(h2_status)]) or { panic(err) }
 	r.add(.get, '/sse', [http1.Handler(h2_sse)]) or { panic(err) }
@@ -932,6 +937,34 @@ fn test_file_answer_streams() {
 	got << r[1].body
 	assert r[1].ended && got == data
 	assert c.h2.open == 0 && c.h2.streams.all(it.file_fd < 0)
+}
+
+// A small static file goes out of the worker's file cache (Ctx.file_mem), also when
+// flow control holds part of it back, and a rewrite on disk is sent from then on.
+fn test_cached_file_answer() {
+	path := os.join_path(os.temp_dir(), 'viltrum_h2_static_test.bin')
+	defer {
+		os.rm(path) or {}
+	}
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [[u32(http2.settings_initial_window_size), 1000]])
+	mut cl := Client{}
+	for id in [u32(1), 3, 5] {
+		data := []u8{len: 5000, init: u8(index * (if id < 5 { 11 } else { 7 }))}
+		if id != 3 {
+			time.sleep(20 * time.millisecond) // past the filesystem's timestamp granularity
+			os.write_file_array(path, data) or { panic(err) }
+		}
+		feed(mut w, mut c, cl.get(id, '/static'))
+		mut r := cl.responses(parse(take(mut w, mut c)))
+		assert r[id].status == '200' && r[id].body.len == 1000 && !r[id].ended
+		mut got := r[id].body.clone()
+		feed(mut w, mut c, window_update(id, 200000))
+		r = cl.responses(parse(take(mut w, mut c)))
+		got << r[id].body
+		assert r[id].ended && got == data, 'stream ${id}'
+	}
+	assert c.h2.open == 0 && c.h2.sending == 0
 }
 
 fn test_continuation() {

@@ -61,6 +61,10 @@ such a route carries `Vary: Accept-Encoding` so caches keep the forms apart. Cop
 files themselves (see below): replace one and the next answer has the new bytes. Making them is up to
 you (`brotli -k`, `gzip -k` at build time); viltrum never compresses a file.
 
+The copy is looked for before the file, and when one is served the file itself is not stat'ed (one `stat` per
+request instead of two). As with `gzip_static`, a copy left behind after its file was deleted is still served to
+clients that accept its coding; the others get 404.
+
 ```v
 app.static_files('/assets', './public', precompressed: true, max_age: 86400)
 ```

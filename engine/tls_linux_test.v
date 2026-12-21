@@ -802,6 +802,46 @@ fn test_tls13_records_with_openssl() {
 	}
 }
 
+// With own_stack, hs13 shakes hands and tls13 does the records: the kernel has none of
+// them. Bodies past one record and every suite still answer; ChaCha20 and TLS 1.2 go to
+// mbedtls.
+fn test_own_stack() {
+	mut o := tls_opts(tls_testdata, 'a')
+	o = TlsOptions{
+		...o
+		own_stack: true
+	}
+	addrs, mut stop := start_tls([o], Options{})
+	defer {
+		stop.request()
+	}
+	mut s := tls_dial(addrs[0])
+	assert s.negotiated_alpn() == 'http/1.1'
+	mut r := TlsReader{}
+	for size in [0, 1, 10240, 102400] {
+		body := 'o'.repeat(size)
+		s.write_string('POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: ${size}\r\n\r\n${body}') or {
+			panic(err)
+		}
+		st, got := r.response(mut s) or { panic(err) }
+		assert st == 200 && got == body, 'content-length ${size}'
+	}
+	if hs13_supported && aesgcm_supported {
+		assert !ktls_on(addrs[0])
+	}
+	s.close() or {}
+	if !have_openssl() {
+		eprintln('skipped the openssl part: needs openssl')
+		return
+	}
+	for args in ['-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256',
+		'-tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384',
+		'-tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256', '-tls1_2'] {
+		out := openssl_session(addrs[0], '${args} -quiet -ign_eof', '${echo_last}; sleep 0.4')
+		assert out.ends_with('hello\n'), '${args}: ${out}'
+	}
+}
+
 // Past tls13_rekey_at records a kTLS session sends its own KeyUpdate before the next
 // byte it sends, and goes on under the new key (Linux 6.14 and later). Tests lower the
 // limit with VILTRUM_TEST_REKEY_AT: here each response crosses it, a file (sendfile)

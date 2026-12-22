@@ -1,6 +1,6 @@
 module engine
 
-const fd_table_min = 16
+const fd_table_min = 16 // slots, a power of two
 
 // FdTable maps the fds of the connections one worker has open to their Conns. fd numbers
 // are shared by the whole process, so an array indexed by fd grows in every worker to the
@@ -11,10 +11,10 @@ const fd_table_min = 16
 // pooled Conns it points to do not either.
 struct FdTable {
 mut:
-	keys  []int   // the fd in each slot, -1 when the slot is empty
-	vals  []&Conn // its connection
-	n     int     // fds in the table
-	shift u32     // 32 - log2(keys.len): the hash's top bits pick the slot
+	keys  []int   = []int{len: fd_table_min, init: -1}               // the fd in each slot, -1 when the slot is empty
+	vals  []&Conn = []&Conn{len: fd_table_min, init: unsafe { nil }} // its connection, or nil
+	n     int // fds in the table
+	shift u32 = 28 // 32 - log2(keys.len): the hash's top bits pick the slot
 }
 
 // slot is where the probe for fd starts. Fibonacci hashing: a worker's fds are any
@@ -27,18 +27,12 @@ fn (t &FdTable) slot(fd int) int {
 // get is the connection on fd, or nil.
 @[direct_array_access; inline]
 fn (t &FdTable) get(fd int) &Conn {
-	if t.n == 0 || fd < 0 {
-		return unsafe { nil }
-	}
 	mask := t.keys.len - 1
 	mut i := t.slot(fd)
-	for t.keys[i] != fd {
-		if t.keys[i] < 0 {
-			return unsafe { nil }
-		}
+	for t.keys[i] != fd && t.keys[i] >= 0 {
 		i = (i + 1) & mask
 	}
-	return t.vals[i]
+	return t.vals[i] // nil in an empty slot, where the probe for an unknown fd, or -1, ends
 }
 
 // set puts c on fd, which is not in the table.
@@ -92,14 +86,11 @@ fn (mut t FdTable) delete(fd int) {
 fn (mut t FdTable) grow() {
 	keys := t.keys
 	vals := t.vals
-	size := if keys.len == 0 { fd_table_min } else { keys.len * 2 }
+	size := keys.len * 2
 	t.keys = []int{len: size, init: -1}
 	t.vals = []&Conn{len: size, init: unsafe { nil }}
 	t.n = 0
-	t.shift = 32
-	for x := size; x > 1; x >>= 1 {
-		t.shift--
-	}
+	t.shift--
 	for i, fd in keys {
 		if fd >= 0 {
 			t.set(fd, vals[i])

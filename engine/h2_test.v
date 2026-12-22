@@ -952,8 +952,8 @@ fn test_cached_file_answer() {
 	for id in [u32(1), 3, 5] {
 		data := []u8{len: 5000, init: u8(index * (if id < 5 { 11 } else { 7 }))}
 		if id != 3 {
-			time.sleep(20 * time.millisecond) // past the filesystem's timestamp granularity
 			os.write_file_array(path, data) or { panic(err) }
+			time.sleep(30 * time.millisecond) // until a copy of it may be kept
 		}
 		feed(mut w, mut c, cl.get(id, '/static'))
 		mut r := cl.responses(parse(take(mut w, mut c)))
@@ -977,6 +977,7 @@ fn test_large_cached_file_answer() {
 	first := []u8{len: 150000, init: u8(index * 11)}
 	second := []u8{len: 150000, init: u8(index * 7)}
 	os.write_file_array(path, first) or { panic(err) }
+	time.sleep(30 * time.millisecond) // until a copy of it may be kept
 	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
 	mut c := open(mut w, [])
 	mut cl := Client{}
@@ -988,8 +989,8 @@ fn test_large_cached_file_answer() {
 	$if !windows {
 		assert c.h2.files == 0
 	}
-	time.sleep(20 * time.millisecond) // past the filesystem's timestamp granularity
 	os.write_file_array(path, second) or { panic(err) }
+	time.sleep(30 * time.millisecond)
 	mut b := cl.get(3, '/static')
 	b << window_update(3, 1 << 20)
 	feed(mut w, mut c, b)
@@ -1002,6 +1003,52 @@ fn test_large_cached_file_answer() {
 		got << r[1].body
 		assert r[1].ended && got == first
 		assert c.h2.open == 0 && c.h2.sending == 0
+	}
+}
+
+// A range of a large cached file goes out from where it starts. A stream reset while the
+// file is going out, or whose connection closes, sends nothing more and lets go of the copy.
+fn test_large_cached_file_range_reset_and_close() {
+	path := os.join_path(os.temp_dir(), 'viltrum_h2_static_test.bin')
+	defer {
+		os.rm(path) or {}
+	}
+	data := []u8{len: 150000, init: u8(index * 13)}
+	os.write_file_array(path, data) or { panic(err) }
+	time.sleep(30 * time.millisecond) // until a copy of it may be kept
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	mut b := window_update(0, 1 << 20)
+	b << frame(http2.frame_headers, http2.flag_end_headers | http2.flag_end_stream, 1, cl.block([
+		':method: GET',
+		':scheme: http',
+		':path: /static',
+		':authority: x',
+		'range: bytes=1000-140999',
+	]))
+	b << window_update(1, 1 << 20)
+	feed(mut w, mut c, b)
+	mut r := cl.responses(parse(take(mut w, mut c)))
+	assert r[1].status == '206' && r[1].headers['content-range'] == 'bytes 1000-140999/150000'
+	assert r[1].ended && r[1].body == data[1000..141000]
+	for id in [u32(3), 5] {
+		feed(mut w, mut c, cl.get(id, '/static'))
+		r = cl.responses(parse(take(mut w, mut c)))
+		assert r[id].body == data[..65535] && !r[id].ended && c.h2.sending == 1
+		$if !windows {
+			assert c.h2.streams.any(!isnil(it.file_mem))
+		}
+		if id == 3 {
+			feed(mut w, mut c, rst(id))
+			feed(mut w, mut c, window_update(0, 1 << 20))
+			assert cl.responses(parse(take(mut w, mut c))).len == 0
+		} else {
+			w.h2_end_streams(mut c) // as Loop.close does
+			c.h2.close_streams()
+		}
+		assert c.h2.open == 0 && c.h2.sending == 0 && c.h2.held == 0 && c.h2.files == 0
+		assert c.h2.streams.all(isnil(it.file_mem) && it.file_fd < 0)
 	}
 }
 

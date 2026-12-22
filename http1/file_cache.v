@@ -1,5 +1,7 @@
 module http1
 
+import time
+
 // The static file cache: static_file_at keeps the files it serves inline (up to
 // file_inline_max), and over HTTP/2 those up to file_cache_big, in memory, one copy per
 // worker, so no lock is taken. Each request still stats the file, and a copy is used
@@ -17,6 +19,11 @@ pub const file_cache_max = 4 * 1024 * 1024
 // the file again, a frame at a time, for every response. Files past file_inline_max may
 // take half of file_cache_max, so that they do not keep the small ones out.
 pub const file_cache_big = 256 * 1024
+
+// file_settle_ns is how long a file must have been left alone before a copy is kept: two
+// writes within one tick of the filesystem's clock (up to 10 ms) leave the same times, so
+// a copy read between them would pass for the finished file until it changed again.
+const file_settle_ns = i64(20_000_000)
 
 struct CachedFile {
 mut:
@@ -48,7 +55,7 @@ fn (mut c Context) load_pbuf(info &C.viltrum_file_info) (int, int) {
 		C.viltrum_file_close(fd) // no longer a regular file since the stat
 		return -1, -1
 	}
-	if fd < 0 || info.ino < 0 || info.size > most {
+	if fd < 0 || info.ino < 0 || info.size > most || !settled(info, time.utc().unix_nano()) {
 		return fd, -1
 	}
 	s := c.cache_fd(fd, info, slot)
@@ -81,6 +88,12 @@ fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 	C.viltrum_file_close(fd)
 	e.info = *info
 	return s
+}
+
+// settled reports whether info's file last changed long enough before now for a copy of it
+// to be kept. By its ctime, which every write moves and no program can set back.
+fn settled(info &C.viltrum_file_info, now i64) bool {
+	return now - (info.ctime * 1_000_000_000 + info.ctime_ns) >= file_settle_ns
 }
 
 // same_file reports whether a and b describe the same bytes on disk.

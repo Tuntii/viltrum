@@ -1,6 +1,7 @@
 module engine
 
 import os
+import time
 import viltrum.http1
 import viltrum.router
 
@@ -316,6 +317,7 @@ fn test_file_answers_allocate_nothing() {
 	os.write_file(os.join_path(dir, 'big.bin'), 'y'.repeat(http1.file_inline_max + 1)) or {
 		panic(err)
 	}
+	time.sleep(30 * time.millisecond) // so that copies are kept from the first request on
 	mut r := &router.Router{}
 	r.add(.get, '/s/*filepath', [
 		http1.Handler(fn [dir] (mut c http1.Ctx) {

@@ -1439,7 +1439,7 @@ fn (mut l Loop) close(mut c Conn) {
 
 fn (mut l Loop) sweep() {
 	if l.pin.own.len > 0 && l.pin.moves(C.viltrum_thread_cpu_ns(), i64(time.sys_mono_now())) {
-		set_affinity(if l.pin.on { l.pin.own } else { l.pin.all })
+		l.pin.follow()
 	}
 	if l.gc_watch {
 		l.gc_no = gc_pace(l.gc_no)

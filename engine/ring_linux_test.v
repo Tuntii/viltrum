@@ -10,11 +10,11 @@ fn test_ring_batch_on_both_sides_of_the_threshold() {
 	defer {
 		C.viltrum_ring_free(ring)
 	}
+	if isnil(ring) {
+		eprintln('no io_uring here, so no worker calls viltrum_ring_batch: skipped')
+		return
+	}
 	for n in [1, 2, 3, 40] {
-		if isnil(ring) && n > 2 {
-			eprintln('no io_uring here: the ring half of the test is skipped')
-			break
-		}
 		mut q := []C.viltrum_send{len: n}
 		mut slab := []u8{}
 		mut fds := [][2]i32{}

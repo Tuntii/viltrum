@@ -189,6 +189,17 @@ fn pin_cpu(cpu int) Pin {
 	}
 }
 
+// follow puts the calling thread where p.on says. A thread whose mask is no longer the one
+// p gave it was moved from outside (taskset -p): it stays there, and p lets go for good.
+fn (mut p Pin) follow() {
+	last := if p.on { p.all } else { p.own }
+	if affinity() != last {
+		p.own = []u64{} // cold: once in a worker's life
+		return
+	}
+	set_affinity(if p.on { p.own } else { p.all })
+}
+
 // env_int reads a numeric VILTRUM_* knob, def when unset or not a number.
 fn env_int(name string, def int) int {
 	s := os.getenv_opt(name) or { return def }

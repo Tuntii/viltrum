@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.17.0](https://github.com/Tuntii/viltrum/compare/v2.16.4...v2.17.0) (2026-12-22)
+
+### Features
+
+* **client:** https:// upstreams for c.fetch, certificates always checked ([#255](https://github.com/Tuntii/viltrum/issues/255)) ([c2578c7](https://github.com/Tuntii/viltrum/commit/c2578c7c433fecb477fa637b8bfc5e0462f4ca17))
+
 ## [2.16.4](https://github.com/Tuntii/viltrum/compare/v2.16.3...v2.16.4) (2026-12-22)
 
 ### Performance Improvements

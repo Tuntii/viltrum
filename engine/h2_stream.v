@@ -53,6 +53,7 @@ fn (mut w Worker) h2_st_lend(mut c Conn, i int) &http1.Stream {
 		}
 		slot.out_off = 0
 	}
+	w.ctx.stat_turn++ // the callback may change a file
 	mut s := &w.st
 	s.out = slot.out
 	s.data = slot.st_data

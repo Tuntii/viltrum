@@ -1045,10 +1045,6 @@ fn (mut w Worker) h2_serve(mut c Conn, id u32, body []u8, send_win i64, memo boo
 	x.set_body(body)
 	w.h2_park_names(mut c, id)
 	idx := w.run_chain(mut x)
-	if !x.stat_share {
-		x.stat_turn++ // any other handler may have changed a file
-	}
-	x.stat_share = false
 	w.requests++
 	c.h2.flood = 0
 	c.h2.served++

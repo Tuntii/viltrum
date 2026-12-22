@@ -422,6 +422,7 @@ pub fn (mut c Context) begin_resumed(method Method, minor int, keep_alive bool) 
 	c.head.path = Span{}
 	c.head.query = Span{}
 	c.head.nfields = 0
+	c.stat_turn++ // the callback may change a file, as a handler may
 	c.begin(view(c.buf, 0, 0))
 }
 

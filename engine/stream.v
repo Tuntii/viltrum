@@ -36,6 +36,7 @@ fn (mut w Worker) st_open(mut c Conn) {
 
 // st_lend points the worker's Stream at c for one callback.
 fn (mut w Worker) st_lend(mut c Conn) &http1.Stream {
+	w.ctx.stat_turn++ // the callback may change a file
 	mut s := &w.st
 	s.out = c.wbuf
 	s.data = c.st_data

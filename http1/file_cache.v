@@ -2,7 +2,8 @@ module http1
 
 // The static file cache: static_file_at keeps the files it serves inline (up to
 // file_inline_max) in memory, one copy per worker, so no lock is taken. Each request
-// still stats the file, and a copy is used only while stat says what it said when
+// is checked by a stat made after it arrived, its own or a shared one (share_stats),
+// and a copy is used only while stat says what it said when
 // the copy was read (size, mtime, inode, ctime): a file rewritten or replaced on disk
 // is read again by the next request that asks for it. A hit costs one stat instead
 // of open, fstat, read and close.

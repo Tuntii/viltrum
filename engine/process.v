@@ -504,6 +504,10 @@ fn (mut w Worker) run_chain(mut x http1.Ctx) int {
 	if x.chain.len > 0 {
 		x.chain[0](mut x)
 	}
+	if !x.stat_share {
+		x.stat_turn++ // any handler but static_files may have changed a file
+	}
+	x.stat_share = false
 	return idx
 }
 

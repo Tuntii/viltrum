@@ -222,6 +222,7 @@ pub fn (mut w Worker) ws_end(mut c Conn) {
 
 // ws_lend points the worker's Ws at c for one callback.
 fn (mut w Worker) ws_lend(mut c Conn) &http1.Ws {
+	w.ctx.stat_turn++ // the callback may change a file
 	mut s := &w.ws
 	s.out = c.wbuf
 	s.data = c.ws_data

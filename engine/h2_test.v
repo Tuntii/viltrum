@@ -191,6 +191,8 @@ fn h2_router() &router.Router {
 	r.add(.get, '/dir/*f', [http1.Handler(h2_dir_file)]) or { panic(err) }
 	r.add(.get, '/built/*f', [http1.Handler(h2_dir_build), h2_dir_file]) or { panic(err) }
 	r.add(.get, '/build', [http1.Handler(h2_dir_build)]) or { panic(err) }
+	r.add(.get, '/later', [http1.Handler(h2_dir_later)]) or { panic(err) }
+	r.add(.get, '/ticking', [http1.Handler(h2_dir_ticking)]) or { panic(err) }
 	return r
 }
 
@@ -1784,10 +1786,35 @@ fn h2_dir_file(mut c http1.Ctx) {
 	c.static_file(h2_dir, c.param('f') or { '' }, precompressed: true)
 }
 
-// h2_dir_build, a handler or middleware, makes built.txt one byte longer.
-fn h2_dir_build(mut c http1.Ctx) {
+// h2_grow makes built.txt one byte longer: a handler or middleware (h2_dir_build), a
+// deferred response's callback (h2_dir_later) and a stream's (h2_dir_ticking) call it.
+fn h2_grow() {
 	path := os.join_path(h2_dir, 'built.txt')
 	os.write_file(path, (os.read_file(path) or { '' }) + 'b') or { panic(err) }
+}
+
+fn h2_dir_later(mut c http1.Ctx) {
+	c.after(1, fn (mut c http1.Ctx, _ u64) {
+		h2_grow()
+		c.text(200, 'ok')
+	}, 0)
+}
+
+const h2_ticking_h = &http1.StreamHandler{
+	on_open: fn (mut s http1.Stream, mut _ http1.Ctx) {
+		s.after(1, fn (mut s http1.Stream, _ u64) {
+			h2_grow()
+			s.end()
+		}, 0)
+	}
+}
+
+fn h2_dir_ticking(mut c http1.Ctx) {
+	c.stream(200, 'text/plain', h2_ticking_h)
+}
+
+fn h2_dir_build(mut c http1.Ctx) {
+	h2_grow()
 	c.next()
 	if !c.responded {
 		c.text(200, 'ok')
@@ -1956,6 +1983,61 @@ fn test_no_stat_is_shared_across_a_handler() {
 	feed(mut w, mut c, b)
 	r := cl.responses(parse(take(mut w, mut c)))
 	assert [u32(1), 5, 7, 9, 11].map(r[it].body.len) == [1, 2, 3, 4, 4]
+}
+
+// Nor across what runs while requests already read wait in rbuf: a deferred response's
+// callback, a stream's, or a handler of another connection of the worker.
+fn test_no_stat_is_shared_across_a_callback() {
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	for path in ['/later', '/ticking', '/build'] {
+		for other in [false, true] {
+			if path == '/build' && !other {
+				continue // it would run before the files are asked for
+			}
+			h2_dir_reset()
+			h2_put('built.txt', 'b'.repeat(20000))
+			h2_settle()
+			mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+			mut c := open(mut w, [])
+			mut c1 := new_conn() // speaks HTTP/1.1
+			mut cl := Client{}
+			feed(mut w, mut c, window_update(0, 1 << 20))
+			c1.rbuf << 'GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
+			if !other {
+				c.rbuf << cl.get(1, path)
+			} else if path != '/build' {
+				w.process(mut c1) // only its callback is still to come
+			}
+			for id in [u32(3), 5, 7, 9] {
+				c.rbuf << cl.get(id, '/dir/built.txt')
+			}
+			w.process(mut c)
+			mut out := take(mut w, mut c)
+			assert c.rbuf.len > 0, 'some of the read waits'
+			if path == '/build' {
+				w.process(mut c1)
+			}
+			for w.timers.a.len > 0 {
+				t := w.timers.pop()
+				if t.tick != 0 {
+					mut on := if other { c1 } else { c }
+					assert w.st_tick(mut on, t.stream, t.cb(), t.arg)
+				} else if other {
+					w.resume(mut c1)
+				} else {
+					assert w.h2_resume(mut c, t.stream)
+				}
+			}
+			out << feed_all(mut w, mut c, [])
+			r := cl.responses(parse(out))
+			assert r[3].body.len == 20000 && r[9].body.len == 20001, '${path}, other connection: ${other}'
+			turn := w.ctx.stat_turn
+			w.ws_lend(mut c1) // before every WebSocket callback
+			assert w.ctx.stat_turn > turn
+		}
+	}
 }
 
 // h2_dir_reader asks for v.txt in batches on two connections of its own worker until the

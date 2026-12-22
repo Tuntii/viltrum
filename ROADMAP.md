@@ -59,7 +59,7 @@ Success looks like:
 | Static files (`static_files`, `c.file`): validators, ranges, `sendfile` | done (Phase 4) |
 | Forms and uploads (`form_value`, `form_file`, `form_parts`) | done (Phase 4) |
 | Streaming responses and Server-Sent Events (`c.stream`, `c.sse`), HTTP/1.1 and HTTP/2 | done (Phase 7) |
-| HTTP client: `app.upstream`, `c.fetch`, cleartext HTTP/1.1 upstreams | done (Phase 9a); `https://` upstreams open (9b) |
+| HTTP client: `app.upstream`, `c.fetch`, HTTP/1.1 upstreams, `http://` and `https://` | done (Phase 9) |
 | HTTP/2 trailer fields (`c.set_trailer`), gRPC unary | done (2.0.0) |
 | Postgres client: `app.postgres`, `app.prepare`, `c.db_query`, pipelined on the workers ([design](docs/design/2.x-postgres.md)) | done (Phase 10a); TLS to the database open (10c) |
 | Protobuf messages as V structs, `c.grpc_read` / `c.grpc_reply` ([design](docs/design/2.x-grpc.md)) | done (2.1.0) |
@@ -183,7 +183,8 @@ Sharkbench.
       keep-alive connections pooled per worker with a bounded queue, timeouts, one retry of an idempotent
       request on a pooled connection found closed; from HTTP/1.1 and HTTP/2 requests. Zero-allocation gate on a
       warm pool ([docs/client.md](docs/client.md))
-- [ ] 9b: `https://` upstreams: mbedtls in client mode, SNI, certificates checked against the system CA bundle
+- [x] 9b: `https://` upstreams: mbedtls in client mode, SNI, certificates checked against the system CA bundle
+      or `UpstreamOptions.ca_file`
 
 ## Phase 10 — Database clients on the workers
 

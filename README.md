@@ -127,7 +127,7 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 | Forms | `c.form_value`, `c.form_file`, `c.form_parts`: urlencoded and multipart, parsed in place ([Forms](docs/forms.md)) |
 | Typed input | `c.read_json(mut v)`, `c.read_query`, `c.read_form`, `c.read_params`: fill a struct, or answer 400 naming the field that did not fit ([Typed input](docs/request-response.md#typed-input)) |
 | Deferred responses | `c.after(ms, cb, arg)`: answer later from a per-worker timer without holding a thread |
-| HTTP client | `c.fetch(upstream, method, target, cb, arg)`: call another HTTP service from a handler without holding the worker; keep-alive pools per worker, no allocation per fetch ([Client](docs/client.md)) |
+| HTTP client | `c.fetch(upstream, method, target, cb, arg)`: call another HTTP or HTTPS service from a handler without holding the worker; certificates always checked, keep-alive pools per worker, no allocation per fetch ([Client](docs/client.md)) |
 | Postgres | `app.postgres`, `app.prepare`, `c.db_query(stmt, cb, arg)`: the protocol on the workers, no libpq; queries pipelined on a few connections per worker, bound parameters, rows read in place ([Postgres](docs/postgres.md)) |
 | Redis | `app.redis`, `c.redis(db, cb, arg)`: RESP on the same per-worker pools, commands pipelined, arguments bound, replies read in place ([Redis](docs/redis.md)) |
 | Testing | `app.handle_raw(raw)` serves a raw request in-process |
@@ -135,7 +135,7 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 > **Panics.** V cannot catch a panic: it exits the process. `recover` turns a handler that wrote nothing into a 500
 > and closes the connection. Run the server under a supervisor such as systemd with `Restart=always`.
 
-Not yet: `https://` upstreams for the HTTP client, and serving off Linux.
+Not yet: serving off Linux.
 
 ## Benchmarks
 
@@ -216,8 +216,8 @@ Design notes for the larger pieces: [TLS](docs/design/1.x-tls.md),
 
 ## Roadmap
 
-Open work is on the [project board](https://github.com/users/Tuntii/projects/3): `https://` upstreams for the
-HTTP client, WebSocket over HTTP/2, and metrics. Each feature gets its own
+Open work is on the [project board](https://github.com/users/Tuntii/projects/3): WebSocket over HTTP/2, and
+metrics. Each feature gets its own
 decision before it starts; the plan, its principles and what Viltrum will not do are in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing

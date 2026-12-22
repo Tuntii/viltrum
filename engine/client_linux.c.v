@@ -88,6 +88,10 @@ fn (mut l Loop) peer_connect(mut peer Peer) {
 }
 
 fn (mut l Loop) on_peer(mut peer Peer, ev u32) {
+	if !isnil(peer.tls) && peer.connecting {
+		l.peer_queue_handshake(mut peer)
+		return
+	}
 	if peer.connecting {
 		mut so_err := i32(0)
 		mut n := u32(sizeof(i32))
@@ -99,8 +103,15 @@ fn (mut l Loop) on_peer(mut peer Peer, ev u32) {
 		if ev & u32(C.EPOLLOUT) == 0 {
 			return
 		}
-		peer.connecting = false
-		l.peer_send(mut peer)
+		ct := l.w.pools[peer.pool].spec.tls
+		if isnil(ct) {
+			peer.connecting = false
+			l.peer_send(mut peer)
+		} else if ct.start(mut peer, ct) {
+			l.peer_queue_handshake(mut peer)
+		} else {
+			l.peer_fail(mut peer, .tls)
+		}
 		return
 	}
 	if !peer.busy {
@@ -119,19 +130,79 @@ fn (mut l Loop) on_peer(mut peer Peer, ev u32) {
 	}
 }
 
+// peer_queue_handshake defers the next step of peer's TLS handshake to next_handshake,
+// which runs one a turn beside the clients': checking the upstream's certificates is
+// milliseconds of CPU.
+fn (mut l Loop) peer_queue_handshake(mut peer Peer) {
+	if !peer.hs_queued {
+		peer.hs_queued = true
+		l.hs << peer.fd // cold: grows to the most handshakes ever waiting at once
+	}
+}
+
+// peer_handshake runs that step. The request goes out once the session is up.
+fn (mut l Loop) peer_handshake(mut peer Peer) {
+	peer.hs_queued = false
+	r := l.w.pools[peer.pool].spec.tls.handshake(mut peer)
+	if r == hs_done {
+		peer.connecting = false
+		l.peer_send(mut peer)
+	} else if r == hs_failed {
+		l.peer_fail(mut peer, .tls)
+	} else if peer.out_armed != (r == hs_want_write) {
+		peer.out_armed = !peer.out_armed
+		l.ctl(C.EPOLL_CTL_MOD, peer.fd, if peer.out_armed { peer_out } else { peer_in })
+	}
+	l.kick() // the callback of a failed fetch may have fetched again, and this turn's kick is over
+}
+
+// peer_write is send over the peer's transport: bytes taken, -1 when the socket is full,
+// -2 on error.
+fn (mut l Loop) peer_write(mut peer Peer, buf &u8, n int) int {
+	if !isnil(peer.tls) {
+		return l.w.pools[peer.pool].spec.tls.write(mut peer, buf, n)
+	}
+	for {
+		r := int(C.send(peer.fd, buf, n, C.MSG_NOSIGNAL))
+		if r >= 0 {
+			return r
+		}
+		if C.errno != C.EINTR {
+			break
+		}
+	}
+	return if C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK { -1 } else { -2 }
+}
+
+// peer_recv is recv over the peer's transport: bytes read, 0 at the end of the stream (or a
+// reset), -1 when nothing is available now, -2 when a TLS stream ended without its
+// close_notify: what came may be cut short, by anyone on the way.
+fn (mut l Loop) peer_recv(mut peer Peer, buf &u8, n int) int {
+	if !isnil(peer.tls) {
+		return l.w.pools[peer.pool].spec.tls.read(mut peer, buf, n)
+	}
+	for {
+		r := int(C.recv(peer.fd, buf, n, 0))
+		if r >= 0 {
+			return r
+		}
+		if C.errno != C.EINTR {
+			break
+		}
+	}
+	return if C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK { -1 } else { 0 }
+}
+
 // peer_send writes what is left of the request; the rest goes when the socket takes it.
 fn (mut l Loop) peer_send(mut peer Peer) {
 	for peer.woff < peer.wbuf.len {
-		r := int(C.send(peer.fd, unsafe { &u8(peer.wbuf.data) + peer.woff },
-			peer.wbuf.len - peer.woff, C.MSG_NOSIGNAL))
+		r := l.peer_write(mut peer, unsafe { &u8(peer.wbuf.data) + peer.woff },
+			peer.wbuf.len - peer.woff)
 		if r >= 0 {
 			peer.woff += r
 			continue
 		}
-		if C.errno == C.EINTR {
-			continue
-		}
-		if C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK {
+		if r == -1 {
 			if !peer.out_armed {
 				peer.out_armed = true
 				l.ctl(C.EPOLL_CTL_MOD, peer.fd, peer_out)
@@ -150,6 +221,7 @@ fn (mut l Loop) peer_send(mut peer Peer) {
 fn (mut l Loop) peer_read(mut peer Peer) {
 	max := l.w.pools[peer.pool].spec.opts.max_reply
 	mut eof := false
+	mut cut := false
 	for {
 		if peer.rbuf.len == peer.rbuf.cap {
 			if peer.rbuf.cap > max + 64 * 1024 {
@@ -158,26 +230,22 @@ fn (mut l Loop) peer_read(mut peer Peer) {
 			unsafe { peer.rbuf.grow_cap(peer.rbuf.cap) } // cold: a reply larger than the buffer
 		}
 		spare := peer.rbuf.cap - peer.rbuf.len
-		r := int(C.recv(peer.fd, unsafe { &u8(peer.rbuf.data) + peer.rbuf.len }, spare, 0))
+		r := l.peer_recv(mut peer, unsafe { &u8(peer.rbuf.data) + peer.rbuf.len }, spare)
 		if r > 0 {
 			unsafe {
 				peer.rbuf.len += r
 			}
-			if r < spare {
+			// a TLS read is one record at most: read on, epoll does not see what TLS holds
+			if r < spare && isnil(peer.tls) {
 				break
 			}
 			continue
 		}
-		if r < 0 && C.errno == C.EINTR {
-			continue
-		}
-		if r < 0 && (C.errno == C.EAGAIN || C.errno == C.EWOULDBLOCK) {
-			break
-		}
-		eof = true // closed, or reset
+		eof = r == 0
+		cut = r == -2
 		break
 	}
-	if eof && peer.rbuf.len == 0 {
+	if (eof || cut) && peer.rbuf.len == 0 {
 		l.peer_lost(mut peer)
 		return
 	}
@@ -191,6 +259,10 @@ fn (mut l Loop) peer_read(mut peer Peer) {
 			return
 		}
 		if n < 0 {
+			if cut {
+				l.peer_fail(mut peer, .closed)
+				return
+			}
 			// the read loop stopped at the cap: nothing more will be read, and the
 			// socket would stay readable and wake the loop on every turn
 			if peer.rbuf.len == peer.rbuf.cap && peer.rbuf.cap > max + 64 * 1024 {
@@ -215,7 +287,8 @@ fn (mut l Loop) peer_read(mut peer Peer) {
 		}
 		body := http1.reply_body(peer.rbuf, &peer.frame, n)
 		// a reply that overtook its request leaves unsent bytes the upstream still expects
-		keep := peer.frame.keep && !eof && n == peer.rbuf.len && peer.woff == peer.wbuf.len
+		keep := peer.frame.keep && !eof && !cut && n == peer.rbuf.len && peer.woff == peer.wbuf.len
+			&& (isnil(peer.tls) || !peer.tls.worn())
 		wt := peer.waiter
 		peer.busy = false
 		peer.waiter = Waiter{}
@@ -247,7 +320,7 @@ fn (mut l Loop) peer_lost(mut peer Peer) {
 
 // peer_fail answers the peer's fetch with err and closes the connection.
 fn (mut l Loop) peer_fail(mut peer Peer, err http1.FetchError) {
-	if err == .connect || err == .timeout {
+	if err == .connect || err == .timeout || err == .tls {
 		// the upstream may have moved: later connections dial what its name says now
 		mut host := l.w.pools[peer.pool].spec.dial
 		host.refresh()
@@ -296,6 +369,10 @@ fn (mut peer Peer) reset_bufs() {
 
 fn (mut l Loop) peer_drop_fd(mut peer Peer) {
 	if peer.fd >= 0 {
+		if !isnil(peer.tls) {
+			l.w.pools[peer.pool].spec.tls.close(mut peer)
+			peer.tls = unsafe { nil }
+		}
 		l.ctl(C.EPOLL_CTL_DEL, peer.fd, 0)
 		C.close(peer.fd)
 		l.peers[peer.fd] = unsafe { nil }
@@ -303,6 +380,7 @@ fn (mut l Loop) peer_drop_fd(mut peer Peer) {
 	}
 	peer.connecting = false
 	peer.out_armed = false
+	peer.hs_queued = false
 }
 
 // peer_close closes the connection and keeps the Peer for the next one; a fetch

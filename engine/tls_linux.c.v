@@ -532,20 +532,30 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 	if t.fast {
 		return t.write13(*t.fd, buf, n)
 	}
-	len := if t.wlen > 0 {
-		t.wlen
+	return mbed_write(&t.hs.ssl, buf, n, mut &t.wlen)
+}
+
+// mbed_write writes at most one record through mbedtls: bytes taken, -1 when the socket is
+// full, -2 on error. wlen keeps the length of a record left half written.
+fn mbed_write(ssl &C.mbedtls_ssl_context, buf &u8, n int, mut wlen &int) int {
+	len := if *wlen > 0 {
+		*wlen
 	} else if n > tls_record_max {
 		tls_record_max
 	} else {
 		n
 	}
-	ret := int(C.mbedtls_ssl_write(&t.hs.ssl, buf, u64(len)))
+	ret := int(C.mbedtls_ssl_write(ssl, buf, u64(len)))
 	if ret > 0 {
-		t.wlen = 0
+		unsafe {
+			*wlen = 0
+		}
 		return ret
 	}
 	if ret == C.MBEDTLS_ERR_SSL_WANT_WRITE || ret == C.MBEDTLS_ERR_SSL_WANT_READ {
-		t.wlen = len
+		unsafe {
+			*wlen = len
+		}
 		return -1
 	}
 	return -2

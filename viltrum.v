@@ -104,7 +104,7 @@ pub type StreamHandler = http1.StreamHandler
 pub type Upstream = http1.Upstream
 
 // UpstreamOptions tunes an upstream: connections and queued fetches per worker, the
-// reply timeout, the idle timeout of pooled connections, the largest reply.
+// reply timeout, the idle timeout of pooled connections, the largest reply, the CAs.
 pub type UpstreamOptions = engine.UpstreamOptions
 
 // Fetched is the reply in a fetch callback (Ctx.fetched); FetchError says how the
@@ -236,7 +236,8 @@ pub fn (mut app App) server_options(opts Options) {
 }
 
 // upstream declares a server handlers can fetch from (Ctx.fetch), as
-// `http://host[:port]`, before the app serves. The host is resolved now, and again off the
+// `http://host[:port]` or `https://host[:port]`, before the app serves. An https upstream's
+// certificate is always checked (UpstreamOptions.ca_file). The host is resolved now, and again off the
 // event loop after a connection to it failed; every worker keeps its own pool of keep-alive
 // connections to it.
 pub fn (mut app App) upstream(url string, opts UpstreamOptions) !Upstream {

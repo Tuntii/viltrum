@@ -35,4 +35,4 @@ Also: [../CHANGELOG.md](../CHANGELOG.md), [../benches/RESULTS.md](../benches/RES
 
 ## Not in 2.x yet
 
-Generic upgrade and hijack, `https://` upstreams for the HTTP client, non-Linux platforms.
+Generic upgrade and hijack, non-Linux platforms.

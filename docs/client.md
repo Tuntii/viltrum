@@ -6,8 +6,8 @@ other connections, and the reply's callback runs on the same worker, like the ca
 [`c.after`](request-response.md). Connections to each upstream are kept alive and pooled per worker, and once
 the pool is warm a fetch allocates nothing.
 
-Linux only, like the rest of the engine. Upstreams speak cleartext HTTP/1.1; `https://` upstreams come later
-(see the [design](design/1.x-client.md)).
+Linux only, like the rest of the engine. Upstreams speak HTTP/1.1, in cleartext or over TLS
+([below](#https-upstreams)).
 
 ## Declare the upstream, then fetch
 
@@ -34,10 +34,10 @@ fn on_user(mut c viltrum.Ctx, arg u64) {
 }
 ```
 
-- `app.upstream(url, opts)` takes `http://host[:port]`, without a path. The host is resolved at startup,
-  and again, on a thread of its own and at most once a second, after a connection to it failed (`connect` or
-  `timeout`), so an upstream that moves is found by the next connection. The event loop never waits on DNS.
-  Declare every upstream before `listen`.
+- `app.upstream(url, opts)` takes `http://host[:port]` or `https://host[:port]`, without a path. The host is
+  resolved at startup, and again, on a thread of its own and at most once a second, after a connection to it
+  failed (`connect`, `timeout` or `tls`), so an upstream that moves is found by the next connection. The event
+  loop never waits on DNS. Declare every upstream before `listen`.
 - `c.fetch(up, method, target, cb, arg)` sends `method target` to the upstream with a `Host` header. The handler
   returns at once; `cb(mut c, arg)` runs exactly once, with the reply or with the error that ended the wait.
 - Before the handler returns, `c.fetch_body(data)` sets a request body (`Content-Length` is added) and
@@ -69,6 +69,38 @@ fn create(mut c viltrum.Ctx) {
 }
 ```
 
+## HTTPS upstreams
+
+```v
+github := app.upstream('https://api.github.com', viltrum.UpstreamOptions{})!
+billing := app.upstream('https://billing.internal:8443', viltrum.UpstreamOptions{
+	ca_file: '/etc/myapp/internal-ca.pem'
+})!
+```
+
+Everything else on this page is the same. The upstream's certificate is always checked: it must chain to a
+trusted CA, be valid today, and name the host in the URL (a DNS name or an IP address). When it does not, no
+request is sent, the fetch answers `.tls`, and the reason goes to stderr once, until it changes:
+
+```
+[viltrum] TLS to billing.internal failed: The certificate validity has expired
+```
+
+There is no switch that turns the check off. For a self-signed or internal certificate, name it or its CA in
+`ca_file`.
+
+- **Trusted CAs** are the system's (the `ca-certificates` package), or the PEM file `SSL_CERT_FILE` names, or
+  `ca_file`. A file you name is the only one used. They are read once, by `app.upstream`, which fails when there
+  are none: slim container images often come without the package. Restart the app after replacing them.
+- **Protocol:** TLS 1.3 and 1.2 with AES-GCM or ChaCha20-Poly1305, on the mbedtls that ships with V. The host goes
+  out as SNI, ALPN offers `http/1.1`. Client certificates (mTLS) and session resumption are not supported.
+- **Cost:** a new connection takes a handshake, milliseconds of CPU on the worker; one step of one handshake runs
+  per turn of the event loop, so a burst of them does not hold up the other connections. Fetches on a pooled
+  connection pay for the encryption alone, and allocate nothing. An open TLS connection holds about 65 KB more than
+  a cleartext one: lower `max_conns` or `idle_timeout` if that adds up.
+- A reply without `Content-Length` or chunked framing ends when the connection does. Over TLS the upstream has to
+  say so (`close_notify`); a connection that just ends answers `.closed`, since anyone on the way could have cut it.
+
 ## Errors
 
 | `err` | When |
@@ -80,6 +112,7 @@ fn create(mut c viltrum.Ctx) {
 | `.protocol` | Not a valid HTTP/1.1 reply. |
 | `.too_big` | The reply is larger than `max_reply`. |
 | `.busy` | Every connection and the queue are taken (`max_conns`, `max_queue`). |
+| `.tls` | No TLS session with an `https://` upstream: its certificate did not check out, or the handshake failed. The reason is on stderr. |
 
 A request whose method may be sent twice (GET, HEAD, PUT, DELETE, OPTIONS) is sent once more on a new
 connection when its pooled connection turns out closed before any byte of the reply arrived: the upstream may
@@ -96,6 +129,7 @@ close an idle connection just as it is taken. Other methods answer `.closed`.
 | `timeout` | 10 s | From the fetch to the whole reply, the queue included. |
 | `idle_timeout` | 30 s | A pooled connection unused this long is closed. |
 | `max_reply` | 1 MiB | Head and body together. |
+| `ca_file` | the system's | PEM file with the CA certificates an `https://` upstream is checked against. |
 
 ## The request while it waits
 
@@ -106,7 +140,7 @@ reply is read and dropped, and the connection goes back to the pool.
 
 ## Not supported yet
 
-`https://` upstreams, choosing the URL per request (or DNS while serving), fetching from outside a handler,
-several fetches in parallel from one request (chaining them works), streaming reply bodies, redirects,
-cookies, and compressed replies (no `Accept-Encoding` is sent). The [design](design/1.x-client.md) says why.
+Choosing the URL per request (or DNS while serving), fetching from outside a handler, several fetches in
+parallel from one request (chaining them works), streaming reply bodies, redirects, cookies, compressed
+replies (no `Accept-Encoding` is sent), and HTTP/2 to the upstream. The [design](design/1.x-client.md) says why.
 `handle_raw` and other tests without an event loop reach no upstream: a fetch there answers `.timeout` at once.

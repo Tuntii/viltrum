@@ -832,7 +832,8 @@ fn (mut l Loop) queue_handshake(mut c Conn) {
 	}
 }
 
-// next_handshake runs the oldest queued first handshake step. That step signs with
+// next_handshake runs the oldest queued handshake step: a client's first one, or any with
+// an https upstream (peer_handshake). A client's first step signs with
 // the certificate's key: milliseconds of CPU with RSA, where a request takes
 // microseconds. Run as they came, a burst of new connections held every open
 // connection on the worker behind all of their handshakes (tens of milliseconds
@@ -848,6 +849,11 @@ fn (mut l Loop) next_handshake() {
 			c.hs_queued = false
 			l.handshake(mut c)
 			l.settle(fd)
+			break
+		}
+		if fd < l.peers.len && !isnil(l.peers[fd]) && l.peers[fd].hs_queued {
+			mut peer := l.peers[fd]
+			l.peer_handshake(mut peer)
 			break
 		}
 	}

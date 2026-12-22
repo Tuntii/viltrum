@@ -15,6 +15,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/ctr_drbg.h>
+#include <mbedtls/error.h>
 #include <psa/crypto.h>
 #include <mbedtls/hkdf.h>
 #include <mbedtls/md.h>
@@ -53,6 +54,54 @@ static const uint16_t viltrum_tls_groups[] = {
 static const char *viltrum_tls_alpn[] = {"http/1.1", NULL};
 static const char *viltrum_tls_alpn_h2[] = {"h2", "http/1.1", NULL};
 
+// viltrum_tls_policy is what listeners and the client (viltrum_tls_client_conf) share.
+static void viltrum_tls_policy(mbedtls_ssl_config *conf, mbedtls_ctr_drbg_context *drbg) {
+	mbedtls_ssl_conf_rng(conf, mbedtls_ctr_drbg_random, drbg);
+	mbedtls_ssl_conf_min_tls_version(conf, MBEDTLS_SSL_VERSION_TLS1_2);
+	mbedtls_ssl_conf_max_tls_version(conf, MBEDTLS_SSL_VERSION_TLS1_3);
+	mbedtls_ssl_conf_ciphersuites(conf, viltrum_tls_suites);
+	mbedtls_ssl_conf_groups(conf, viltrum_tls_groups);
+	mbedtls_ssl_conf_renegotiation(conf, MBEDTLS_SSL_RENEGOTIATION_DISABLED);
+}
+
+// viltrum_tls_client_conf applies the client policy (Ctx.fetch to an https upstream): the
+// server's certificate must chain to ca and name the host the session was given
+// (mbedtls_ssl_set_hostname), or the handshake fails.
+static int viltrum_tls_client_conf(mbedtls_ssl_config *conf, mbedtls_x509_crt *ca,
+		mbedtls_ctr_drbg_context *drbg) {
+	int ret = mbedtls_ssl_config_defaults(conf, MBEDTLS_SSL_IS_CLIENT,
+		MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+	if (ret != 0) {
+		return ret;
+	}
+	viltrum_tls_policy(conf, drbg);
+	mbedtls_ssl_conf_authmode(conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_ca_chain(conf, ca, NULL);
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+	mbedtls_ssl_conf_session_tickets(conf, MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+#endif
+	return mbedtls_ssl_conf_alpn_protocols(conf, viltrum_tls_alpn);
+}
+
+// viltrum_tls_why writes why a client's handshake failed into buf: what is wrong with the
+// server's certificate, else mbedtls' words for ret. It returns a number that tells one
+// reason from another.
+static int64_t viltrum_tls_why(const mbedtls_ssl_context *ssl, int ret, char *buf, size_t n) {
+	uint32_t flags = mbedtls_ssl_get_verify_result(ssl);
+	buf[0] = 0;
+	if (flags == 0 || flags == (uint32_t)-1) {
+		mbedtls_strerror(ret, buf, n);
+		return ret;
+	}
+	mbedtls_x509_crt_verify_info(buf, n, "", flags);
+	for (char *p = buf; *p != 0; p++) {
+		if (*p == 10) { // a line per problem
+			*p = p[1] != 0 ? ' ' : 0;
+		}
+	}
+	return flags;
+}
+
 // viltrum_tls_conf applies the server policy to conf. The certificate comes from
 // cert_cb on every handshake rather than being bound here, which is what lets a
 // replaced file take effect without touching live connections.
@@ -63,13 +112,8 @@ static int viltrum_tls_conf(mbedtls_ssl_config *conf, int (*cert_cb)(mbedtls_ssl
 	if (ret != 0) {
 		return ret;
 	}
-	mbedtls_ssl_conf_rng(conf, mbedtls_ctr_drbg_random, drbg);
+	viltrum_tls_policy(conf, drbg);
 	mbedtls_ssl_conf_authmode(conf, MBEDTLS_SSL_VERIFY_NONE);
-	mbedtls_ssl_conf_min_tls_version(conf, MBEDTLS_SSL_VERSION_TLS1_2);
-	mbedtls_ssl_conf_max_tls_version(conf, MBEDTLS_SSL_VERSION_TLS1_3);
-	mbedtls_ssl_conf_ciphersuites(conf, viltrum_tls_suites);
-	mbedtls_ssl_conf_groups(conf, viltrum_tls_groups);
-	mbedtls_ssl_conf_renegotiation(conf, MBEDTLS_SSL_RENEGOTIATION_DISABLED);
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
 	// no ticket keys are configured; do not promise tickets in TLS 1.3 either
 	mbedtls_ssl_conf_new_session_tickets(conf, 0);

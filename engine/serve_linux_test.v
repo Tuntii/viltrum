@@ -1114,7 +1114,7 @@ fn test_closed_conns_are_pooled_per_worker() {
 		}
 		assert voidptr(c) == voidptr(first)
 		l.close(mut c)
-		assert isnil(l.conns[fd])
+		assert isnil(l.conns.get(fd))
 	}
 	assert l.free.len == 1 && grew >= 90
 	for fd in peers {

@@ -41,22 +41,20 @@ fn (mut l Loop) kick() {
 // answer resumes the request or stream wt names, with the reply reply_to set. It is
 // dropped when that request is gone: its client closed, or reset the stream.
 fn (mut l Loop) answer(wt Waiter) {
-	if wt.fd >= 0 && wt.fd < l.conns.len && !isnil(l.conns[wt.fd]) {
-		mut c := l.conns[wt.fd]
-		if c.fd == wt.fd && c.gen == wt.gen {
-			l.w.lend(mut c)
-			mut ok := false
-			if wt.stream != 0 {
-				ok = !isnil(c.h2) && l.w.h2_resume(mut c, wt.stream)
-			} else if c.waiting && isnil(c.h2) {
-				l.w.resume(mut c)
-				ok = true
-			}
-			if ok {
-				l.after_wait(mut c, wt.fd)
-			} else {
-				l.w.settle(mut c)
-			}
+	mut c := l.conns.get(wt.fd)
+	if !isnil(c) && c.gen == wt.gen {
+		l.w.lend(mut c)
+		mut ok := false
+		if wt.stream != 0 {
+			ok = !isnil(c.h2) && l.w.h2_resume(mut c, wt.stream)
+		} else if c.waiting && isnil(c.h2) {
+			l.w.resume(mut c)
+			ok = true
+		}
+		if ok {
+			l.after_wait(mut c, wt.fd)
+		} else {
+			l.w.settle(mut c)
 		}
 	}
 	l.w.reply_done()

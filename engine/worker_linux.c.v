@@ -70,7 +70,8 @@ mut:
 	srvs       []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
 	h2c        []bool       // per Listener: HTTP/2 with prior knowledge beside HTTP/1.1
 	h2only     []bool       // per Listener: HTTP/2 with prior knowledge and no HTTP/1.1
-	conns      []&Conn      // open connections, indexed by fd
+	conns      FdTable      // open connections by fd
+	all        []&Conn      // every Conn this worker allocated, open (fd >= 0) or in free
 	free       []&Conn      // closed connections, kept with their buffers for the next accept
 	opts       Options
 	stop       &Stop
@@ -85,7 +86,6 @@ mut:
 	hs         []int           // fds whose first handshake step waits, oldest first from hs_head
 	hs_head    int
 	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
-	made       int     // Conns this worker allocated (conn_for)
 	gc_watch   bool    // worker 0: grows the GC heap when collections come too often (gc_pace)
 	gc_no      usize   // the collection count at the last sweep
 	quic       &Quic   = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
@@ -306,9 +306,9 @@ fn (mut l Loop) run() {
 		l.send_batch()
 	}
 	l.close_drivers()
-	for i in 0 .. l.conns.len {
-		if !isnil(l.conns[i]) && l.conns[i].fd >= 0 {
-			mut c := l.conns[i]
+	for i in 0 .. l.all.len {
+		mut c := l.all[i]
+		if c.fd >= 0 {
 			l.close(mut c)
 		}
 	}
@@ -472,12 +472,9 @@ fn (mut l Loop) close_drivers() {
 	l.driver_watched.clear()
 	l.driver_deadlines.clear()
 	l.driver_resumes.clear()
-	for fd in 0 .. l.conns.len {
-		if isnil(l.conns[fd]) {
-			continue
-		}
-		mut c := l.conns[fd]
-		if !c.waiting || !c.pending.parking {
+	for i in 0 .. l.all.len {
+		mut c := l.all[i]
+		if c.fd < 0 || !c.waiting || !c.pending.parking {
 			continue
 		}
 		c.pending.serial = next_serial(c.pending.serial)
@@ -485,7 +482,7 @@ fn (mut l Loop) close_drivers() {
 		c.pending.driver_err = .closed
 		l.w.lend(mut c)
 		l.w.resume(mut c)
-		l.after_wait(mut c, fd)
+		l.after_wait(mut c, c.fd)
 	}
 	for i, mut d in l.drivers {
 		mut io := l.driver_ios[i]
@@ -505,11 +502,8 @@ fn (mut l Loop) fire_driver_resumes() {
 		i++
 		t := r.ticket
 		// the connection must be the one that parked (fd reused, or gen moved on: drop)
-		if t.fd < 0 || t.fd >= l.conns.len || isnil(l.conns[t.fd]) {
-			continue
-		}
-		mut c := l.conns[t.fd]
-		if c.fd != t.fd || c.gen != t.gen {
+		mut c := l.conns.get(t.fd)
+		if isnil(c) || c.gen != t.gen {
 			continue
 		}
 		// and still wait on that very park: a timeout, reset or earlier resume ended it
@@ -553,11 +547,8 @@ fn (mut l Loop) fire() {
 	now := time.sys_mono_now()
 	for l.w.timers.a.len > 0 && l.w.timers.due_at() <= now {
 		t := l.w.timers.pop()
-		if t.fd >= l.conns.len || isnil(l.conns[t.fd]) {
-			continue
-		}
-		mut c := l.conns[t.fd]
-		if c.fd != t.fd || c.gen != t.gen {
+		mut c := l.conns.get(t.fd)
+		if isnil(c) || c.gen != t.gen {
 			continue
 		}
 		l.w.lend(mut c)
@@ -600,8 +591,8 @@ fn (mut l Loop) after_wait(mut c Conn, fd int) {
 // pools, once an event on it is handled (Worker.settle).
 @[inline]
 fn (mut l Loop) settle(fd int) {
-	if fd < l.conns.len && !isnil(l.conns[fd]) && l.conns[fd].fd == fd {
-		mut c := l.conns[fd]
+	mut c := l.conns.get(fd)
+	if !isnil(c) {
 		l.w.settle(mut c)
 	}
 }
@@ -615,11 +606,8 @@ fn (mut l Loop) drain_inbox() {
 	l.inbox.take_kicks(mut l.kicks)
 	for i in 0 .. l.kicks.len {
 		k := l.kicks[i]
-		if k.fd < 0 || k.fd >= l.conns.len || isnil(l.conns[k.fd]) {
-			continue
-		}
-		mut c := l.conns[k.fd]
-		if c.fd != k.fd || c.gen != k.gen || !c.waiting || c.pending.serial != k.serial {
+		mut c := l.conns.get(k.fd)
+		if isnil(c) || c.gen != k.gen || !c.waiting || c.pending.serial != k.serial {
 			continue
 		}
 		// the timer that was going to answer this wait must not answer the next one
@@ -633,7 +621,7 @@ fn (mut l Loop) drain_inbox() {
 	}
 	l.kicks.clear()
 	for i in 0 .. l.posts.len {
-		l.w.deliver(l.posts[i], mut l.conns, mut l.touched)
+		l.w.deliver(l.posts[i], &l.conns, mut l.touched)
 		l.posts[i] = unsafe { nil } // let the message go
 	}
 	l.posts.clear()
@@ -711,7 +699,7 @@ fn (mut l Loop) accept_all(li int) {
 			// the handshake runs under the read timeout, like a partial request
 			c.deadline_ms = l.now + l.opts.read_timeout.milliseconds()
 			if !l.tls.start(mut c, srv, mut l.w) {
-				l.conns[fd] = unsafe { nil }
+				l.conns.delete(fd)
 				c.fd = -1
 				if counted {
 					l.count.release()
@@ -730,24 +718,22 @@ fn (mut l Loop) accept_all(li int) {
 }
 
 fn (mut l Loop) conn_for(fd int) &Conn {
-	for l.conns.len <= fd {
-		l.conns << unsafe { &Conn(nil) } // cold: once per new highest fd
-	}
 	// fd numbers are shared by all workers, so a Conn is pooled per worker rather than
 	// kept per fd: a worker holds as many as it ever had open at once.
 	// without buffers: lend gives them when there is something to read or write
 	mut c := if l.free.len > 0 { l.free.pop() } else { l.new_conn() }
-	l.conns[fd] = c
+	l.conns.set(fd, c)
 	return c
 }
 
 // new_conn allocates a Conn past the worker's peak. cold: once per Conn ever pooled.
 fn (mut l Loop) new_conn() &Conn {
-	l.made++
-	if l.made % 1024 == 0 {
+	c := &Conn{}
+	l.all << c
+	if l.all.len % 1024 == 0 {
 		gc_headroom()
 	}
-	return &Conn{}
+	return c
 }
 
 // gc_pace doubles the GC heap, up to gc_heap_max, when more than gc_max_per_sec
@@ -779,7 +765,8 @@ fn gc_heap() usize {
 }
 
 fn (mut l Loop) on_event(fd int, ev u32) {
-	if fd >= l.conns.len || isnil(l.conns[fd]) || l.conns[fd].fd != fd {
+	mut c := l.conns.get(fd)
+	if isnil(c) {
 		if fd < l.peers.len && !isnil(l.peers[fd]) {
 			mut peer := l.peers[fd]
 			l.on_peer(mut peer, ev)
@@ -802,7 +789,6 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		}
 		return
 	}
-	mut c := l.conns[fd]
 	if ev & (u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
 		l.close(mut c)
 		return
@@ -856,8 +842,8 @@ fn (mut l Loop) next_handshake() {
 		fd := l.hs[l.hs_head]
 		l.hs_head++
 		// the fd may have closed, or been reused by a connection queued again later
-		if fd < l.conns.len && !isnil(l.conns[fd]) && l.conns[fd].fd == fd && l.conns[fd].hs_queued {
-			mut c := l.conns[fd]
+		mut c := l.conns.get(fd)
+		if !isnil(c) && c.hs_queued {
 			c.hs_queued = false
 			l.handshake(mut c)
 			l.settle(fd)
@@ -1418,7 +1404,7 @@ fn (mut l Loop) close(mut c Conn) {
 		l.count.release()
 		c.counted = false
 	}
-	l.conns[c.fd] = unsafe { nil }
+	l.conns.delete(c.fd)
 	c.fd = -1
 	// the buffers go back to the pools; ones grown past what is worth keeping, to the GC
 	if c.rbuf.cap > 0 {
@@ -1459,11 +1445,11 @@ fn (mut l Loop) sweep() {
 		}
 	}
 	l.sweep_peers()
-	for i in 0 .. l.conns.len {
-		if isnil(l.conns[i]) || l.conns[i].fd < 0 {
+	for i in 0 .. l.all.len {
+		mut c := l.all[i]
+		if c.fd < 0 {
 			continue
 		}
-		mut c := l.conns[i]
 		if !isnil(c.st) && !c.out_armed {
 			// a stream runs as long as its handler likes: the client is expected to stay
 			// quiet. Only output that does not move times it out.
@@ -1471,12 +1457,12 @@ fn (mut l Loop) sweep() {
 			if l.w.st_heartbeat(mut c, l.now) {
 				l.flush(mut c)
 			}
-			l.settle(i)
+			l.settle(c.fd)
 			continue
 		}
 		if !isnil(c.h2) && c.h2.streaming > 0 && !c.out_armed && l.w.h2_heartbeats(mut c, l.now) {
 			l.flush(mut c)
-			l.settle(i)
+			l.settle(c.fd)
 			if c.fd < 0 {
 				continue
 			}

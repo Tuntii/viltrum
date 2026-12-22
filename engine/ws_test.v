@@ -472,12 +472,12 @@ fn topic_size(w &Worker, name string) int {
 }
 
 // joined upgrades a connection on fd to /chat and clears its output.
-fn joined(mut w Worker, fd int, mut conns []&Conn) &Conn {
+fn joined(mut w Worker, fd int, mut conns FdTable) &Conn {
 	mut c := new_conn()
 	c.reset(fd)
 	w.gen++
 	c.gen = w.gen
-	conns[fd] = c
+	conns.set(fd, c)
 	feed(mut w, mut c, upgrade_req('/chat', '').bytes())
 	unsafe {
 		c.wbuf.len = 0
@@ -498,12 +498,12 @@ fn clear_out(cs []&Conn) {
 }
 
 // deliver_all is the event loop's inbox drain without the sockets.
-fn deliver_all(mut w Worker, mut h Hub, mut conns []&Conn) []&Conn {
+fn deliver_all(mut w Worker, mut h Hub, conns &FdTable) []&Conn {
 	mut posts := []&http1.WsPost{}
 	h.boxes[0].take(mut posts)
 	mut touched := []&Conn{}
 	for p in posts {
-		w.deliver(p, mut conns, mut touched)
+		w.deliver(p, conns, mut touched)
 	}
 	for mut c in touched {
 		c.touched = false
@@ -523,7 +523,7 @@ fn test_publish_subscribe_and_direct_send() {
 	mut h := one_inbox_hub()
 	mut w := new_ws_worker(Options{ send_date: false })
 	w.hub = h
-	mut conns := unsafe { []&Conn{len: 16} }
+	mut conns := FdTable{}
 	mut a := joined(mut w, 3, mut conns)
 	mut b := joined(mut w, 4, mut conns)
 	mut c := joined(mut w, 5, mut conns)
@@ -534,14 +534,14 @@ fn test_publish_subscribe_and_direct_send() {
 	clear_out([a, b, c])
 	feed(mut w, mut a, ctext('pub:room:hello'))
 	assert a.wbuf.len == 0 // nothing until the inbox is drained
-	touched := deliver_all(mut w, mut h, mut conns)
+	touched := deliver_all(mut w, mut h, &conns)
 	assert texts(b) == ['hello'] && texts(a).len == 0 && texts(c).len == 0
 	assert touched.len == 1 && voidptr(touched[0]) == voidptr(b)
 	// from outside a callback every subscriber gets it, the publisher too
 	clear_out([a, b, c])
 	h.post(http1.ws_post('room', http1.WsId{}, http1.WsId{}, http1.ws_binary, c'x', 1))
 	h.post(http1.ws_post('nobody', http1.WsId{}, http1.WsId{}, http1.ws_text, c'y', 1))
-	deliver_all(mut w, mut h, mut conns)
+	deliver_all(mut w, mut h, &conns)
 	assert sframes(a.wbuf)[0].op == http1.ws_binary && texts(a) == ['x'] && texts(b) == ['x']
 	assert texts(c).len == 0
 	// direct send by id; a stale id (the connection was replaced) is dropped
@@ -558,7 +558,7 @@ fn test_publish_subscribe_and_direct_send() {
 	h.post(http1.ws_post('', id, http1.WsId{}, http1.ws_text, c'dm', 2))
 	h.post(http1.ws_post('', http1.WsId{ fd: 5, gen: c.gen + 100 }, http1.WsId{}, http1.ws_text,
 		c'stale', 5))
-	deliver_all(mut w, mut h, mut conns)
+	deliver_all(mut w, mut h, &conns)
 	assert texts(c) == ['dm']
 	// unsubscribe and close leave the topic, the last one out removes it
 	feed(mut w, mut b, ctext('unsub:room'))
@@ -574,13 +574,13 @@ fn test_publish_to_a_slow_client_closes_it() {
 		max_pending: 100
 	})
 	w.hub = h
-	mut conns := unsafe { []&Conn{len: 16} }
+	mut conns := FdTable{}
 	mut a := joined(mut w, 3, mut conns)
 	feed(mut w, mut a, ctext('sub:t'))
 	for _ in 0 .. 50 {
 		h.post(http1.ws_post('t', http1.WsId{}, http1.WsId{}, http1.ws_text, c'0123456789', 10))
 	}
-	deliver_all(mut w, mut h, mut conns)
+	deliver_all(mut w, mut h, &conns)
 	f := sframes(a.wbuf)
 	assert f.last().op == http1.ws_close && a.close_after && a.ws_code == 1008
 	assert f.len < 50

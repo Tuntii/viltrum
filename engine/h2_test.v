@@ -1539,7 +1539,8 @@ fn test_h2_send_and_publish_reach_streams() {
 	b << cl.get(5, '/gen')
 	feed(mut w, mut c, b)
 	flow(mut w, mut c)
-	mut conns := [unsafe { &Conn(nil) }, unsafe { nil }, unsafe { nil }, c]
+	mut conns := FdTable{}
+	conns.set(3, c)
 	one := http1.StreamId{
 		worker: 0
 		fd:     3
@@ -1559,7 +1560,7 @@ fn test_h2_send_and_publish_reach_streams() {
 		http1.ws_post('news', http1.WsId{}, http1.WsId{}, http1.ws_text, c'ws', 2),
 	]
 	for p in posts {
-		w.deliver(p, mut conns, mut touched)
+		w.deliver(p, &conns, mut touched)
 	}
 	assert touched.len == 1 && c.touched
 	r := cl.responses(parse(flow(mut w, mut c)))
@@ -1585,13 +1586,14 @@ fn test_h2_slow_stream_is_reset() {
 	b << window_update(5, 1 << 20)
 	feed(mut w, mut c, b)
 	flow(mut w, mut c)
-	mut conns := [c]
+	mut conns := FdTable{}
+	conns.set(0, c)
 	big := []u8{len: 1500}
 	mut touched := []&Conn{}
 	mut out := []u8{}
 	for _ in 0 .. 3 {
-		w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len), mut
-			conns, mut touched)
+		w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len),
+			&conns, mut touched)
 		out << flow(mut w, mut c)
 	}
 	r := cl.responses(parse(out))
@@ -1633,7 +1635,8 @@ fn test_h2_stream_allocates_nothing() {
 	b << window_update(1, 0x7fff0000)
 	feed(mut w, mut c, b)
 	flow(mut w, mut c)
-	mut conns := [c]
+	mut conns := FdTable{}
+	conns.set(0, c)
 	me := http1.StreamId{
 		fd:     0
 		gen:    c.gen
@@ -1649,7 +1652,7 @@ fn test_h2_stream_allocates_nothing() {
 		}
 		t := w.timers.pop()
 		assert w.st_tick(mut c, t.stream, t.cb(), t.arg)
-		w.deliver(post, mut conns, mut touched)
+		w.deliver(post, &conns, mut touched)
 		touched.clear()
 		c.touched = false
 		for {

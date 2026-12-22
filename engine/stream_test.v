@@ -158,7 +158,7 @@ fn test_stream_with_connection_close() {
 }
 
 // open_sub is a connection on fd 3 whose stream is subscribed to news.
-fn open_sub(mut w Worker) (&Conn, []&Conn) {
+fn open_sub(mut w Worker) (&Conn, &FdTable) {
 	mut c := new_conn()
 	c.reset(3)
 	c.rbuf << 'GET /sub HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
@@ -167,14 +167,16 @@ fn open_sub(mut w Worker) (&Conn, []&Conn) {
 	unsafe {
 		c.wbuf.len = 0
 	}
-	return c, [unsafe { &Conn(nil) }, unsafe { nil }, unsafe { nil }, c]
+	mut conns := &FdTable{}
+	conns.set(3, c)
+	return c, conns
 }
 
 // Bytes sent to one stream and published to a topic reach it as chunks; what is for
 // another stream, or for the topic's WebSocket subscribers, does not.
 fn test_send_and_publish_reach_the_stream() {
 	mut w := stream_worker(Options{})
-	mut c, mut conns := open_sub(mut w)
+	mut c, conns := open_sub(mut w)
 	me := http1.StreamId{
 		worker: 0
 		fd:     3
@@ -182,19 +184,19 @@ fn test_send_and_publish_reach_the_stream() {
 		stream: c.st_serial
 	}
 	mut touched := []&Conn{}
-	w.deliver(http1.stream_post('', me, http1.StreamId{}, c'one', 3), mut conns, mut touched)
-	w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, c'two', 3), mut conns, mut
+	w.deliver(http1.stream_post('', me, http1.StreamId{}, c'one', 3), conns, mut touched)
+	w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, c'two', 3), conns, mut
 		touched)
 	w.deliver(http1.sse_post('news', http1.StreamId{}, http1.StreamId{}, '', 'e', 'three') or {
 		panic('sse_post')
-	}, mut conns, mut touched)
+	}, conns, mut touched)
 	stale := http1.StreamId{
 		...me
 		stream: me.stream + 1
 	}
-	w.deliver(http1.stream_post('', stale, http1.StreamId{}, c'no', 2), mut conns, mut touched)
-	w.deliver(http1.ws_post('news', http1.WsId{}, http1.WsId{}, http1.ws_text, c'ws', 2), mut
-		conns, mut touched)
+	w.deliver(http1.stream_post('', stale, http1.StreamId{}, c'no', 2), conns, mut touched)
+	w.deliver(http1.ws_post('news', http1.WsId{}, http1.WsId{}, http1.ws_text, c'ws', 2), conns, mut
+		touched)
 	assert c.wbuf.bytestr() == '3\r\none\r\n3\r\ntwo\r\n16\r\nevent: e\ndata: three\n\n\r\n'
 	assert touched.len == 1 && c.touched
 	// the stream that ends leaves its topics
@@ -205,15 +207,15 @@ fn test_send_and_publish_reach_the_stream() {
 // A client that lets four times max_pending pile up unread is closed.
 fn test_slow_stream_is_closed() {
 	mut w := stream_worker(Options{ max_pending: 1000 })
-	mut c, mut conns := open_sub(mut w)
+	mut c, conns := open_sub(mut w)
 	mut touched := []&Conn{}
 	big := []u8{len: 1500}
 	for _ in 0 .. 3 {
-		w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len), mut
+		w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len),
 			conns, mut touched)
 	}
 	assert !c.close_after
-	w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len), mut
+	w.deliver(http1.stream_post('news', http1.StreamId{}, http1.StreamId{}, big.data, big.len),
 		conns, mut touched)
 	assert c.close_after
 }
@@ -237,7 +239,7 @@ fn alloc_tick(mut s http1.Stream, arg u64) {
 // stream allocate nothing.
 fn test_stream_allocates_nothing() {
 	mut w := stream_worker(Options{})
-	mut c, mut conns := open_sub(mut w)
+	mut c, conns := open_sub(mut w)
 	me := http1.StreamId{
 		fd:     3
 		gen:    c.gen
@@ -253,7 +255,7 @@ fn test_stream_allocates_nothing() {
 		}
 		t := w.timers.pop()
 		assert w.st_tick(mut c, t.stream, t.cb(), t.arg)
-		w.deliver(post, mut conns, mut touched)
+		w.deliver(post, conns, mut touched)
 		touched.clear()
 		c.touched = false
 		unsafe {

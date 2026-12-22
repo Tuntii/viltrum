@@ -116,8 +116,8 @@ fn serve_workers(listeners []Listener, r &router.Router, opts Options, tls &TlsO
 		return err
 	}
 	mut threads := []thread{}
-	// one worker per CPU of the mask: worker i stays on the i-th, its cache and its
-	// connections with it. With fewer workers the scheduler places them.
+	// one worker per CPU of the mask: while it is busy (Pin) worker i stays on the i-th, its
+	// cache and its connections with it. With fewer workers the scheduler places them.
 	mask := affinity()
 	pin := opts.pin_workers && env_int('VILTRUM_PIN', 1) != 0 && mask_cpus(mask) == n
 	for i in 1 .. n {
@@ -176,11 +176,17 @@ fn set_affinity(mask []u64) {
 	}
 }
 
-// pin_cpu keeps the calling thread on one CPU; a refusal (seccomp) leaves it unpinned.
-fn pin_cpu(cpu int) {
+// pin_cpu puts the calling thread on one CPU; a refusal (seccomp) leaves it unpinned.
+fn pin_cpu(cpu int) Pin {
 	mut one := []u64{len: 16}
 	one[cpu / 64] = u64(1) << (cpu % 64)
+	all := affinity()
 	set_affinity(one)
+	return Pin{
+		own: one
+		all: all
+		on:  true
+	}
 }
 
 // env_int reads a numeric VILTRUM_* knob, def when unset or not a number.

@@ -14,6 +14,20 @@ fn test_mask_cpus_and_nth_cpu() {
 	assert nth_cpu([u64(1) << 63], 0) == 63
 }
 
+fn test_a_worker_is_pinned_from_half_busy_and_let_go_below_a_quarter() {
+	mut p := Pin{
+		on: true
+	}
+	assert p.moves(1_000, 1_000_000) // started pinned, idle since
+	assert !p.on
+	assert !p.moves(401_000, 2_000_000) // 40% busy: not yet
+	assert p.moves(901_000, 3_000_000) // 50%
+	assert p.on
+	assert !p.moves(1_151_000, 4_000_000) // 25%: stays
+	assert p.moves(1_391_000, 5_000_000) // 24%
+	assert !p.on
+}
+
 fn test_spin_needs_two_quick_waits_and_one_slow_wait_ends_it() {
 	mut s := Spin{
 		window: 50_000

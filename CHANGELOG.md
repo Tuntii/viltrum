@@ -1,5 +1,7 @@
 # Changelog
 
+## [2.16.3](https://github.com/Tuntii/viltrum/compare/v2.16.2...v2.16.3) (2026-12-22)
+
 ## [2.16.2](https://github.com/Tuntii/viltrum/compare/v2.16.1...v2.16.2) (2026-12-21)
 
 ### Performance Improvements

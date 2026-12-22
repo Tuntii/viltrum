@@ -2,9 +2,10 @@
 
 - One worker per CPU in the process affinity mask (`Options.workers` or `VILTRUM_WORKERS` override), each with
   its own `SO_REUSEPORT` listener and epoll loop. With as many workers as CPUs in the mask, worker i is
-  pinned to the i-th of them (`Options.pin_workers`, on by default; `VILTRUM_PIN=0` turns it off); with fewer
-  the scheduler places them. A thread a handler spawns starts on its worker's CPU, so set its affinity
-  if it should run elsewhere.
+  pinned to the i-th of them while it is busy: from half of a second spent on the CPU until less than a
+  quarter is (`Options.pin_workers`, on by default; `VILTRUM_PIN=0` turns it off). A quieter worker, or
+  fewer workers than CPUs, the scheduler places. A thread a handler spawns may start on its worker's CPU,
+  so set its affinity if it should run elsewhere.
 - A worker that handles many events in one turn of its loop stops every 64 of them to answer the deferred
   responses (`c.after`) that are due and to send what it has written so far (`VILTRUM_SLICE=n` changes the
   count, `0` waits for the end of the turn).
@@ -27,7 +28,8 @@
   connections the sends of one turn of the loop go to the kernel together, in one `io_uring_enter` (Linux
   5.7 or later): output up to 4 KiB is copied into one buffer per worker for that (it grows to the busiest
   turn's output, at most 1 MiB), so the write buffer goes back to the pool at once; larger output is sent
-  at once. Readiness and reads stay on epoll. Where io_uring is unavailable (an older kernel, a seccomp
+  at once, and a turn with one or two responses to send calls `send` for each, which is cheaper then.
+  Readiness and reads stay on epoll. Where io_uring is unavailable (an older kernel, a seccomp
   profile that refuses it, as Docker's default does) or `VILTRUM_IO_URING=0` is set, each connection calls
   `send` as before. Processing pauses once
   `Options.max_pending` (1 MiB) of output waits; reading pauses while output is pending. HTTP/2 answers a

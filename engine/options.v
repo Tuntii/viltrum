@@ -10,8 +10,8 @@ pub:
 	// workers is the number of event loops; 0 means VILTRUM_WORKERS, else the CPUs
 	// in the process affinity mask.
 	workers int
-	// pin_workers keeps worker i on the i-th CPU of the affinity mask (Linux), when
-	// there are as many workers as CPUs there. VILTRUM_PIN=0 turns it off as well.
+	// pin_workers keeps worker i on the i-th CPU of the affinity mask (Linux) while it is
+	// busy, when there are as many workers as CPUs there. VILTRUM_PIN=0 turns it off as well.
 	pin_workers   bool = true
 	limits        http1.Limits
 	read_timeout  time.Duration = 30 * time.second // from a request's first byte to its last

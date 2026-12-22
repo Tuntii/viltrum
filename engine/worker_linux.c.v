@@ -23,6 +23,7 @@ fn C.epoll_create1(flags int) int
 fn C.prctl(option int, arg2 u64, arg3 u64, arg4 u64, arg5 u64) int
 fn C.epoll_ctl(epfd int, op int, fd int, event &C.epoll_event) int
 fn C.viltrum_epoll_wait(epfd int, events &C.epoll_event, maxevents int, timeout_ns i64) int
+fn C.viltrum_thread_cpu_ns() i64
 fn C.accept4(sockfd int, addr voidptr, addrlen voidptr, flags int) int
 fn C.sendfile(out_fd int, in_fd int, offset &i64, count u64) i64
 fn C.viltrum_ring_new(entries u32) voidptr
@@ -97,6 +98,7 @@ mut:
 	direct     bool // send_batch is finishing flushes: they call send()
 	slice      int  // events between due timers and sends inside a turn; 0: at its end only
 	spin       Spin // adaptive busy-poll before a blocking wait
+	pin        Pin  // the worker's CPU, kept while it is busy
 
 	drivers          []driver.Driver
 	driver_ios       []driver.DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
@@ -119,8 +121,9 @@ mut:
 }
 
 fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Router, opts Options, tls &TlsOps, hub &Hub, mut stop Stop, mut count ConnCount) {
+	mut pin := Pin{}
 	if cpu >= 0 {
-		pin_cpu(cpu) // before the worker's memory is first touched
+		pin = pin_cpu(cpu) // before the worker's memory is first touched
 	}
 	// cold: one Loop per worker, on the heap. A by-value Loop holding conns would be
 	// pinned (walked, and past 32 conns locked) around every call in the event loop
@@ -136,6 +139,7 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 		inbox:    hub.boxes[index]
 		ring:     C.viltrum_ring_new(ring_entries)
 		gc_watch: index == 0
+		pin:      pin
 		slice:    env_int('VILTRUM_SLICE', turn_slice)
 		spin:     Spin{
 			window: i64(env_int('VILTRUM_SPIN_US', int(spin_window_ns / 1000))) * 1000
@@ -1434,6 +1438,9 @@ fn (mut l Loop) close(mut c Conn) {
 }
 
 fn (mut l Loop) sweep() {
+	if l.pin.own.len > 0 && l.pin.moves(C.viltrum_thread_cpu_ns(), i64(time.sys_mono_now())) {
+		l.pin.follow()
+	}
 	if l.gc_watch {
 		l.gc_no = gc_pace(l.gc_no)
 	}

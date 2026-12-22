@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.16.4](https://github.com/Tuntii/viltrum/compare/v2.16.3...v2.16.4) (2026-12-22)
+
+### Performance Improvements
+
+* **engine:** a held connection costs less memory and fewer cache misses ([#252](https://github.com/Tuntii/viltrum/issues/252)) ([1666000](https://github.com/Tuntii/viltrum/commit/166600072f87c186b9633e45c009f12151dfa405))
+* **engine:** cheaper at low rates: pin only busy workers, send() for one or two responses ([#251](https://github.com/Tuntii/viltrum/issues/251)) ([f109286](https://github.com/Tuntii/viltrum/commit/f109286228c3a48984356811d3ec1f82cb55341e)), closes [#216](https://github.com/Tuntii/viltrum/issues/216)
+* **static:** files of 64 to 256 KB go out of memory over HTTP/2 ([#253](https://github.com/Tuntii/viltrum/issues/253)) ([2192318](https://github.com/Tuntii/viltrum/commit/21923181a484c36b5194641d15546ddb874fb062))
+* **static:** the static requests of one read share a stat ([#254](https://github.com/Tuntii/viltrum/issues/254)) ([c3d9bf7](https://github.com/Tuntii/viltrum/commit/c3d9bf7507cecdec01845e41d3a1e667f41fe35a))
+
 ## [2.16.3](https://github.com/Tuntii/viltrum/compare/v2.16.2...v2.16.3) (2026-12-22)
 
 ## [2.16.2](https://github.com/Tuntii/viltrum/compare/v2.16.1...v2.16.2) (2026-12-21)

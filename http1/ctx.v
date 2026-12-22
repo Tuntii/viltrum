@@ -104,6 +104,10 @@ pub mut:
 	stream_id    u32 // 0 for HTTP/1.1, else the HTTP/2 stream
 	proto        u8  // 0 HTTP/1.x, 2 HTTP/2, 3 HTTP/3: what protocol() reports
 	park_serial  u32 // the serial this request's wait gets if it parks
+	// one turn is a run of requests that had all been read before its first stat; the
+	// engine starts the next one, and clears stat_share after each request
+	stat_turn  u64
+	stat_share bool // the request being served may use, and leave, a stat of this turn
 mut:
 	extra  [16]HeaderPair
 	nextra int
@@ -137,6 +141,8 @@ mut:
 	fcache       []CachedFile
 	fcache_idx   map[string]int // slot + 1
 	fcache_bytes int
+	// what stat said of the paths static_files looked at last (share_stats)
+	stats []PathStat
 }
 
 pub fn Ctx.new() Ctx {
@@ -416,6 +422,7 @@ pub fn (mut c Context) begin_resumed(method Method, minor int, keep_alive bool) 
 	c.head.path = Span{}
 	c.head.query = Span{}
 	c.head.nfields = 0
+	c.stat_turn++ // the callback may change a file, as a handler may
 	c.begin(view(c.buf, 0, 0))
 }
 

@@ -78,8 +78,8 @@ through the write buffer one piece at a time over TLS. Requests pipelined behind
 a client that stops reading is cut by `write_timeout`, and the file is closed with the connection.
 
 `static_files` keeps the files it sends inline (and their `.br` / `.gz` copies) in memory, one copy per worker,
-up to 4 MiB per worker (`http1.file_cache_max`); past that, files are read from disk as before. Each request
-still runs one `stat` on the file it serves, and the copy is used only while size, mtime, inode and ctime are
+up to 4 MiB per worker (`http1.file_cache_max`); past that, files are read from disk as before. Each request is
+checked by a `stat` made after it arrived, and the copy is used only while size, mtime, inode and ctime are
 what they were when it was read, so a file rewritten in place or replaced by a rename is read again by the next
 request. A hit costs that one `stat` instead of `open`, `fstat`, `read` and `close`. HTTP/2, which has no
 `sendfile`, also keeps files up to 256 KB (`http1.file_cache_big`), in at most half of the 4 MiB. A file changed
@@ -87,6 +87,11 @@ less than 20 ms ago is served from disk and not kept yet: another write within t
 granularity (a few milliseconds) could not be told from the last. Where the time is in whole seconds that is two
 seconds. On Windows, where `stat` has neither nanoseconds nor an inode, nothing is cached.
 `Ctx.file` always reads from disk.
+
+Over HTTP/2 one read from the socket often brings many requests. Those for `static_files` share the `stat` of a
+path they have in common, as long as it was made after all of them had arrived: change a file, then ask for it,
+and the answer is the new file. A handler or callback of yours that runs in between ends the sharing, as it
+may have changed a file; behind middleware there is none, and no `stat` is used past one turn of the event loop.
 
 Opening or stat'ing a file is a blocking call on the worker, as in every event-loop server that serves from
 disk; on a local filesystem that is microseconds. Do not serve from a network filesystem that can stall.

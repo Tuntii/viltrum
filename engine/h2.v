@@ -105,6 +105,8 @@ mut:
 	files      int // file answers held back
 	pump_next  int // the slot h2_pump starts its next pass at
 	flood      int
+	rest       int     // bytes h2_process left in rbuf; -1 before its first call
+	read_ahead bool    // what was added to them last had left the socket with what was before it
 	cancels    int     // streams the client reset, or we reset for its errors
 	served     int     // requests answered
 	resets     [16]u32 // the last streams we reset, whose frames in flight are ignored
@@ -195,6 +197,7 @@ fn (mut w Worker) h2_open(mut c Conn) {
 	h.flood = 0
 	h.cancels = 0
 	h.served = 0
+	h.rest = -1
 	h.resets = [16]u32{}
 	h.reset_pos = 0
 	h.sent = 0
@@ -288,6 +291,10 @@ fn (mut w Worker) h2_fail(mut c Conn, code u32) {
 fn (mut w Worker) h2_process(mut c Conn) {
 	mut h := c.h2
 	mut off := 0
+	if h.rest < 0 || (c.rbuf.len != h.rest && !h.read_ahead) {
+		w.ctx.stat_turn++ // requests came in since: no stat made before now is for them
+	}
+	h.read_ahead = false
 	w.lend_big(mut c)
 	if !h.preface {
 		// checked here as well as on a cleartext listener: after ALPN the connection is
@@ -377,6 +384,7 @@ fn (mut w Worker) h2_process(mut c Conn) {
 			c.rbuf.len = rest
 		}
 	}
+	h.rest = rest
 	// a frame cut short or a request still coming runs under the read timeout
 	c.reading = rest > 0 || h.hstream != 0 || h.bodies > 0
 }

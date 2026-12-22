@@ -132,6 +132,40 @@ fn test_cached_body_is_left_for_h2_and_h3() {
 	assert static_get(mut c, dir, 'a.txt', '').ends_with('\r\n\r\nbbbb') && isnil(c.file_mem)
 }
 
+// share_stats: what stat said, also that there is no such file, holds for the rest of the
+// turn, for a request over HTTP/2 with no middleware and for nobody else.
+fn test_stats_are_shared_within_a_turn() {
+	dir := cache_dir('turn')
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	mut c := Ctx.new()
+	c.out = []u8{cap: 4096}
+	one := [Handler(fn (mut c Ctx) {})]
+	status := fn [dir] (mut c Ctx, proto u8, chain []Handler) int {
+		again(mut c, 'GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n')
+		c.proto = proto
+		c.chain = chain
+		c.share_stats()
+		c.static_file(dir, 'a.txt', precompressed: true)
+		c.stat_share = false
+		return c.status
+	}
+	assert status(mut c, 2, one) == 404
+	os.write_file(os.join_path(dir, 'a.txt'), 'a') or { panic(err) }
+	assert status(mut c, 2, one) == 404
+	assert status(mut c, 0, one) == 200
+	assert status(mut c, 3, one) == 200
+	two := [one[0], one[0]]
+	assert status(mut c, 2, two) == 200
+	c.stat_turn++
+	assert status(mut c, 2, one) == 200
+	os.rm(os.join_path(dir, 'a.txt')) or { panic(err) }
+	c.stat_turn++
+	assert status(mut c, 2, one) == 404
+	assert c.stats.len == stat_slots
+}
+
 // Past file_cache_max, files are still served, from disk.
 fn test_cache_stays_within_its_budget() {
 	dir := cache_dir('budget')

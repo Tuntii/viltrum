@@ -366,6 +366,7 @@ fn static_handler(dir string, opts StaticOptions) Handler {
 		...opts
 	}
 	return fn [dir, o] (mut c Ctx) {
+		c.share_stats()
 		c.static_file_at(dir, c.param('filepath') or { '' }, o)
 	}
 }

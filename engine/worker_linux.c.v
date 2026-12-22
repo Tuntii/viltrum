@@ -248,6 +248,7 @@ fn (mut l Loop) run() {
 			C.viltrum_epoll_wait(l.epfd, &events[0], max_events, wait)
 		}
 		l.now = time.ticks()
+		l.w.ctx.stat_turn++ // requests held back since the last turn get a new stat too
 		// a long turn answers due timers and sends what it wrote every slice events,
 		// not only once all of its up to max_events are handled
 		mut next := if l.slice > 0 { l.slice } else { max_events }
@@ -981,6 +982,9 @@ fn (mut l Loop) on_readable(mut c Conn) {
 		}
 		unsafe {
 			c.rbuf.len += n
+		}
+		if !isnil(c.h2) {
+			c.h2.read_ahead = !isnil(c.tls) && c.tls.read_ahead()
 		}
 		was_reading := c.reading
 		was_closing := c.ws_closing // our Close is out: the read timeout runs from then

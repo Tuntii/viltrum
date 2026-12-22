@@ -9,7 +9,7 @@ RUN curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.2/
     unzip -q /tmp/v.zip -d /opt && rm /tmp/v.zip
 ENV PATH=/opt/v:$PATH
 
-ARG VILTRUM_REF=v2.15.4
+ARG VILTRUM_REF=v2.16.4
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app
@@ -24,5 +24,5 @@ RUN apt-get -qq update && \
     apt-get -qy install --no-install-recommends libpq5 && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/server /server
-EXPOSE 8080 8081 8082 8443 8443/udp 9000
+EXPOSE 8080 8081 8082 8443 9000
 CMD ["/server"]

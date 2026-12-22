@@ -1,17 +1,29 @@
 module http1
 
+import time
+
 // The static file cache: static_file_at keeps the files it serves inline (up to
 // file_inline_max) in memory, one copy per worker, so no lock is taken. Each request
 // still stats the file, and a copy is used only while stat says what it said when
 // the copy was read (size, mtime, inode, ctime): a file rewritten or replaced on disk
 // is read again by the next request that asks for it. A hit costs one stat instead
-// of open, fstat, read and close.
+// of open, fstat, read and close. Over HTTP/2 files up to file_cache_big are kept too.
 
 // file_cache_max is what a worker's copies may hold in all; past it, files are read
 // from disk on each request as before.
 // shortcut: no eviction, so a tree larger than this keeps serving its first files from
 // memory and the rest from disk; add LRU if real trees outgrow it.
 pub const file_cache_max = 4 * 1024 * 1024
+
+// file_cache_big is the largest file kept for HTTP/2, which has no sendfile and would read
+// the file again, a frame at a time, for every response. Files past file_inline_max may
+// take half of file_cache_max, so that they do not keep the small ones out.
+pub const file_cache_big = 256 * 1024
+
+// file_settle_ns is how long a file must have been left alone before a copy is kept: two
+// writes within one tick of the filesystem's clock (up to 10 ms) leave the same times, so
+// a copy read between them would pass for the finished file until it changed again.
+const file_settle_ns = i64(20_000_000)
 
 struct CachedFile {
 mut:
@@ -34,7 +46,8 @@ fn (mut c Context) stat_pbuf(info &C.viltrum_file_info) {
 fn (mut c Context) load_pbuf(info &C.viltrum_file_info) (int, int) {
 	key := str_view(c.pbuf, 0, c.pbuf.len)
 	slot := c.fcache_idx[key] - 1 // slots are kept +1: `or {}` on a miss would allocate its error
-	if slot >= 0 && info.ino >= 0 && same_file(&c.fcache[slot].info, info) {
+	most := if c.proto == 2 { file_cache_big } else { file_inline_max }
+	if slot >= 0 && info.ino >= 0 && info.size <= most && same_file(&c.fcache[slot].info, info) {
 		return -1, slot
 	}
 	fd := c.open_pbuf(info)
@@ -42,7 +55,7 @@ fn (mut c Context) load_pbuf(info &C.viltrum_file_info) (int, int) {
 		C.viltrum_file_close(fd) // no longer a regular file since the stat
 		return -1, -1
 	}
-	if fd < 0 || info.ino < 0 || info.size > file_inline_max {
+	if fd < 0 || info.ino < 0 || info.size > most || !settled(info, time.utc().unix_nano()) {
 		return fd, -1
 	}
 	s := c.cache_fd(fd, info, slot)
@@ -54,7 +67,8 @@ fn (mut c Context) load_pbuf(info &C.viltrum_file_info) (int, int) {
 fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 	n := int(info.size)
 	old := if slot >= 0 { c.fcache[slot].data.cap } else { 0 }
-	if n > old && c.fcache_bytes + n - old > file_cache_max {
+	budget := if n > file_inline_max { file_cache_max / 2 } else { file_cache_max }
+	if n > old && c.fcache_bytes + n - old > budget {
 		return -1
 	}
 	mut s := slot
@@ -64,13 +78,9 @@ fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 		c.fcache_idx[str_view(c.pbuf, 0, c.pbuf.len).clone()] = s + 1 // cold: once per file
 	}
 	mut e := &c.fcache[s]
-	if e.data.cap < n {
-		c.fcache_bytes += n - e.data.cap
-		e.data = []u8{len: n} // cold: a new or grown file
-	}
-	unsafe {
-		e.data.len = n
-	}
+	// never into the old copy: an HTTP/2 stream may still be sending from it
+	c.fcache_bytes += n - old
+	e.data = []u8{len: n} // cold: a new or changed file
 	if read_at(fd, e.data.data, n, 0) != n {
 		e.info.kind = 0 // never matches: read again next time
 		return -1
@@ -78,6 +88,13 @@ fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 	C.viltrum_file_close(fd)
 	e.info = *info
 	return s
+}
+
+// settled reports whether info's file last changed long enough before now for a copy of it
+// to be kept. By its ctime, which every write moves and no program can set back.
+fn settled(info &C.viltrum_file_info, now i64) bool {
+	wait := if info.ctime_ns == 0 { i64(2_000_000_000) } else { file_settle_ns } // some filesystems keep whole seconds
+	return now - (info.ctime * 1_000_000_000 + info.ctime_ns) >= wait
 }
 
 // same_file reports whether a and b describe the same bytes on disk.

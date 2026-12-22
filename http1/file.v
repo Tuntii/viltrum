@@ -312,7 +312,7 @@ fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, conten
 		c.answer_head(status, content_type, coding, n)
 		return
 	}
-	if n > file_inline_max {
+	if n > file_inline_max && slot < 0 {
 		c.answer_head(status, content_type, coding, n)
 		c.file_fd = fd
 		c.file_off = off
@@ -323,6 +323,7 @@ fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, conten
 	c.answer_head(status, content_type, coding, n)
 	if slot >= 0 && c.proto >= 2 {
 		c.file_mem = unsafe { &u8(c.fcache[slot].data.data) + off }
+		c.file_off = 0
 		c.file_left = n
 		return
 	}

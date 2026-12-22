@@ -43,7 +43,8 @@ mut:
 	send_win  i64  // what we may still send on it
 	out       []u8 // response body held back, from out_off
 	out_off   int
-	file_fd   int = -1 // a file answer, sent after out
+	file_fd   int = -1             // a file answer, sent after out: from here, or from file_mem
+	file_mem  &u8 = unsafe { nil } // the worker's copy of it (Ctx.file_mem)
 	file_off  i64
 	file_left i64
 	trailer   []u8 // trailer fields as lines, sent after out
@@ -454,6 +455,7 @@ fn (mut h H2Conn) release(i int) {
 		s.file_fd = -1
 		h.files--
 	}
+	s.file_mem = unsafe { nil } // the cache may have dropped it: free for the GC
 	s.file_left = 0
 	s.id = 0
 	h.open--
@@ -1203,12 +1205,13 @@ fn (mut w Worker) h2_error(mut c Conn, id u32, status int, reason string, send_w
 // head into a HEADERS block, the body (and the file after it, when file_fd >= 0)
 // into DATA as the windows allow, the stream's starting at send_win. What they hold
 // back waits on the stream. With open set the head alone goes, a stream's: its body
-// follows. A body in the file cache (Ctx.file_mem) comes from mem. False when the
-// stream was reset instead.
+// follows. A body in the file cache (Ctx.file_mem) comes from mem: a large one in pieces,
+// like a file. False when the stream was reset instead.
 fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file_left i64, send_win i64, open bool, mem &u8) bool {
 	mut h := c.h2
 	out := w.h2out
-	has_file := file_fd >= 0 && file_left > 0
+	big_mem := !isnil(mem) && file_left > http1.file_inline_max
+	has_file := (file_fd >= 0 && file_left > 0) || big_mem
 	if file_fd >= 0 && !has_file {
 		http1.close_file(file_fd) // an empty file: nothing to send from it
 	}
@@ -1219,7 +1222,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 		p++
 	}
 	if p != 12 || out[9] < `2` || out[9] > `9` {
-		if has_file {
+		if file_fd >= 0 && has_file {
 			http1.close_file(file_fd)
 		}
 		w.h2_reset(mut c, id, http2.err_internal)
@@ -1242,7 +1245,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	}
 	if hend + 4 > out.len {
 		// no empty line: not a head our writer makes
-		if has_file {
+		if file_fd >= 0 && has_file {
 			http1.close_file(file_fd)
 		}
 		w.h2_reset(mut c, id, http2.err_internal)
@@ -1278,7 +1281,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	p = hend + 4 // past the last field's CRLF and the empty line
 	mut bp := unsafe { &u8(out.data) + p }
 	mut body_len := out.len - p
-	if !isnil(mem) {
+	if !isnil(mem) && !big_mem {
 		bp = unsafe { mem }
 		body_len = int(file_left)
 	}
@@ -1310,10 +1313,14 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	}
 	h.held += body_len - k
 	if has_file {
-		s.file_fd = file_fd
 		s.file_off = file_off
 		s.file_left = file_left
-		h.files++
+		if big_mem {
+			s.file_mem = unsafe { mem }
+		} else {
+			s.file_fd = file_fd
+			h.files++
+		}
 	}
 	s.sending = true
 	h.sending++
@@ -1555,7 +1562,13 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
 	} else {
 		u8(0)
 	}, s.id)
-	got := http1.read_at(s.file_fd, unsafe { &u8(c.wbuf.data) + c.wbuf.len }, k, s.file_off)
+	at := unsafe { &u8(c.wbuf.data) + c.wbuf.len }
+	mut got := i64(k)
+	if isnil(s.file_mem) {
+		got = http1.read_at(s.file_fd, at, k, s.file_off)
+	} else {
+		unsafe { C.memcpy(at, s.file_mem + s.file_off, k) }
+	}
 	if got != k {
 		// the file shrank: the promised length cannot be kept
 		unsafe {

@@ -78,7 +78,8 @@ through the write buffer one piece at a time over TLS. Requests pipelined behind
 a client that stops reading is cut by `write_timeout`, and the file is closed with the connection.
 
 `static_files` keeps the files it sends inline (and their `.br` / `.gz` copies) in memory, one copy per worker,
-up to 4 MiB per worker (`http1.file_cache_max`); past that, files are read from disk as before. Each request
+up to 4 MiB per worker (`http1.file_cache_max`); past that, files are read from disk as before. HTTP/2, which
+has no `sendfile`, also keeps files up to 256 KB (`http1.file_cache_big`), in at most half of that. Each request
 still runs one `stat` on the file it serves, and the copy is used only while size, mtime, inode and ctime are
 what they were when it was read, so a file rewritten in place or replaced by a rename is read again by the next
 request. A hit costs that one `stat` instead of `open`, `fstat`, `read` and `close`. One case escapes it: a

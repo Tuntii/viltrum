@@ -124,3 +124,44 @@ fn test_cache_stays_within_its_budget() {
 		assert c.fcache.len == file_cache_max / file_inline_max
 	}
 }
+
+// Files past file_inline_max are kept for HTTP/2 only, and leave half of the budget to
+// the small ones.
+fn test_large_files_are_kept_for_h2() {
+	dir := cache_dir('large')
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	n := file_cache_max / file_cache_big
+	for i in 0 .. n {
+		os.write_file(os.join_path(dir, '${i}.bin'), '${i % 10}'.repeat(file_cache_big)) or {
+			panic(err)
+		}
+	}
+	os.write_file(os.join_path(dir, 'over.bin'), 'x'.repeat(file_cache_big + 1)) or { panic(err) }
+	os.write_file(os.join_path(dir, 'small.txt'), 'small') or { panic(err) }
+	mut c := Ctx.new()
+	c.send_date = false
+	c.out = []u8{cap: 4096}
+	c.proto = 2
+	for name in ['over.bin', '0.bin', '0.bin', 'small.txt'] {
+		static_get(mut c, dir, name, '')
+		$if !windows {
+			assert isnil(c.file_mem) == (name == 'over.bin'), name
+			assert (c.file_fd >= 0) == (name == 'over.bin'), name
+		}
+		close_fd(c.file_fd)
+	}
+	// HTTP/1.1 has sendfile: it opens the file although there is a copy
+	c.proto = 0
+	static_get(mut c, dir, '0.bin', '')
+	assert c.file_fd >= 0 && c.file_left == file_cache_big && isnil(c.file_mem)
+	close_fd(c.file_fd)
+	c.proto = 2
+	for i in 0 .. n {
+		static_get(mut c, dir, '${i}.bin', '')
+		assert c.file_left == file_cache_big
+		close_fd(c.file_fd)
+	}
+	assert c.fcache_bytes <= file_cache_max / 2
+}

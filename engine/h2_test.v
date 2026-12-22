@@ -967,6 +967,44 @@ fn test_cached_file_answer() {
 	assert c.h2.open == 0 && c.h2.sending == 0
 }
 
+// A larger one goes out of the cache in pieces, with no file open. A rewrite in the middle
+// is for the requests after it: the response under way keeps the bytes it began with.
+fn test_large_cached_file_answer() {
+	path := os.join_path(os.temp_dir(), 'viltrum_h2_static_test.bin')
+	defer {
+		os.rm(path) or {}
+	}
+	first := []u8{len: 150000, init: u8(index * 11)}
+	second := []u8{len: 150000, init: u8(index * 7)}
+	os.write_file_array(path, first) or { panic(err) }
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	feed(mut w, mut c, window_update(0, 1 << 20))
+	feed(mut w, mut c, cl.get(1, '/static'))
+	mut r := cl.responses(parse(take(mut w, mut c)))
+	mut got := r[1].body.clone()
+	assert r[1].headers['content-length'] == '150000' && got.len == 65535 && !r[1].ended
+	$if !windows {
+		assert c.h2.files == 0
+	}
+	time.sleep(20 * time.millisecond) // past the filesystem's timestamp granularity
+	os.write_file_array(path, second) or { panic(err) }
+	mut b := cl.get(3, '/static')
+	b << window_update(3, 1 << 20)
+	feed(mut w, mut c, b)
+	r = cl.responses(parse(take(mut w, mut c)))
+	assert r[3].ended && r[3].body == second
+	$if !windows {
+		gc_collect() // the first copy lives on in stream 1 alone
+		feed(mut w, mut c, window_update(1, 1 << 20))
+		r = cl.responses(parse(take(mut w, mut c)))
+		got << r[1].body
+		assert r[1].ended && got == first
+		assert c.h2.open == 0 && c.h2.sending == 0
+	}
+}
+
 fn test_continuation() {
 	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
 	mut c := open(mut w, [])

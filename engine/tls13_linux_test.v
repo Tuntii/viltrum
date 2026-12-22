@@ -341,3 +341,40 @@ fn test_key_update_limits() {
 	pass(mut a2, mut b2)
 	assert b2.open_next() == -2
 }
+
+// Two records that came in with one recv are read one at a time: the second had been read
+// ahead. One that came in later had not, nor has the first of a session.
+fn test_read_ahead() {
+	if !aesgcm_supported {
+		return
+	}
+	mut cache := &GcmCache{}
+	defer { cache.release() }
+	mut sv := [2]i32{}
+	assert C.socketpair(C.AF_UNIX, C.SOCK_STREAM, 0, &sv[0]) == 0
+	mut a, b := cache.pair(false)
+	mut t := TlsConn{
+		fast: true
+	}
+	t.r13 = *b
+	fd := int(sv[1])
+	mut buf := []u8{len: 64}
+	for batch in [['one', 'two', 'six'], ['ten']] {
+		for msg in batch {
+			a.seal(msg.str, msg.len, ct_app)
+		}
+		assert C.send(int(sv[0]), a.out.data, a.out.len, 0) == a.out.len
+		unsafe {
+			a.out.len = 0
+		}
+		t.r13.drained = false // epoll reported it
+		for i, msg in batch {
+			assert t.read13(fd, buf.data, buf.len) == 3 && buf[..3].bytestr() == msg
+			assert t.read_ahead() == (i > 0), msg
+		}
+	}
+	t.r13.start()
+	assert !t.read_ahead()
+	C.close(int(sv[0]))
+	C.close(int(sv[1]))
+}

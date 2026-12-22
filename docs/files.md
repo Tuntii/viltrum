@@ -86,6 +86,11 @@ rewrite that keeps the size and lands within the filesystem's timestamp granular
 write the copy was read after. On Windows, where `stat` has neither nanoseconds nor an inode, nothing is cached.
 `Ctx.file` always reads from disk.
 
+Over HTTP/2 one read from the socket often brings many requests. Those for `static_files` share the `stat` of a
+path they have in common, as long as it was made after all of them had arrived: change a file, then ask for it,
+and the answer is the new file. A handler of yours among them ends the sharing, as it may have changed a file;
+behind middleware there is none, and no `stat` is used past one turn of the event loop.
+
 Opening or stat'ing a file is a blocking call on the worker, as in every event-loop server that serves from
 disk; on a local filesystem that is microseconds. Do not serve from a network filesystem that can stall.
 

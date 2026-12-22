@@ -19,13 +19,64 @@ mut:
 	data []u8
 }
 
+// PathStat is what stat said of path, a file or not, in one turn.
+struct PathStat {
+mut:
+	info C.viltrum_file_info
+	turn u64
+	n    int
+	path [stat_path_max]u8
+}
+
+const stat_path_max = 116 // a longer path is stat'ed by every request
+const stat_slots = 256 // one path each, by hash: another that lands there takes it over
+
+// share_stats lets the request being served use a stat made for another one of the same
+// turn. A turn holds only requests read before its first stat, so whoever changes a file
+// and then asks for it gets a stat made after the change. App.static_files calls this
+// first; it does nothing behind middleware, which may change files itself, nor outside
+// HTTP/2, where one read seldom holds more than one request.
+pub fn (mut c Context) share_stats() {
+	c.stat_share = c.proto == 2 && c.chain.len == 1
+}
+
 // stat_pbuf describes the path in pbuf in info without opening it.
 fn (mut c Context) stat_pbuf(info &C.viltrum_file_info) {
+	n := c.pbuf.len
+	mut e := unsafe { &PathStat(nil) }
+	if c.stat_share && n <= stat_path_max {
+		e = c.stat_slot()
+		if e.turn == c.stat_turn && e.n == n && unsafe { vmemcmp(&e.path[0], c.pbuf.data, n) } == 0 {
+			unsafe { C.memcpy(info, &e.info, sizeof(C.viltrum_file_info)) }
+			return
+		}
+	}
 	c.pbuf << 0
 	C.viltrum_file_stat(c.pbuf.data, info)
 	unsafe {
 		c.pbuf.len--
 	}
+	if !isnil(e) {
+		e.turn = c.stat_turn
+		e.n = n
+		unsafe {
+			C.memcpy(&e.path[0], c.pbuf.data, n)
+			C.memcpy(&e.info, info, sizeof(C.viltrum_file_info))
+		}
+	}
+}
+
+// stat_slot is where the path in pbuf is remembered (FNV-1a).
+fn (mut c Context) stat_slot() &PathStat {
+	if c.stats.len == 0 {
+		c.stats = []PathStat{len: stat_slots} // cold: once per worker that serves files over HTTP/2
+	}
+	p := unsafe { &u8(c.pbuf.data) }
+	mut h := u32(2166136261)
+	for i in 0 .. c.pbuf.len {
+		h = (h ^ unsafe { p[i] }) * 16777619
+	}
+	return &c.stats[(h ^ (h >> 15)) % stat_slots]
 }
 
 // load_pbuf is the regular file in pbuf, which stat_pbuf described in info: an fcache

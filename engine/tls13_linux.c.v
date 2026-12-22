@@ -57,6 +57,7 @@ mut:
 	out     []u8 // sealed records on their way out
 	out_off int  // bytes of out already sent
 	drained bool // the last recv came back short: the socket is empty until epoll says
+	old     bool // read_ahead was asked about the last recv's bytes before
 	ku_owed bool // the peer asked for a KeyUpdate; ours goes before the next record
 	ku_seen int  // KeyUpdates the peer sent: each costs a key schedule, so capped
 }
@@ -323,6 +324,7 @@ fn (mut r Tls13) start() {
 	r.pt_end = 0
 	r.out_off = 0
 	r.drained = false
+	r.old = false
 	r.ku_owed = false
 	r.ku_seen = 0
 }
@@ -424,11 +426,20 @@ fn (mut t TlsConn) read13(fd int, buf &u8, n int) int {
 			return -2
 		}
 		r.drained = m < room
+		r.old = false
 		unsafe {
 			r.inb.len += m
 		}
 	}
 	return -2
+}
+
+// read_ahead reports whether what read just returned had come in with a recv that some
+// earlier read made; only a fast session knows. Asked once after each read.
+fn (mut t TlsConn) read_ahead() bool {
+	old := t.fast && !t.ktls && t.r13.old
+	t.r13.old = true
+	return old
 }
 
 // open_next opens the next whole record in inb: 1 when it was handled (content now

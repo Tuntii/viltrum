@@ -2,6 +2,7 @@ module engine
 
 import os
 import rand
+import sync.stdatomic
 import time
 import viltrum.http1
 import viltrum.http2
@@ -187,6 +188,9 @@ fn h2_router() &router.Router {
 	r.add(.get, '/gen', [http1.Handler(h2_gen)]) or { panic(err) }
 	r.add(.get, '/sub', [http1.Handler(h2_sub)]) or { panic(err) }
 	r.add(.get, '/now', [http1.Handler(h2_now)]) or { panic(err) }
+	r.add(.get, '/dir/*f', [http1.Handler(h2_dir_file)]) or { panic(err) }
+	r.add(.get, '/built/*f', [http1.Handler(h2_dir_build), h2_dir_file]) or { panic(err) }
+	r.add(.get, '/build', [http1.Handler(h2_dir_build)]) or { panic(err) }
 	return r
 }
 
@@ -1768,4 +1772,253 @@ fn test_flood_counts_every_idle_frame() {
 		feed(mut w, mut c, b)
 		assert goaway_code(parse(take(mut w, mut c))) == http2.err_enhance_your_calm, name
 	}
+}
+
+// --- a stat shared by the static_files requests of one read (http1/file_cache.v) ---
+
+const h2_dir = os.join_path(os.temp_dir(), 'viltrum_h2_dir_${os.getpid()}')
+
+// h2_dir_file is what App.static_files registers.
+fn h2_dir_file(mut c http1.Ctx) {
+	c.share_stats()
+	c.static_file(h2_dir, c.param('f') or { '' }, precompressed: true)
+}
+
+// h2_dir_build, a handler or middleware, makes built.txt one byte longer.
+fn h2_dir_build(mut c http1.Ctx) {
+	path := os.join_path(h2_dir, 'built.txt')
+	os.write_file(path, (os.read_file(path) or { '' }) + 'b') or { panic(err) }
+	c.next()
+	if !c.responded {
+		c.text(200, 'ok')
+	}
+}
+
+// h2_put replaces a file of h2_dir as a deploy does, by a rename.
+fn h2_put(name string, text string) {
+	path := os.join_path(h2_dir, name)
+	$if windows {
+		os.write_file(path, text) or { panic(err) }
+	} $else {
+		os.write_file(path + '.new', text) or { panic(err) }
+		os.rename(path + '.new', path) or { panic(err) }
+	}
+}
+
+// h2_settle lets a file grow old enough for the cache to keep a copy, which is what a
+// stale stat would bring back.
+fn h2_settle() {
+	time.sleep(30 * time.millisecond)
+}
+
+fn h2_dir_reset() {
+	os.rmdir_all(h2_dir) or {}
+	os.mkdir_all(h2_dir) or { panic(err) }
+}
+
+// The first request after a change gets the new file, whatever was stat'ed before it: on
+// the same connection or another, alone or one of many in a read, whether the file was
+// replaced, or its compressed copy came or went.
+fn test_a_changed_file_is_in_the_next_answer() {
+	h2_dir_reset()
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut conns := [open(mut w, []), open(mut w, [])]
+	mut cls := [Client{}, Client{}]
+	mut id := u32(1)
+	for round in 0 .. 24 {
+		text := 'x'.repeat(round + 1) // sizes differ: no waiting for the clock to tick
+		h2_put('a.txt', text)
+		want := if round % 3 == 0 {
+			h2_put('a.txt.br', 'br' + text)
+			'br' + text
+		} else {
+			os.rm(os.join_path(h2_dir, 'a.txt.br')) or {}
+			text
+		}
+		if round % 2 == 0 {
+			h2_settle()
+		}
+		k := round / 2 % 2
+		mut b := []u8{}
+		n := if round % 4 == 0 { 1 } else { 8 }
+		for i in 0 .. n {
+			b << frame(http2.frame_headers, http2.flag_end_headers | http2.flag_end_stream, id +
+				u32(2 * i), cls[k].block([':method: GET', ':scheme: http', ':path: /dir/a.txt',
+				':authority: x', 'accept-encoding: br']))
+		}
+		mut c := conns[k]
+		feed(mut w, mut c, b)
+		r := cls[k].responses(parse(take(mut w, mut c)))
+		for i in 0 .. n {
+			assert r[id + u32(2 * i)].body.bytestr() == want, 'round ${round}, request ${i}'
+		}
+		id += u32(2 * n)
+	}
+}
+
+// Requests that had arrived before the change share the stat made for the first of them,
+// also when they wait in rbuf; a request that comes in behind them does not, nor does one
+// whose frame was only half there.
+fn test_a_stat_is_shared_only_by_requests_already_read() {
+	h2_dir_reset()
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	old := 'o'.repeat(20000)
+	new := 'n'.repeat(20001)
+	for late in [false, true] {
+		h2_put('a.txt', old)
+		h2_settle()
+		mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+		mut c := open(mut w, [])
+		mut cl := Client{}
+		feed(mut w, mut c, window_update(0, 1 << 20))
+		for i in 0 .. 4 {
+			c.rbuf << cl.get(u32(2 * i + 1), '/dir/a.txt')
+		}
+		last := cl.get(9, '/dir/a.txt')
+		c.rbuf << last[..last.len / 2]
+		w.process(mut c)
+		mut out := take(mut w, mut c)
+		assert c.rbuf.len > last.len, 'some of the read waits'
+		h2_put('a.txt', new)
+		if late {
+			c.rbuf << last[last.len / 2..]
+		}
+		out << feed_all(mut w, mut c, [])
+		if !late {
+			$if !windows { // nothing is cached there, so the file is opened again
+				r := cl.responses(parse(out))
+				assert r[7].body.bytestr() == old // from the shared stat
+			}
+			continue
+		}
+		r := cl.responses(parse(out))
+		assert r[1].body.bytestr() == old
+		assert r[9].body.bytestr() == new
+	}
+}
+
+// TLS hands out what one recv brought record by record: read_ahead tells process so. A
+// connection's first bytes never count as read ahead, since nothing noted that recv.
+fn test_a_stat_is_shared_by_the_records_of_one_recv() {
+	h2_dir_reset()
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	mut want := ['1', '1', '333', '4444']
+	$if windows {
+		want[1] = '22' // nothing is cached there, so the file is opened again
+	}
+	for i in 0 .. 3 {
+		h2_put('a.txt', '${i + 1}'.repeat(i + 1))
+		h2_settle()
+		c.h2.read_ahead = i == 1
+		id := u32(2 * i + 1)
+		feed(mut w, mut c, cl.get(id, '/dir/a.txt'))
+		assert cl.responses(parse(take(mut w, mut c)))[id].body.bytestr() == want[i]
+	}
+	h2_put('a.txt', '4444')
+	mut c2 := new_conn()
+	w.h2_open(mut c2) // as after ALPN
+	c2.h2.read_ahead = true
+	mut cl2 := Client{}
+	mut b := http2.preface.bytes()
+	b << settings([])
+	b << cl2.get(1, '/dir/a.txt')
+	feed(mut w, mut c2, b)
+	assert cl2.responses(parse(take(mut w, mut c2)))[1].body.bytestr() == want[3]
+}
+
+// A handler, or middleware before static_files, may write a file: what follows it in the
+// same read sees that.
+fn test_no_stat_is_shared_across_a_handler() {
+	h2_dir_reset()
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	h2_put('built.txt', 'b')
+	h2_settle()
+	mut w := new_worker(h2_router(), Options{ send_date: false }, 0)
+	mut c := open(mut w, [])
+	mut cl := Client{}
+	mut b := []u8{}
+	for i, path in ['/dir/built.txt', '/build', '/dir/built.txt', '/built/built.txt',
+		'/built/built.txt', '/dir/built.txt'] {
+		b << cl.get(u32(2 * i + 1), path)
+	}
+	feed(mut w, mut c, b)
+	r := cl.responses(parse(take(mut w, mut c)))
+	assert [u32(1), 5, 7, 9, 11].map(r[it].body.len) == [1, 2, 3, 4, 4]
+}
+
+// h2_dir_reader asks for v.txt in batches on two connections of its own worker until the
+// writer is done, and returns how often an answer was older than what was on disk when its
+// batch was sent, or -1 when it got no batch in.
+fn h2_dir_reader(r &router.Router, version &u64, last u64) int {
+	mut w := new_worker(r, Options{ send_date: false }, 0)
+	mut conns := [open(mut w, []), open(mut w, [])]
+	mut cls := [Client{}, Client{}]
+	mut stale := -1
+	for id := u32(1); true; id += 16 {
+		for k in 0 .. 2 {
+			on_disk := stdatomic.load_u64(version)
+			if on_disk == last {
+				return stale
+			}
+			mut b := window_update(0, 640) // about what a batch takes
+			for i in 0 .. 8 {
+				b << cls[k].get(id + u32(2 * i), '/dir/v.txt')
+			}
+			mut c := conns[k]
+			feed(mut w, mut c, b)
+			rs := cls[k].responses(parse(take(mut w, mut c)))
+			stale = if stale < 0 { 0 } else { stale }
+			for i in 0 .. 8 {
+				if rs[id + u32(2 * i)].body.bytestr().all_before(' ').u64() < on_disk {
+					stale++
+				}
+			}
+		}
+	}
+	return stale
+}
+
+// The same with a file replaced all the time while three workers answer batches: no answer
+// is older than what was on disk when its request was sent. Not on Windows, where a file
+// being read cannot be replaced.
+fn test_no_stale_answer_while_a_file_is_replaced() {
+	$if windows {
+		return
+	}
+	h2_dir_reset()
+	defer {
+		os.rmdir_all(h2_dir) or {}
+	}
+	h2_put('v.txt', '0 ')
+	version := unsafe { &u64(malloc(8)) }
+	stdatomic.store_u64(version, 0)
+	last := u64(200)
+	r := h2_router()
+	mut readers := []thread int{}
+	for _ in 0 .. 3 {
+		readers << spawn h2_dir_reader(r, version, last)
+	}
+	for v in u64(1) .. last + 1 {
+		// the size differs from that of the last 60: an inode number may come back
+		h2_put('v.txt', '${v} ' + 'x'.repeat(int(v % 61)))
+		stdatomic.store_u64(version, v)
+		if v % 5 == 0 {
+			h2_settle()
+		} else {
+			time.sleep(time.millisecond)
+		}
+	}
+	assert readers.wait() == [0, 0, 0]
 }

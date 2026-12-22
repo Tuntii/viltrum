@@ -3,11 +3,11 @@ module http1
 import time
 
 // The static file cache: static_file_at keeps the files it serves inline (up to
-// file_inline_max), and over HTTP/2 those up to file_cache_big, in memory, one copy per
-// worker, so no lock is taken. Each request still stats the file, and a copy is used
-// only while stat says what it said when the copy was read (size, mtime, inode, ctime):
-// a file rewritten or replaced on disk is read again by the next request that asks for
-// it. A hit costs one stat instead of open, fstat, read and close.
+// file_inline_max) in memory, one copy per worker, so no lock is taken. Each request
+// still stats the file, and a copy is used only while stat says what it said when
+// the copy was read (size, mtime, inode, ctime): a file rewritten or replaced on disk
+// is read again by the next request that asks for it. A hit costs one stat instead
+// of open, fstat, read and close. Over HTTP/2 files up to file_cache_big are kept too.
 
 // file_cache_max is what a worker's copies may hold in all; past it, files are read
 // from disk on each request as before.
@@ -93,7 +93,8 @@ fn (mut c Context) cache_fd(fd int, info &C.viltrum_file_info, slot int) int {
 // settled reports whether info's file last changed long enough before now for a copy of it
 // to be kept. By its ctime, which every write moves and no program can set back.
 fn settled(info &C.viltrum_file_info, now i64) bool {
-	return now - (info.ctime * 1_000_000_000 + info.ctime_ns) >= file_settle_ns
+	wait := if info.ctime_ns == 0 { i64(2_000_000_000) } else { file_settle_ns } // some filesystems keep whole seconds
+	return now - (info.ctime * 1_000_000_000 + info.ctime_ns) >= wait
 }
 
 // same_file reports whether a and b describe the same bytes on disk.

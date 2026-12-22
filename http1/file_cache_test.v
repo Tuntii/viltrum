@@ -56,6 +56,8 @@ fn test_writes_within_a_clock_tick() {
 	assert !settled(&info, at) && !settled(&info, at + file_settle_ns - 1)
 	assert !settled(&info, at - 3_600_000_000_000) // the clock was set back
 	assert settled(&info, at + file_settle_ns)
+	info.ctime_ns = 0 // as on a filesystem that keeps whole seconds
+	assert !settled(&info, at + 1_900_000_000) && settled(&info, at + 2_000_000_000)
 }
 
 // Cached copies follow the disk: a rewrite of the same size, a file replaced by

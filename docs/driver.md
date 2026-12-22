@@ -31,7 +31,9 @@ d.send(t, ...)       ---->    writes the request
    driver with the request.
 4. The driver finishes the ticket with `io.resume(t, val)` or `io.resume_err(t, err)`.
 5. `cb(mut c, arg)` runs on the worker that parked, with `c.resumed()`: `.err` and `.val`. After
-   `timeout_ms` it runs with `.err == .timeout` instead.
+   `timeout_ms` it runs with `.err == .timeout` instead. A negative `timeout_ms` sets no timer: the driver
+   keeps its own deadlines and must resume every ticket it takes. `viltrum.pg` parks this way, because a
+   timer per query outlives almost every query and the timer heap grows with the request rate.
 
 The request is gone by the time `cb` runs, as with `c.after`: what `cb` needs comes in `arg` or through the
 driver. `cb` may park again.

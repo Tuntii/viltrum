@@ -1,7 +1,30 @@
-module engine
+module pg
 
-import time
+import viltrum.driver
 import viltrum.http1
+
+// NoIo stands in for the worker in tests that drive a Client by hand.
+struct NoIo {}
+
+fn (mut n NoIo) resume(t driver.Ticket, val u64) {}
+
+fn (mut n NoIo) watch(fd int, read bool, write bool) {}
+
+fn (mut n NoIo) unwatch(fd int) {}
+
+fn (mut n NoIo) wake_at(ns u64) {}
+
+fn (mut n NoIo) resume_err(t driver.Ticket, err driver.ResumedErr) {}
+
+fn new_test_client(user string, password string) Client {
+	return Client{
+		io:   &NoIo{}
+		spec: &Spec{
+			user:     user
+			password: password
+		}
+	}
+}
 
 fn test_bind_execute_sync() {
 	mut x := http1.Ctx.new()
@@ -23,37 +46,53 @@ fn test_bind_execute_sync() {
 	assert b == want
 }
 
+// One-digit names, counts and lengths are written as one block, longer ones digit by digit.
+fn test_short_and_long_numbers() {
+	mut x := http1.Ctx.new()
+	x.begin([]u8{})
+	mut b := []u8{}
+	pg_put_query(mut b, &x, 0)
+	mut want := [u8(`B`), 0, 0, 0, 14, 0, `v`, `0`, 0, 0, 0, 0, 0, 0, 0]
+	want << [u8(`E`), 0, 0, 0, 9, 0, 0, 0, 0, 0, `S`, 0, 0, 0, 4]
+	assert b == want
+
+	x.bind_str('SET')
+	x.bind_str('0123456789')
+	x.bind_null()
+	b.clear()
+	rd_put_cmd(mut b, &x)
+	assert b.bytestr() == '*3\r\n\$3\r\nSET\r\n\$10\r\n0123456789\r\n\$0\r\n\r\n'
+	b.clear()
+	rd_put_len(mut b, `:`, -7)
+	assert b.bytestr() == ':-7\r\n'
+}
+
 fn test_startup_message() {
-	spec := new_postgres('postgres://bench:pw@127.0.0.1:5433/hello', PgOptions{}) or { panic(err) }
+	spec := new_postgres('postgres://bench:pw@127.0.0.1:5433/hello', Options{}) or { panic(err) }
 	assert spec.user == 'bench' && spec.password == 'pw' && spec.database == 'hello'
 	assert spec.addr.port() or { 0 } == 5433
 	mut b := []u8{}
-	pg_put_startup(mut b, &spec)
+	pg_put_startup(mut b, spec)
 	assert http1.pg_be32(b, 0) == b.len && http1.pg_be32(b, 4) == 196608
 	assert b[8..].bytestr() == 'user\0bench\0database\0hello\0client_encoding\0UTF8\0\0'
 	// the database defaults to the user's name
-	spec2 := new_postgres('postgresql://ann@localhost', PgOptions{}) or { panic(err) }
+	spec2 := new_postgres('postgresql://ann@localhost', Options{}) or { panic(err) }
 	assert spec2.database == 'ann' && spec2.addr.port() or { 0 } == 5432
-	if _ := new_postgres('mysql://a@b/c', PgOptions{}) {
+	if _ := new_postgres('mysql://a@b/c', Options{}) {
 		assert false
 	}
-	if _ := new_postgres('postgres://a@b/c?sslmode=require', PgOptions{}) {
+	if _ := new_postgres('postgres://a@b/c?sslmode=require', Options{}) {
 		assert false
 	}
-	if _ := new_postgres('postgres://127.0.0.1/c', PgOptions{}) {
+	if _ := new_postgres('postgres://127.0.0.1/c', Options{}) {
 		assert false
 	}
 }
 
 // RFC 7677's SCRAM-SHA-256 example: user "user", password "pencil".
 fn test_scram_sha_256() {
-	mut p := PgPool{
-		spec: PgSpec{
-			user:     'user'
-			password: 'pencil'
-		}
-	}
-	mut peer := PgPeer{
+	mut p := new_test_client('user', 'pencil')
+	mut peer := Peer{
 		bare: 'n=user,r=rOprNGfwEbeRWgbNEkqO'
 	}
 	server_first := 'r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF\$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096'
@@ -74,13 +113,8 @@ fn test_scram_sha_256() {
 }
 
 fn test_md5_password() {
-	mut p := PgPool{
-		spec: PgSpec{
-			user:     'bench'
-			password: 'pw'
-		}
-	}
-	mut peer := PgPeer{}
+	mut p := new_test_client('bench', 'pw')
+	mut peer := Peer{}
 	assert !(peer.login(mut p, `R`, [u8(0), 0, 0, 5, `s`, `a`, `l`, `t`]) or { panic(err) })
 	// md5(md5("pwbench") + "salt"), as Postgres computes it
 	assert peer.wbuf[0] == `p` && peer.wbuf[5..8].bytestr() == 'md5' && peer.wbuf.len == 5 + 35 + 1
@@ -90,22 +124,4 @@ fn test_md5_password() {
 	if _ := peer.login(mut p, `E`, e) {
 		assert false
 	}
-}
-
-// A database that is down fails every connection: its name is resolved again at most
-// once a second, not once per failure.
-fn test_pg_host_resolves_at_most_once_a_second() {
-	mut h := &HostAddr{
-		name: '127.0.0.1:1'
-	}
-	h.refresh()
-	first := h.last
-	assert first != 0
-	time.sleep(100 * time.millisecond) // the resolve has finished
-	h.refresh()
-	assert h.last == first
-	// a spec built without a URL has no name: nothing to resolve
-	mut bare := &HostAddr{}
-	bare.refresh()
-	assert bare.last == 0
 }

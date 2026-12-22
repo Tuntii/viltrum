@@ -177,13 +177,7 @@ pub mut:
 	ready     []&Peer
 	fails     []Fail
 	peer_free []&Peer
-	// the Postgres client (pg.v), the same way: a pool per database, connections to
-	// write or connect on this turn, queries to answer at once, closed connections
-	pgpools  []PgPool
-	pg_ready []&PgPeer
-	pg_fails []PgFail
-	pg_free  []&PgPeer
-	refused  http1.HttpError // why frame_fast_n refused the last request
+	refused   http1.HttpError // why frame_fast_n refused the last request
 }
 
 pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
@@ -200,11 +194,6 @@ pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
 	w.st.worker = index
 	for spec in opts.upstreams {
 		w.pools << Pool{
-			spec: spec
-		}
-	}
-	for spec in opts.postgres {
-		w.pgpools << PgPool{
 			spec: spec
 		}
 	}
@@ -587,12 +576,9 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
 		}
 	}
 	w.timers = Timers{}
-	// no event loop here to reach an upstream or a database: a fetch or a query is
-	// answered .timeout at once
+	// no event loop here to reach an upstream: a fetch is answered .timeout at once
 	w.ready.clear()
 	w.fails.clear()
-	w.pg_ready.clear()
-	w.pg_fails.clear()
 }
 
 // inline_file appends what is left of a streamed file to wbuf, for process_waiting:
@@ -641,8 +627,14 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.pending.close = x.close_after
 		// park_names gave a park's ticket this same serial
 		c.pending.serial = next_serial(c.pending.serial)
-		c.pending.due = time.sys_mono_now() + u64(x.defer_ms) * 1_000_000
 		c.pending.token = x.defer_token
+		if x.parking && x.defer_ms < 0 {
+			c.pending.due = 0 // no timer: only the driver answers it, and no clock is read
+			c.wbuf = x.out
+			return
+		}
+		c.pending.due = time.sys_mono_now() +
+			u64(if x.defer_ms > 0 { x.defer_ms } else { 0 }) * 1_000_000
 		if x.defer_token != 0 && !isnil(w.hub) {
 			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
 				c.pending.due = time.sys_mono_now() // wake already arrived
@@ -652,14 +644,6 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		if x.fetching {
 			// the reply, or the peer's timeout, answers it (Loop.answer); no timer
 			w.fetch_start(Waiter{
-				fd:  c.fd
-				gen: c.gen
-			})
-			return
-		}
-		if x.querying {
-			// the result, or the query's timeout, answers it (Loop.pg_answer)
-			w.pg_start(Waiter{
 				fd:  c.fd
 				gen: c.gen
 			})

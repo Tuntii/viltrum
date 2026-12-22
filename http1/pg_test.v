@@ -98,8 +98,9 @@ fn test_binds() {
 	c.bind_bool(true)
 	assert c.nq == 4 && c.qparams.bytestr() == '-42hitrue'
 	assert c.qlens[0] == 3 && c.qlens[1] == 2 && c.qlens[2] == -1 && c.qlens[3] == 4
+	// no database registered: cb runs at once with .invalid, parameters dropped
 	c.db_query(Statement{0, 1}, fn (mut c Ctx, arg u64) {}, 0)
-	assert c.deferred && c.querying && c.query_stmt.idx == 1
+	assert !c.deferred && c.queried().err == .invalid && c.nq == 0
 	// too many parameters: counted, not stored
 	c.begin([]u8{})
 	for i in 0 .. pg_max_params + 2 {
@@ -107,5 +108,5 @@ fn test_binds() {
 	}
 	assert c.nq == pg_max_params + 2
 	c.begin([]u8{})
-	assert c.nq == 0 && c.qparams.len == 0 && !c.querying
+	assert c.nq == 0 && c.qparams.len == 0
 }

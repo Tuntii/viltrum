@@ -12,10 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        profile: [items, fortunes]
+        entry:
           - { name: arena, branch: viltrum-no-h3, ref: v2.16.4 }
           - { name: mid, branch: viltrum-no-h3, ref: v2.18.1 }
           - { name: next, branch: viltrum-next, ref: v2.18.1 }
     steps:
       - uses: actions/checkout@v4
-      - run: bash .github/mem.sh ${{ matrix.name }} ${{ matrix.branch }} ${{ matrix.ref }}
+      - run: bash .github/mem.sh ${{ matrix.entry.name }} ${{ matrix.entry.branch }} ${{ matrix.entry.ref }} ${{ matrix.profile }}

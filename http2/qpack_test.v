@@ -1,6 +1,8 @@
 module http2
 
 import encoding.hex
+import os
+import rand
 
 fn qfields(src []u8) ([]string, int) {
 	mut out := []u8{}
@@ -141,4 +143,60 @@ fn test_qpack_static_table() {
 	assert qpack_names[25] == ':status' && qpack_values[25] == '200'
 	assert qpack_names[54] == 'content-type' && qpack_values[54] == 'text/plain;charset=utf-8'
 	assert qpack_names[98] == 'x-frame-options' && qpack_values[98] == 'sameorigin'
+}
+
+// Mutated field sections never upset the decoder, and what it gives stays in bounds.
+fn test_qpack_mutation_fuzz() {
+	n := os.getenv('VILTRUM_FUZZ_ITERS').int()
+	mut seeds := [][]u8{}
+	for lines in [':method GET;:path /;:scheme https;:authority a.b',
+		':method POST;content-type application/json;x-long ${'v'.repeat(300)}',
+		'cookie \x00\xff="";accept */*;x '] {
+		mut b := []u8{}
+		qpack_begin(mut b)
+		for l in lines.split(';') {
+			qpack_field(mut b, l.all_before(' '), l.all_after(' '))
+		}
+		seeds << b
+	}
+	mut ok := 0
+	for it in 0 .. if n > 0 {
+		n
+	} else {
+		20000
+	} {
+		mut b := seeds[it % seeds.len].clone()
+		for _ in 0 .. rand.intn(5)! {
+			match rand.intn(4)! {
+				0 {
+					b[rand.intn(b.len)!] = u8(rand.intn(256)!)
+				}
+				1 {
+					b = b[..1 + rand.intn(b.len)!].clone()
+				}
+				2 {
+					b.insert(rand.intn(b.len + 1)!, u8(0xff)) // the longest integers
+				}
+				else {
+					b.insert(rand.intn(b.len + 1)!, u8(rand.intn(256)!))
+				}
+			}
+		}
+		max := 1 + rand.intn(1000)!
+		mut out := []u8{}
+		mut fs := Fields{}
+		r := qpack_decode(b, mut out, mut fs, max)
+		assert r in [qpack_ok, qpack_bad, qpack_too_large]
+		assert fs.n <= max_block_fields && fs.size <= max
+		mut size := 0
+		for k in 0 .. fs.n {
+			f := fs.f[k]
+			assert f.name_off >= 0 && f.name_len >= 0 && f.value_len >= 0
+			assert f.name_off + f.name_len == f.value_off && f.value_off + f.value_len <= out.len
+			size += f.name_len + f.value_len + entry_overhead
+		}
+		assert size == fs.size
+		ok += int(r == qpack_ok)
+	}
+	assert ok > 0
 }

@@ -324,3 +324,80 @@ fn test_fuzz_query_round_trip() {
 		assert c.query_param('x')? == '1'
 	}
 }
+
+const form_seeds = [
+	'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\none\r\n--b--\r\n',
+	'--b\r\nContent-Disposition: form-data; name="f"; filename="x.txt"\r\nContent-Type: text/plain\r\n\r\nfile\r\n\r\n--b \t\r\nContent-Disposition: form-data; name=c\r\n\r\n\r\n--b--',
+	'preamble\r\n--b\r\ncontent-disposition: FORM-DATA ; filename="" ;name = "a"\r\nX: y\r\n\r\n--b\r\r\n--b\r\n\r\nno name\r\n--b--\r\nepilogue',
+]
+
+const form_tokens = ['--b', '--b--', '\r\n--b\r\n', '\r\n', '\r', '\n', '--', '\r\n\r\n', '"',
+	';', '=', ' ', '\t', ':', 'name="a"', 'filename=', 'form-data',
+	'Content-Disposition: form-data; name="a"\r\n', '\x00', '/', '\\', '..', '\xff']
+
+// Random mutations over multipart/form-data bodies and their boundary. Invariants: no
+// panic; the walk ends; the parts come in order, each inside the body, with no delimiter
+// in it; form_value and form_file agree with the walk.
+fn test_fuzz_multipart() {
+	iters := os.getenv_opt('VILTRUM_FUZZ_ITERS') or { '20000' }.int()
+	rand.seed([u32(0x5eed), 0x7])
+	mut c := Ctx.new()
+	mut found := 0
+	for _ in 0 .. iters {
+		mut body := form_seeds[rand.intn(form_seeds.len) or { 0 }].bytes()
+		for _ in 0 .. rand.intn(5) or { 0 } {
+			if rand.intn(2) or { 0 } == 0 {
+				tok := form_tokens[rand.intn(form_tokens.len) or { 0 }].bytes()
+				body.insert(rand.intn(body.len + 1) or { 0 }, tok)
+			} else {
+				body = mutate(body)
+			}
+		}
+		bnd := ['b', 'b', 'b', '"b"', '', '-', 'b ', 'x'.repeat(71)][rand.intn(8) or { 0 }]
+		req :=
+			'POST / HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=${bnd}\r\n\r\n'.bytes()
+		mut h := Head{}
+		parse_head(req, req.len, mut h)!
+		c.head = h
+		c.begin(req)
+		c.set_body(body)
+		lo := u64(body.data)
+		hi := lo + u64(body.len)
+		mut at := lo
+		mut first := ?string(none)
+		mut file := ?string(none)
+		mut n := 0
+		mut it := c.form_parts()
+		for {
+			p := it.next() or { break }
+			n++
+			assert n <= body.len
+			d := u64(p.data.data)
+			assert d >= at && d + u64(p.data.len) <= hi, body.bytestr()
+			at = d + u64(p.data.len)
+			assert !p.data.bytestr().contains('\r\n--${it.bnd}'), body.bytestr()
+			for s in [p.name, p.filename, p.content_type] {
+				assert s.len == 0 || (u64(s.str) >= lo && u64(s.str) + u64(s.len) <= d), body.bytestr()
+			}
+			if s := p.safe_filename() {
+				assert !s.contains_any('/\\\0') && s != '..'
+			}
+			if p.name == 'a' && !p.is_file() && first == none {
+				first = p.data.bytestr()
+			}
+			if p.name == 'f' && p.is_file() && file == none {
+				file = p.data.bytestr()
+			}
+		}
+		assert it.next() == none
+		v := c.form_value('a')
+		assert v or { '-' } == first or { '-' } && (v == none) == (first == none), body.bytestr()
+		f := c.form_file('f')
+		assert (f == none) == (file == none)
+		if f != none {
+			assert f.data.bytestr() == file or { '' }
+		}
+		found += n
+	}
+	assert found > iters / 4
+}

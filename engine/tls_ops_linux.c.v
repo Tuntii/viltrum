@@ -1,5 +1,14 @@
 module engine
 
+// V 0.5.2 built mbedtls' objects with -flto, so -prod dropped the ones an app does not
+// use. V 0.5.3 builds them without, and every app carried all of mbedtls: 1.7 MB for one
+// that serves cleartext only. In sections of their own the linker can drop them again.
+$if !tinyc {
+	#flag linux -ffunction-sections
+	#flag linux -fdata-sections
+	#flag linux -Wl,--gc-sections
+}
+
 // TlsOps is how the worker reaches TLS and HTTP/3: through these pointers, never by a
 // direct call. serve_listeners fills the table when a listener has a certificate;
 // serve (cleartext only) leaves Loop.tls nil. Nothing reachable from serve then calls

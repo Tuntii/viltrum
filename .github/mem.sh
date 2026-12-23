@@ -1,6 +1,6 @@
 # mem.sh NAME BRANCH REF PROFILE: the entry's own image, started as the arena does; memory split, GC work and who allocates
 set -u
-sudo apt-get -qq install -y gdb >/dev/null 2>&1 &
+(sudo apt-get -qq update; sudo apt-get -qq install -y gdb) >/dev/null 2>&1 &
 git clone -q --depth 1 -b $2 --filter=blob:none --sparse https://github.com/Tuntii/HttpArena ha
 (cd ha && git sparse-checkout set frameworks/viltrum data certs)
 gcc -O2 -w -o load .github/mem-load.c -lpthread

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.18.1](https://github.com/Tuntii/viltrum/compare/v2.18.0...v2.18.1) (2026-12-23)
+
+### Performance Improvements
+
+* **tls:** one send per kTLS write where a packet holds no whole record ([898b43d](https://github.com/Tuntii/viltrum/commit/898b43dbf0738e5496947b2564c6a9723b5ae148))
+
 ## [2.18.0](https://github.com/Tuntii/viltrum/compare/v2.17.0...v2.18.0) (2026-12-23)
 
 ### Features

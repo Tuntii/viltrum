@@ -533,15 +533,24 @@ static void viltrum_ktls_close_notify(int fd) {
 	viltrum_ktls_record(fd, 21, alert, 2);
 }
 
+// viltrum_ktls_fits reports whether one packet on fd holds a whole 16 KiB record and its
+// overhead (loopback at its default MTU), which is when viltrum_ktls_send should batch.
+static int viltrum_ktls_fits(int fd) {
+	int mss = 0;
+	socklen_t len = sizeof(mss);
+	return getsockopt(fd, IPPROTO_TCP, TCP_MAXSEG, &mss, &len) == 0 && mss >= 16384 + 22;
+}
+
 // viltrum_ktls_send writes plaintext; the kernel makes the records: bytes taken, -1
 // when the socket is full, -2 an error. The kernel pushes each full record to TCP on
-// its own unless MSG_MORE is set, which on a large write means four times the packets
-// (and the per-packet work: softirq, netfilter) of one sealed batch. So the full
-// records go with MSG_MORE and the last one without, which pushes them all; a write cut
-// short by a full socket is taken up again from where it stopped, and its last send
-// still closes the record.
-static int viltrum_ktls_send(int fd, const unsigned char *buf, size_t n) {
-	size_t head = n > 16384 ? (n - 1) / 16384 * 16384 : 0;
+// its own. Where a packet has room for more than one (batch: viltrum_ktls_fits), the full
+// records go with MSG_MORE and the last one without, so they share packets: four times
+// fewer on a large write. MSG_MORE holds back only what does not fill a packet, so at an
+// Ethernet MTU it joins no records and the second send is pure cost: one send there. A
+// write cut short by a full socket is taken up again from where it stopped, and its last
+// send still closes the record.
+static int viltrum_ktls_send(int fd, const unsigned char *buf, size_t n, int batch) {
+	size_t head = batch && n > 16384 ? (n - 1) / 16384 * 16384 : 0;
 	size_t done = 0;
 	if (head > 0) {
 		ssize_t r = send(fd, buf, head, MSG_NOSIGNAL | MSG_MORE);

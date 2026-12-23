@@ -54,20 +54,43 @@ pub fn serve(addr string, r &router.Router, opts Options) ! {
 // serve_listeners is serve for several addresses at once, cleartext or TLS: every
 // worker listens on all of them. Certificates are loaded before any socket opens,
 // so a bad path fails here rather than in the workers.
+// tls_record_path names where TLS 1.3 records get sealed, for the startup line. It
+// reads /sys/module/tls because a container cannot autoload the module, so its absence
+// at startup means the kernel will not take the records (RFC: mbedtls carries them).
+fn tls_record_path(own bool) string {
+	if own {
+		return 'tls records: own stack'
+	}
+	if no_ktls_env() {
+		return 'tls records: mbedtls (kTLS off by VILTRUM_NO_KTLS)'
+	}
+	if os.exists('/sys/module/tls') {
+		return 'tls records: kernel (kTLS)'
+	}
+	return 'tls records: mbedtls (tls kernel module not loaded)'
+}
+
 pub fn serve_listeners(listeners []Listener, r &router.Router, opts Options) ! {
 	if listeners.len == 0 {
 		return error('viltrum: no listeners')
 	}
 	mut ops := unsafe { &TlsOps(nil) }
+	mut own := false
 	for ln in listeners {
 		if t := ln.tls {
 			if isnil(ops) {
 				tls_init()!
 				ops = new_tls_ops()
 			}
+			own = own || t.own_stack
 			mut probe := new_tls_server(t, false, ln.http2)!
 			probe.free()
 		}
+	}
+	if !isnil(ops) {
+		// one startup line naming where TLS records are made, so a run can tell kernel
+		// (kTLS) from mbedtls software records without a packet capture
+		eprintln('[viltrum] ${tls_record_path(own)}')
 	}
 	serve_workers(listeners, r, opts, ops)!
 }

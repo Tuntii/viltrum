@@ -1,4 +1,4 @@
-# ab.sh: fortunes with .sort (base) and .sort_with_compare (new), V 0.5.3, turning order; server CPU per request, memory, GC
+# ab.sh: fortunes with .sort (base) and C.qsort (new), V 0.5.3, turning order; server CPU per request, memory, GC
 set -u
 git clone -q --depth 1 -b viltrum-next --filter=blob:none --sparse https://github.com/Tuntii/HttpArena ha
 (cd ha && git sparse-checkout set frameworks/viltrum data certs)
@@ -8,14 +8,15 @@ docker run -d --rm --name pg --network host --tmpfs /var/lib/postgresql:rw,size=
 cp -r ha/frameworks/viltrum new
 python3 - <<'P'
 p='new/pg.v'; s=open(p).read(); a='\tpage.rows.sort(a.message < b.message)\n'; assert s.count(a)==1
-open(p,'w').write(s.replace(a,'\tpage.rows.sort_with_compare(by_message)\n')+'''
+open(p,'w').write(s.replace(a,'\tunsafe { C.qsort(page.rows.data, page.rows.len, sizeof(Fortune), voidptr(by_message)) }\n')+'''
 fn by_message(a &Fortune, b &Fortune) int {
 	return compare_strings(&a.message, &b.message)
 }
 ''')
 P
-docker build -q -t e-base ha/frameworks/viltrum || exit 1
+docker build -q -t e-base ha/frameworks/viltrum & B=$!
 docker build -q -t e-new new || exit 1
+wait $B || exit 1
 wait
 for i in $(seq 60); do docker exec pg psql -U bench -d benchmark -tAc 'SELECT 1 FROM fortune LIMIT 1' 2>/dev/null | grep -q 1 && break; sleep 1; done
 docker exec pg psql -U bench -d benchmark -tAc 'SELECT count(*) FROM fortune'

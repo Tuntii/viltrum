@@ -305,8 +305,7 @@ pub fn (mut w Worker) settle(mut c Conn) {
 
 // give_back returns c's read (or write) buffer to the pool, emptied: a grown write
 // buffer to bpool while it has room. One that a large request or response grew past
-// what is worth keeping goes to the GC instead. The arrays move under unsafe because
-// V master copies an array stored as a plain value.
+// what is worth keeping goes to the GC instead.
 @[inline]
 fn (mut w Worker) give_back(mut c Conn, read bool) {
 	if read {
@@ -316,7 +315,7 @@ fn (mut w Worker) give_back(mut c Conn, read bool) {
 			}
 			w.rpool.put(c.rbuf)
 		}
-		c.rbuf = unsafe { w.rpool.empty }
+		c.rbuf = w.rpool.empty
 	} else {
 		unsafe {
 			c.wbuf.len = 0
@@ -329,7 +328,7 @@ fn (mut w Worker) give_back(mut c Conn, read bool) {
 				w.bpool.put(c.wbuf)
 			}
 		}
-		c.wbuf = unsafe { w.wpool.empty }
+		c.wbuf = w.wpool.empty
 		c.woff = 0
 	}
 }

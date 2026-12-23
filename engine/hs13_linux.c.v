@@ -199,9 +199,8 @@ fn (mut t TlsConn) hs13_answer(rec_len int) int {
 	unsafe {
 		s.flight.len = int(out_len)
 	}
-	// sent from the worker's buffer, so a connection keeps no flight once it is out (unsafe:
-	// V master copies an array stored as a plain value)
-	t.hs_out = unsafe { s.flight }
+	// sent from the worker's buffer, so a connection keeps no flight once it is out
+	t.hs_out = s.flight
 	t.hs_off = 0
 	// the hello is hs13's: mbedtls never reads it. Anything after it is the client's
 	// next records, read under tls13's buffer from now on.

@@ -8,7 +8,9 @@ docker run -d --rm --name pg --network host --tmpfs /var/lib/postgresql:rw,size=
 cp -r ha/frameworks/viltrum new
 python3 - <<'P'
 p='new/pg.v'; s=open(p).read(); a='\tpage.rows.sort(a.message < b.message)\n'; assert s.count(a)==1
-open(p,'w').write(s.replace(a,'\tunsafe { C.qsort(page.rows.data, page.rows.len, sizeof(Fortune), voidptr(by_message)) }\n')+'''
+open(p,'w').write(s.replace(a,'\tunsafe { C.qsort(page.rows.data, uint(page.rows.len), sizeof(Fortune), by_message) }\n')+'''
+fn C.qsort(base voidptr, n uint, size uint, cb voidptr)
+
 fn by_message(a &Fortune, b &Fortune) int {
 	return compare_strings(&a.message, &b.message)
 }

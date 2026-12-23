@@ -30,7 +30,8 @@ fn test_ring_batch_on_both_sides_of_the_threshold() {
 		}
 		if n > 1 {
 			junk := []u8{len: 4096}
-			for C.send(fds[n - 1][0], junk.data, junk.len, C.MSG_DONTWAIT) > 0 {}
+			for C.send(fds[n - 1][0], junk.data, junk.len, C.MSG_DONTWAIT) > 0 {
+			}
 		}
 		assert C.viltrum_ring_batch(ring, q.data, n, slab.data) == 0
 		for i in 0 .. n {

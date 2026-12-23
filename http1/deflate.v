@@ -848,8 +848,7 @@ fn crc32(p &u8, n int) u32 {
 		// the xor inside the block: V master drops the parentheses around `unsafe { a | b } ^ c`
 		lo := unsafe { (u32(p[i]) | u32(p[i + 1]) << 8 | u32(p[i + 2]) << 16 | u32(p[i + 3]) << 24) ^ c }
 		hi := unsafe { u32(p[i + 4]) | u32(p[i + 5]) << 8 | u32(p[i + 6]) << 16 | u32(p[i + 7]) << 24 }
-		c = crc_table[7 * 256 + (lo & 0xff)] ^ crc_table[6 * 256 + ((lo >> 8) & 0xff)] ^ crc_table[
-			5 * 256 + ((lo >> 16) & 0xff)] ^ crc_table[4 * 256 + (lo >> 24)] ^ crc_table[3 * 256 +
+		c = crc_table[7 * 256 + (lo & 0xff)] ^ crc_table[6 * 256 + ((lo >> 8) & 0xff)] ^ crc_table[5 * 256 + ((lo >> 16) & 0xff)] ^ crc_table[4 * 256 + (lo >> 24)] ^ crc_table[3 * 256 +
 			(hi & 0xff)] ^ crc_table[2 * 256 + ((hi >> 8) & 0xff)] ^ crc_table[256 +
 			((hi >> 16) & 0xff)] ^ crc_table[hi >> 24]
 		i += 8

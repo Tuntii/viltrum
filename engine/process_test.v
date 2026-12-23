@@ -264,7 +264,7 @@ fn test_deferred_response_keeps_pipeline_order() {
 	w.process(mut c)
 	assert c.wbuf.bytestr() ==
 		'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 1\r\n\r\n5' +
-		'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\n\r\nok'
+			'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\n\r\nok'
 	assert !c.waiting && c.rbuf.len == 0
 }
 

@@ -575,7 +575,7 @@ fn test_trickled_requests() {
 	mut c := dial(addr)
 	reqs :=
 		'POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n' +
-		'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello'
+			'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello'
 	for b in reqs.bytes() {
 		c.write([b]) or { panic(err) }
 		time.sleep(time.millisecond)

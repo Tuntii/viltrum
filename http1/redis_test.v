@@ -14,8 +14,8 @@ fn rows_of(reply string) (Queried, string) {
 }
 
 fn test_resp_end() {
-	whole := ['+OK\r\n', '-ERR no\r\n', ':42\r\n', '$3\r\nabc\r\n', '$0\r\n\r\n', '$-1\r\n',
-		'*-1\r\n', '*0\r\n', '*2\r\n$1\r\na\r\n:7\r\n', '*2\r\n*1\r\n+x\r\n$-1\r\n']
+	whole := ['+OK\r\n', '-ERR no\r\n', ':42\r\n', '$3\r\nabc\r\n', '$0\r\n\r\n', '$-1\r\n', '*-1\r\n',
+		'*0\r\n', '*2\r\n$1\r\na\r\n:7\r\n', '*2\r\n*1\r\n+x\r\n$-1\r\n']
 	for s in whole {
 		b := s.bytes()
 		assert resp_end(b, 0) == b.len, s

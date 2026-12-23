@@ -455,8 +455,8 @@ const rfc_vectors = [
 	RfcVector{
 		id:     'C.3.3'
 		hex:    '828785bf400a637573746f6d2d6b65790c637573746f6d2d76616c7565'
-		fields: [':method: GET', ':scheme: https', ':path: /index.html',
-			':authority: www.example.com', 'custom-key: custom-value']
+		fields: [':method: GET', ':scheme: https', ':path: /index.html', ':authority: www.example.com',
+			'custom-key: custom-value']
 		size:   164
 	},
 	RfcVector{
@@ -475,8 +475,8 @@ const rfc_vectors = [
 	RfcVector{
 		id:     'C.4.3'
 		hex:    '828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf'
-		fields: [':method: GET', ':scheme: https', ':path: /index.html',
-			':authority: www.example.com', 'custom-key: custom-value']
+		fields: [':method: GET', ':scheme: https', ':path: /index.html', ':authority: www.example.com',
+			'custom-key: custom-value']
 		size:   164
 	},
 	RfcVector{

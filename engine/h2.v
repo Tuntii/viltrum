@@ -43,7 +43,7 @@ mut:
 	send_win  i64  // what we may still send on it
 	out       []u8 // response body held back, from out_off
 	out_off   int
-	file_fd   int = -1             // a file answer, sent after out: from here, or from file_mem
+	file_fd   int = -1           // a file answer, sent after out: from here, or from file_mem
 	file_mem  &u8 = unsafe { nil } // the worker's copy of it (Ctx.file_mem)
 	file_off  i64
 	file_left i64

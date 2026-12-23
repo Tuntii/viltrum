@@ -1,6 +1,6 @@
 # Getting started
 
-1. Install V 0.5.2 and link the module: `bash scripts/install.sh`.
+1. Install V 0.5.3 and link the module: `bash scripts/install.sh`.
 2. Run `v run examples/hello` and open http://127.0.0.1:8080/.
 3. Copy `examples/features/main.v` as a starting point.
 

@@ -24,7 +24,8 @@ bash scripts/install.sh            # links this checkout as ~/.vmodules/viltrum 
 bash scripts/check.sh              # what CI runs; Linux-only parts are skipped elsewhere
 ```
 
-V 0.5.2 is the pinned compiler; CI also runs the tests on V master. V master copies the receiver of
+V 0.5.3 is the pinned compiler, `v fmt` included. CI also runs the tests on V 0.5.2, the oldest one supported,
+and on V master: `usize`, `uint` and a bare `nil` each fail on one of them. V master copies the receiver of
 a generic method called through an alias named like its struct (vlang/v#32402,
 `scripts/vbugs/alias_generic`), so the context struct is `http1.Context` and `Ctx` is only an alias of it:
 keep it that way and never alias a struct under its own name.

@@ -607,8 +607,7 @@ fn test_parallel_uploads_finish() {
 				continue
 			}
 			end := sent[k] + int(amount) == size
-			round << frame(http2.frame_data, if end { http2.flag_end_stream } else { u8(0) }, id, body[sent[k]..
-				sent[k] + int(amount)])
+			round << frame(http2.frame_data, if end { http2.flag_end_stream } else { u8(0) }, id, body[sent[k]..sent[k] + int(amount)])
 			sent[k] += int(amount)
 			u.win[id] = (u.win[id] or { 0 }) - amount
 			u.conn_win -= amount
@@ -1151,8 +1150,7 @@ fn test_connection_errors() {
 		'first frame not SETTINGS': frame(http2.frame_ping, 0, 0, []u8{len: 8})
 		'DATA on stream 0':         frame(http2.frame_data, 0, 0, []u8{})
 		'even stream':              cl.get(2, '/baseline2')
-		'frame too large':          frame(http2.frame_data, 0, 1, []u8{len:
-			http2.default_frame_size + 1})
+		'frame too large':          frame(http2.frame_data, 0, 1, []u8{len: http2.default_frame_size + 1})
 		'bad HPACK':                frame(http2.frame_headers, http2.flag_end_headers, 1, [
 			u8(0x80),
 		])
@@ -1222,7 +1220,7 @@ fn test_large_header_list_answers_431() {
 	mut cl := Client{}
 	feed(mut w, mut c, frame(http2.frame_headers, http2.flag_end_headers | http2.flag_end_stream,
 		1, cl.block([':method: GET', ':scheme: http', ':path: /baseline2?a=1&b=1', ':authority: x',
-		'x-big: ${'y'.repeat(2000)}'])))
+			'x-big: ${'y'.repeat(2000)}'])))
 	r := cl.responses(parse(take(mut w, mut c)))
 	assert r[1].status == '431'
 	// the decoder kept the table in step: the client's next block refers to entries
@@ -2064,8 +2062,8 @@ fn test_no_stat_is_shared_across_a_handler() {
 	mut c := open(mut w, [])
 	mut cl := Client{}
 	mut b := []u8{}
-	for i, path in ['/dir/built.txt', '/build', '/dir/built.txt', '/built/built.txt',
-		'/built/built.txt', '/dir/built.txt'] {
+	for i, path in ['/dir/built.txt', '/build', '/dir/built.txt', '/built/built.txt', '/built/built.txt',
+		'/dir/built.txt'] {
 		b << cl.get(u32(2 * i + 1), path)
 	}
 	feed(mut w, mut c, b)

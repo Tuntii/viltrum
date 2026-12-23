@@ -87,6 +87,10 @@ jobs:
       - name: Build examples
         run: bash scripts/check.sh examples
 
+      # -prod turns V's deprecation warnings into errors (usize, since V 0.5.3)
+      - name: Build with -prod
+        run: v -prod -o /tmp/hello examples/hello
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -308,10 +308,12 @@ pub fn (mut c Context) db_query(stmt Statement, cb Resume, arg u64) {
 		return
 	}
 	if stmt.db >= 0 && stmt.db < c.drivers.len {
-		mut d := c.drivers[stmt.db]
-		if mut d is Querier {
+		d := c.drivers[stmt.db]
+		// as, not `if mut d is`: V 0.5.3 puts that cast on the heap at every call
+		if d is Querier {
+			mut q := d as Querier
 			t := c.park(-1, cb, arg)
-			d.query(mut c, stmt.idx, t)
+			q.query(mut c, stmt.idx, t)
 			c.query_done()
 			return
 		}
@@ -335,9 +337,10 @@ pub fn (c &Context) queried() Queried {
 	// a database's driver resumed it: the driver's number is above the value's 48 bits
 	at := int(r.val >> 48) - 1
 	if at >= 0 && at < c.drivers.len {
-		mut d := c.drivers[at]
-		if mut d is Querier {
-			return d.queried(r.val)
+		d := c.drivers[at]
+		if d is Querier {
+			mut q := d as Querier
+			return q.queried(r.val)
 		}
 	}
 	return c.qres

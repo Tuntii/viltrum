@@ -29,8 +29,8 @@ fn C.sendfile(out_fd int, in_fd int, offset &i64, count u64) i64
 fn C.viltrum_ring_new(entries u32) voidptr
 fn C.viltrum_ring_free(r voidptr)
 fn C.viltrum_ring_batch(r voidptr, q &C.viltrum_send, n int, slab &u8) int
-fn C.GC_get_gc_no() usize
-fn C.GC_get_unmapped_bytes() usize
+fn C.GC_get_gc_no() u64
+fn C.GC_get_unmapped_bytes() u64
 
 @[typedef]
 union C.epoll_data_t {
@@ -55,8 +55,8 @@ const linger_idle_ms = 5000 // a lingering client quiet this long is closed
 const linger_max_ms = 30000 // and any lingering client after this long
 const linger_rcvbuf = 16 * 1024 // the socket's receive buffer while lingering
 const ring_entries = 512 // sends a batch at most (as many as the events of one wait); past it, send()
-const gc_max_per_sec = usize(10) // collections a second past which gc_pace grows the heap
-const gc_heap_max = usize(1) << 30 // gc_pace grows the GC heap up to this
+const gc_max_per_sec = u64(10) // collections a second past which gc_pace grows the heap
+const gc_heap_max = u64(1) << 30 // gc_pace grows the GC heap up to this
 const send_slab = 64 * 1024 // the batch's output, copied out of the write buffers; it grows to
 const send_slab_max = 1024 * 1024 // this at most, the output of the busiest turn
 const send_copy_max = 4 * 1024 // larger output, and what does not fit, is sent at once
@@ -87,7 +87,7 @@ mut:
 	hs_head    int
 	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
 	gc_watch   bool    // worker 0: grows the GC heap when collections come too often (gc_pace)
-	gc_no      usize   // the collection count at the last sweep
+	gc_no      u64     // the collection count at the last sweep
 	quic       &Quic   = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
 	tls        &TlsOps = unsafe { nil } // the TLS and HTTP/3 code (tls_ops_linux.c.v); nil: cleartext only
 	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
@@ -449,7 +449,7 @@ fn (mut l Loop) fire_driver_ticks() {
 	for i, mut d in l.drivers {
 		if l.driver_deadlines[i] != max_i64 && u64(l.driver_deadlines[i]) <= u64(now) {
 			l.driver_deadlines[i] = max_i64 // driver re-arms in tick if it still needs one
-			mut io := l.driver_ios[i]
+			mut io := unsafe { &l.driver_ios[i] }
 			d.tick(mut io, now)
 		}
 		// after the tick: it may have armed the next one
@@ -486,7 +486,7 @@ fn (mut l Loop) close_drivers() {
 		l.after_wait(mut c, c.fd)
 	}
 	for i, mut d in l.drivers {
-		mut io := l.driver_ios[i]
+		mut io := unsafe { &l.driver_ios[i] }
 		d.close(mut io)
 	}
 	l.drivers.clear()
@@ -744,7 +744,7 @@ fn (mut l Loop) new_conn() &Conn {
 // (async-db, fortunes) at 32 workers spent half the time stopped. Marking costs what
 // is live, not the heap's size, so a larger heap only makes collections rarer.
 // Handlers that allocate little never reach the rate, and their heap stays small.
-fn gc_pace(last usize) usize {
+fn gc_pace(last u64) u64 {
 	$if gcboehm ? {
 		n := C.GC_get_gc_no()
 		heap := gc_heap()
@@ -758,7 +758,7 @@ fn gc_pace(last usize) usize {
 
 // gc_heap is the GC heap's size with the free blocks Boehm gave back to the system,
 // which it maps again before it collects for want of them.
-fn gc_heap() usize {
+fn gc_heap() u64 {
 	$if gcboehm ? {
 		return C.GC_get_heap_size() + C.GC_get_unmapped_bytes()
 	}
@@ -776,7 +776,8 @@ fn (mut l Loop) on_event(fd int, ev u32) {
 		if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
 			idx := l.driver_by_fd[fd]
 			mut d := l.drivers[idx]
-			mut io := l.driver_ios[idx]
+			// its address, not a copy: V 0.5.3 moves a local passed as mut to the heap
+			mut io := unsafe { &l.driver_ios[idx] }
 			if ev & (u32(C.EPOLLIN) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
 				d.readable(mut io, fd)
 			}

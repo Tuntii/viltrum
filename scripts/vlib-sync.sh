@@ -6,8 +6,8 @@
 #
 # V's maintainers edit vlib/viltrum too, so the script never throws their work away (what this repo
 # cannot take while it targets V 0.5.2 stays in vlib as a patch in scripts/vlib-patches/):
-# - it stops when a source file there differs from the release it was synced from (the version in its
-#   v.mod): port that change to this repo first, then sync. FORCE=1 overwrites anyway.
+# - it stops when a source file there changed after the last sync (the last commit on its v.mod):
+#   port that change to this repo first, then sync. FORCE=1 overwrites anyway.
 # - the tests there are V's: they keep their own layout (several of ours merged into one file to save
 #   builds), so *_test.v files and tests/ are left alone. The test files this repo changed since that
 #   release are listed at the end, to port by hand.
@@ -21,7 +21,7 @@ ref=${REF:-HEAD}
 
 # Only the module goes to vlib; docs, benches, examples and scripts stay on GitHub. v.mod goes too:
 # the engine includes its C headers through @VMODROOT.
-module=(viltrum.v middleware.v v.mod LICENSE driver engine http1 http2 jsondoc jsonenc protobuf router tests)
+module=(viltrum.v middleware.v v.mod LICENSE driver engine http1 http2 jsondoc jsonenc pg protobuf router tests)
 stay=(benches examples scripts)
 for d in $(git -C "$here" ls-tree -d --name-only "$ref"); do
 	if [[ " ${module[*]} ${stay[*]} " != *" $d "* ]] && git -C "$here" ls-tree -r --name-only "$ref" -- "$d" | grep -q '\.v$'; then
@@ -37,9 +37,6 @@ vlib_form() {
 	rm -rf "$2/tests"
 	find "$2" -name '*_test.v' -delete
 	cp "$here/scripts/vlib-readme.md" "$2/README.md"
-	# V master deprecates usize (an error under -prod) and V 0.5.2 has no uint.
-	# shortcut: a rewrite here; drop it once the repo targets a V release with uint.
-	grep -rlw usize "$2" | xargs -r sed -i 's/\busize\b/uint/g'
 	"$v" fmt -w "$2" >/dev/null
 	# Changes V's maintainers made in vlib that this repo cannot take while its CI pins V 0.5.2
 	# (unsafe blocks V master no longer asks for, declarations builtin has since): each is kept
@@ -61,17 +58,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 was=$(sed -n "s/^[[:space:]]*version:[[:space:]]*'\(.*\)'.*/\1/p" "$dst/v.mod" 2>/dev/null || true)
 if [ -n "$was" ] && [ "${FORCE:-}" != 1 ]; then
-	git -C "$here" rev-parse -q --verify "v$was^{commit}" >/dev/null ||
-		{ echo "vlib-sync: no tag v$was for the version in $dst/v.mod (FORCE=1 skips the check)" >&2; exit 1; }
-	vlib_form "v$was" "$tmp/was"
-	changed=$(diff <(sources "$tmp/was") <(sources "$dst") | sed -n 's/^[<>] //p' || true)
-	for f in $(comm -12 <(sources "$tmp/was") <(sources "$dst")); do
-		cmp -s "$tmp/was/$f" "$dst/$f" || changed+=$'\n'"$f"
-	done
-	if [ -n "$(echo "$changed" | tr -d '[:space:]')" ]; then
-		echo "vlib-sync: vlib/viltrum has source changes that are not in v$was; port them to this repo first:" >&2
-		echo "$changed" | sed '/^$/d; s/^/  /' >&2
-		echo "  (compare: diff -r <(v$was in vlib form) $dst; FORCE=1 overwrites them)" >&2
+	# only a sync changes v.mod, so whatever touched a source after it was V's work
+	[ "$(git -C "$v_root" rev-parse --is-shallow-repository)" = false ] ||
+		{ echo "vlib-sync: $v_root is a shallow clone; fetch its history (git fetch --unshallow) or set FORCE=1" >&2; exit 1; }
+	synced=$(git -C "$v_root" log -1 --format=%H -- vlib/viltrum/v.mod)
+	changed=$(git -C "$v_root" diff --name-only "$synced" HEAD -- vlib/viltrum \
+		':(exclude)*_test.v' ':(exclude)vlib/viltrum/tests' ':(exclude)vlib/viltrum/README.md')
+	if [ -n "$changed" ]; then
+		echo "vlib-sync: V changed these sources since the sync to v$was; port that to this repo first:" >&2
+		echo "$changed" | sed 's/^/  /' >&2
+		echo "  (git -C $v_root log -p $synced..HEAD -- vlib/viltrum; FORCE=1 overwrites them)" >&2
 		exit 1
 	fi
 fi

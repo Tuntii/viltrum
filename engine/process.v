@@ -602,7 +602,7 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
 fn (mut w Worker) inline_file(mut c Conn) {
 	n := c.file_left
 	if c.wbuf.cap - c.wbuf.len < n {
-		unsafe { c.wbuf.grow_cap(int(n)) } // cold: tests only
+		c.wbuf.grow_cap(int(n)) // cold: tests only
 	}
 	got := http1.read_at(c.file_fd, unsafe { &u8(c.wbuf.data) + c.wbuf.len }, n, c.file_off)
 	if got > 0 {

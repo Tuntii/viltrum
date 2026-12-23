@@ -5,7 +5,7 @@ git clone -q --depth 1 -b $1 --filter=blob:none --sparse https://github.com/Tunt
 gcc -O2 -w -o load .github/mem-load.c -lpthread
 docker run -d --rm --name pg --network host --tmpfs /var/lib/postgresql:rw,size=2g -e POSTGRES_USER=bench -e POSTGRES_PASSWORD=bench \
   -e POSTGRES_DB=benchmark -v $PWD/ha/data/pgdb-seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro postgres:18 -c max_connections=256 >/dev/null 2>&1 &
-sed -i '/^RUN git clone/a RUN sed -i "s/^const gc_max_per_sec = u64(10)/const gc_max_per_sec = u64(0)/" /root/.vmodules/viltrum/engine/worker_linux.c.v \&\& grep -q "gc_max_per_sec = u64(0)" /root/.vmodules/viltrum/engine/worker_linux.c.v' ha/frameworks/viltrum/Dockerfile
+sed -i '/^RUN git clone/a RUN f=/root/.vmodules/viltrum/engine/worker_linux.c.v; sed -i -E "s/^(const gc_max_per_sec = (u64|usize))[(]10[)]/\\1(0)/" $f; grep -E "gc_max_per_sec = (u64|usize).0." $f' ha/frameworks/viltrum/Dockerfile; grep -A1 'RUN git clone' ha/frameworks/viltrum/Dockerfile
 docker build -q -t e ha/frameworks/viltrum || exit 1
 wait
 for i in $(seq 60); do docker exec pg psql -U bench -d benchmark -tAc 'SELECT 1 FROM items LIMIT 1' 2>/dev/null | grep -q 1 && break; sleep 1; done

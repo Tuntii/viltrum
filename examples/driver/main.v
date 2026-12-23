@@ -5,9 +5,6 @@ import time
 import viltrum
 import viltrum.driver
 
-fn C.send(fd i32, buf voidptr, len usize, flags i32) i32
-fn C.recv(fd i32, buf voidptr, len usize, flags i32) i32
-
 // A driver: a client viltrum does not ship, on the workers' event loops (docs/driver.md).
 // /kv/:key asks a small key-value service for the key and answers with its value, 404
 // when it has none, 504 when the service is slow and 503 or 502 when it is down. The
@@ -114,7 +111,7 @@ fn (mut d KvDriver) get(t driver.Ticket, key string) {
 // which sees the connection end and fails the requests waiting on it.
 fn (mut d KvDriver) flush() {
 	for d.out.len > 0 {
-		n := C.send(i32(d.fd), d.out.data, usize(d.out.len), 0)
+		n := C.send(i32(d.fd), d.out.data, u64(d.out.len), 0)
 		if n <= 0 {
 			return
 		}
@@ -136,7 +133,7 @@ fn (mut d KvDriver) readable(mut io driver.DriverIo, fd int) {
 	mut buf := [4096]u8{}
 	mut ended := false
 	for {
-		n := C.recv(i32(fd), &buf[0], usize(buf.len), 0)
+		n := C.recv(i32(fd), &buf[0], u64(buf.len), 0)
 		if n > 0 {
 			d.inb << buf[..n]
 			continue

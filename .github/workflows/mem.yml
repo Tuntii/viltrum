@@ -6,9 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  mem:
+  sim:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        branch: [viltrum-no-h3, viltrum-next]
     steps:
       - uses: actions/checkout@v4
-      - run: bash .github/ab.sh
+      - run: bash .github/sim.sh ${{ matrix.branch }}

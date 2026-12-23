@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.18.0](https://github.com/Tuntii/viltrum/compare/v2.17.0...v2.18.0) (2026-12-23)
+
+### Features
+
+* **engine:** log the TLS record path (kernel kTLS or mbedtls) at startup ([7b93d97](https://github.com/Tuntii/viltrum/commit/7b93d970e814e17c424a02d9a1cae7e945a00fd3))
+* **jsondoc:** bound an object decoded into a map to 252 keys ([b839219](https://github.com/Tuntii/viltrum/commit/b83921940fc9dfa47fba3ab4971e78d24595c62a))
+
+### Bug Fixes
+
+* build with -prod on V 0.5.3 and later, and allocate nothing per query there ([#257](https://github.com/Tuntii/viltrum/issues/257)) ([a2bf26a](https://github.com/Tuntii/viltrum/commit/a2bf26a88820adcfefce99a31331d3fbcebcd591))
+* **engine:** harden the HTTP/3 and QUIC parsers against malformed input ([8e7c95c](https://github.com/Tuntii/viltrum/commit/8e7c95c50620956a23cbc88d27533bf04b4130a0))
+* let the linker drop the mbedtls code an app does not use ([#258](https://github.com/Tuntii/viltrum/issues/258)) ([8c829e0](https://github.com/Tuntii/viltrum/commit/8c829e0c887c21d6dfd839f775b48ac3b1350eb0))
+
+### Performance Improvements
+
+* **engine:** an open connection costs 282 bytes less on V 0.5.3, 145 on 0.5.2 ([#260](https://github.com/Tuntii/viltrum/issues/260)) ([9fc1718](https://github.com/Tuntii/viltrum/commit/9fc1718b7cf777e9925468607c2704e30cc41d84))
+* **templates:** escape 16 bytes a turn, and write a page's text inline ([#262](https://github.com/Tuntii/viltrum/issues/262)) ([bfc6ac3](https://github.com/Tuntii/viltrum/commit/bfc6ac3b704b47a96ef1fa20ad69c95587f3ad81))
+
 ## [2.17.0](https://github.com/Tuntii/viltrum/compare/v2.16.4...v2.17.0) (2026-12-22)
 
 ### Features

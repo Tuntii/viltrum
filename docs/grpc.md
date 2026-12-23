@@ -59,6 +59,7 @@ Over TLS, add `tls: viltrum.TlsOptions{...}` to the listener: gRPC clients agree
 
 Fields are numbered as V numbers enum values: the first field is 1, each next one is one more. `@[pb: N]`
 gives a field number N and the fields after it go on from N + 1; `@[pb: '-']` keeps a field off the wire.
+V 0.5.3 alone refuses the name `pb` under `-prod`; write `@['pb: N']` there, which every version reads the same.
 
 ```v
 // message Order { int64 id = 1; string note = 2; repeated Item items = 5; bool paid = 6; }

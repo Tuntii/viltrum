@@ -2,10 +2,14 @@ diff --git a/engine/process.v b/engine/process.v
 index 8bc99f1..9c3edd3 100644
 --- a/engine/process.v
 +++ b/engine/process.v
-@@ -6,10 +6,6 @@ import viltrum.http2
+@@ -6,14 +6,6 @@ import viltrum.http2
  import viltrum.router
  import viltrum.driver
  
+-$if gcboehm ? {
+-	#include <gc/gc.h> // the C of V 0.5.3 has no GC header of its own
+-}
+-
 -fn C.GC_expand_hp(n u64) int
 -fn C.GC_get_heap_size() u64
 -fn C.GC_get_free_bytes() u64

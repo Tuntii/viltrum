@@ -6,6 +6,10 @@ import viltrum.http2
 import viltrum.router
 import viltrum.driver
 
+$if gcboehm ? {
+	#include <gc/gc.h> // the C of V 0.5.3 has no GC header of its own
+}
+
 fn C.GC_expand_hp(n u64) int
 fn C.GC_get_heap_size() u64
 fn C.GC_get_free_bytes() u64

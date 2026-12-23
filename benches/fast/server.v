@@ -3,7 +3,7 @@
 // one source builds at every commit that gets measured.
 module main
 
-import json
+import x.json2
 import os
 import viltrum
 
@@ -32,7 +32,7 @@ struct Page {
 
 fn main() {
 	data := os.getenv_opt('FAST_DATA') or { '/opt/viltrum-fast/data/dataset.json' }
-	dataset := json.decode([]Item, os.read_file(data) or { panic(err) }) or { panic(err) }
+	dataset := json2.decode[[]Item](os.read_file(data) or { panic(err) }) or { panic(err) }
 	mut app := viltrum.new()
 	// One copy of the dataset per worker: totals are written per request, and a
 	// worker only touches its own copy.

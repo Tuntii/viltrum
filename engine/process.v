@@ -57,7 +57,7 @@ pub mut:
 	h2        &H2Conn              = unsafe { nil } // HTTP/2, once the connection speaks it (h2.v)
 	st        &http1.StreamHandler = unsafe { nil } // a streaming response (Ctx.stream), from its head until it ends (stream.v)
 	ws        &http1.WsHandler     = unsafe { nil } // WebSocket, once the connection is upgraded
-	file_fd   int                  = -1             // a file answer being streamed after wbuf: the open file
+	file_fd   int                  = -1           // a file answer being streamed after wbuf: the open file
 	send_slot int // where in the batch of sends
 	frame     http1.Frame
 	// The rest only some requests touch.

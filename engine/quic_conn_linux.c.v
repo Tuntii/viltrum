@@ -431,8 +431,7 @@ fn range_add(mut a []QRange, lo u64, hi u64) {
 fn del_at[T](mut a []T, i int) {
 	unsafe {
 		if i + 1 < a.len {
-			vmemmove(&u8(a.data) + i * int(sizeof(T)), &u8(a.data) + (i + 1) * int(sizeof(T)), (
-				a.len - i - 1) * int(sizeof(T)))
+			vmemmove(&u8(a.data) + i * int(sizeof(T)), &u8(a.data) + (i + 1) * int(sizeof(T)), (a.len - i - 1) * int(sizeof(T)))
 		}
 		a.len--
 	}

@@ -25,7 +25,7 @@ jobs:
 
       - name: Install V, valgrind and the load client
         run: |
-          curl -fsSL -o /tmp/v_linux.zip https://github.com/vlang/v/releases/download/0.5.2/v_linux.zip
+          curl -fsSL -o /tmp/v_linux.zip https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip
           unzip -q /tmp/v_linux.zip -d /tmp
           sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
           gcc -O2 -o /tmp/load benches/fast/load.c

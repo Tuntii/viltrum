@@ -14,8 +14,7 @@ fn C.mbedtls_ssl_get_verify_result(ssl &C.mbedtls_ssl_context) u32
 // Where the system keeps its CA certificates in one PEM file: Debian, Ubuntu, Arch and
 // Alpine; Fedora and RHEL (two names); openSUSE; Alpine without ca-certificates.
 const ca_files = ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
-	'/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/ssl/ca-bundle.pem',
-	'/etc/ssl/cert.pem']
+	'/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/ssl/ca-bundle.pem', '/etc/ssl/cert.pem']
 
 // ClientTls is what the connections to one https upstream have in common. Every worker uses
 // the same one: mbedtls only reads it, but for the random generator, which has its own lock.

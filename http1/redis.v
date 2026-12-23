@@ -163,7 +163,11 @@ fn (mut r Queried) resp_next() bool {
 	}
 	// an array inside the array: a row with a column per element
 	le := resp_line(r.buf, r.pos + 1)
-	n := if le < 0 { 0 } else { int(parse_i64(str_view(r.buf, r.pos + 1, le - r.pos - 1)) or { 0 }) }
+	n := if le < 0 {
+		0
+	} else {
+		int(parse_i64(str_view(r.buf, r.pos + 1, le - r.pos - 1)) or { 0 })
+	}
 	mut q := if le < 0 { r.buf.len } else { le + 2 }
 	mut k := 0
 	for k < n && q >= 0 && q < r.buf.len {

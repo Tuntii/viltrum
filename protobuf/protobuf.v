@@ -170,8 +170,7 @@ fn scalar_size[T](val T) int {
 		return 1
 	} $else $if T.unaliased_typ is $enum {
 		return varint_size(u64(i64(int(val))))
-	} $else $if T.unaliased_typ is u64 || T.unaliased_typ is u32 || T.unaliased_typ is u16
-		|| T.unaliased_typ is u8 {
+	} $else $if T.unaliased_typ is u64 || T.unaliased_typ is u32 || T.unaliased_typ is u16 || T.unaliased_typ is u8 {
 		return varint_size(u64(val))
 	} $else {
 		return varint_size(u64(i64(val)))

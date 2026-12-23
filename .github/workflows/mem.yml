@@ -1,0 +1,21 @@
+# Throwaway: where async-db's memory goes in the HttpArena entry (not for main).
+name: mem
+on:
+  push:
+    branches: [exp/async-db-mem]
+permissions:
+  contents: read
+jobs:
+  mem:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: arena, branch: viltrum-no-h3, ref: v2.16.4 }
+          - { name: mid, branch: viltrum-no-h3, ref: v2.18.1 }
+          - { name: next, branch: viltrum-next, ref: v2.18.1 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/mem.sh ${{ matrix.name }} ${{ matrix.branch }} ${{ matrix.ref }}

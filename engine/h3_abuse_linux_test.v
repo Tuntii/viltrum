@@ -91,6 +91,9 @@ fn held(a []QPiece) int {
 }
 
 fn test_early_stream_pieces_are_bounded() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	f := stream_frame(0, 1, [u8(1)], false) // offset 0 never comes
@@ -107,6 +110,9 @@ fn test_early_stream_pieces_are_bounded() {
 }
 
 fn test_early_crypto_pieces_are_bounded() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	f := crypto_frame(1, [u8(1)])
@@ -117,6 +123,9 @@ fn test_early_crypto_pieces_are_bounded() {
 }
 
 fn test_crypto_in_order_is_bounded() {
+	if !aesgcm_supported {
+		return
+	}
 	for s in 0 .. 3 {
 		mut q := abuse_quic()
 		mut c := abuse_conn(mut q)
@@ -137,6 +146,9 @@ fn test_crypto_in_order_is_bounded() {
 }
 
 fn test_ack_delay_cannot_put_timers_in_the_past() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	c.peer_ack_exp = 20
@@ -160,6 +172,9 @@ fn test_ack_delay_cannot_put_timers_in_the_past() {
 }
 
 fn test_acks_never_acked_are_not_kept() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	for _ in 0 .. 5_000 {
@@ -172,6 +187,9 @@ fn test_acks_never_acked_are_not_kept() {
 }
 
 fn test_finished_uploads_give_their_memory_back() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	part := []u8{len: 1000}
@@ -198,6 +216,9 @@ fn test_finished_uploads_give_their_memory_back() {
 // a request held back while the client does not read, given up by it and its stream lent
 // to another connection, must not be served there from what the other one sent
 fn test_held_request_is_not_another_clients() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut a := abuse_conn(mut q)
 	a.unsent = quic_unsent_max // the client reads nothing: requests wait
@@ -239,6 +260,9 @@ fn test_held_request_is_not_another_clients() {
 }
 
 fn test_final_size_below_what_came() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	a := stream_frame(0, 0, []u8{len: 100}, false)
@@ -288,6 +312,9 @@ fn ping(mut q Quic, mut c QuicConn) {
 
 // PINGs keep a connection from being idle, not a request that never ends
 fn test_unfinished_request_times_out() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	f := stream_frame(0, 0, [u8(1)], false)
@@ -308,6 +335,9 @@ fn test_unfinished_request_times_out() {
 
 // nor one that takes no answer
 fn test_unread_answer_times_out() {
+	if !aesgcm_supported {
+		return
+	}
 	mut q := abuse_quic()
 	mut c := abuse_conn(mut q)
 	c.tx_max_data = 0
@@ -340,6 +370,9 @@ fn test_unread_answer_times_out() {
 }
 
 fn test_strangers_are_limited() {
+	if !hs13_supported {
+		return
+	}
 	dir := os.join_path(os.dir(@FILE), 'testdata', 'tls')
 	mut q := abuse_quic()
 	srv := new_tls_server(TlsOptions{
@@ -376,6 +409,9 @@ fn test_strangers_are_limited() {
 
 // connections that come and end at once are let go of before any timer is due
 fn test_ended_connections_go() {
+	if !hs13_supported {
+		return
+	}
 	dir := os.join_path(os.dir(@FILE), 'testdata', 'tls')
 	mut q := abuse_quic()
 	srv := new_tls_server(TlsOptions{
@@ -442,6 +478,9 @@ fn test_pieces_in_any_order() {
 // Random and mutated QUIC frames on one connection, with timers and acknowledgements
 // between: nothing panics, and what the connection holds stays its own and bounded.
 fn test_fuzz_frames() {
+	if !aesgcm_supported {
+		return
+	}
 	rand.seed([u32(os.getenv('VILTRUM_FUZZ_SEED').int() + 0x5eed), 0xa])
 	iters := os.getenv_opt('VILTRUM_FUZZ_ITERS') or { '20000' }.int() / 20
 	mut head := []u8{}
@@ -611,6 +650,9 @@ fn h3_hello(scid []u8, extra int) []u8 {
 
 // Datagrams from anyone: cut short, changed, sealed with the Initial keys everyone knows.
 fn test_fuzz_datagrams() {
+	if !hs13_supported {
+		return
+	}
 	rand.seed([u32(os.getenv('VILTRUM_FUZZ_SEED').int() + 0x5eed), 0xb])
 	iters := os.getenv_opt('VILTRUM_FUZZ_ITERS') or { '20000' }.int() / 4
 	dir := os.join_path(os.dir(@FILE), 'testdata', 'tls')

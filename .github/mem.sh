@@ -6,7 +6,9 @@ git clone -q --depth 1 -b $2 --filter=blob:none --sparse https://github.com/Tunt
 gcc -O2 -w -o load .github/mem-load.c -lpthread
 docker run -d --rm --name pg --network host --tmpfs /var/lib/postgresql:rw,size=2g -e POSTGRES_USER=bench -e POSTGRES_PASSWORD=bench \
   -e POSTGRES_DB=benchmark -v $PWD/ha/data/pgdb-seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro postgres:18 -c max_connections=256 >/dev/null 2>&1 &
+sed -i 's/-cflags -march=native/-cflags -march=native -cflags -g/' ha/frameworks/viltrum/Dockerfile
 docker build -q --build-arg VILTRUM_REF=$3 -t srv ha/frameworks/viltrum || exit 1
+docker create --name bin srv >/dev/null; docker cp -q bin:/server ./server
 wait
 for i in $(seq 60); do docker exec pg psql -U bench -d benchmark -tAc 'SELECT 1 FROM items LIMIT 1' 2>/dev/null | grep -q 1 && break; sleep 1; done
 start() {
@@ -32,7 +34,7 @@ for p in $4; do
   docker logs srv1 > log 2>&1
   python3 .github/mem-gc.py log out
   start
-  sudo timeout -s INT 25 gdb -q -batch -p $P -x .github/mem.gdb > trace 2>&1 & G=$!
+  sudo timeout -s INT 25 gdb -q -batch ./server -p $P -x .github/mem.gdb > trace 2>&1 & G=$!
   for i in $(seq 60); do grep -q READY trace && break; sleep 0.25; done; sleep 0.5
   if [ $p = items ]; then curl -s -o /dev/null "localhost:8080${I}[1-50]"; else curl -s -o /dev/null 'localhost:8080/fortunes?[1-50]'; fi
   sudo pkill -INT -x gdb; wait $G; grep -v '^[A#]' trace | tail -5

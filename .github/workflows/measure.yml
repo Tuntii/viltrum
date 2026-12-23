@@ -1,0 +1,32 @@
+name: measure
+on:
+  push:
+    branches: [tmp/measure-tls-db]
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_USER: bench, POSTGRES_PASSWORD: bench, POSTGRES_DB: benchmark }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nghttp2-client libpq-dev postgresql-client linux-tools-common linux-tools-generic || true
+          sudo apt-get install -y -qq "linux-tools-$(uname -r)" || echo "no exact linux-tools; perf may still work"
+      - name: seed
+        run: PGPASSWORD=bench psql -h 127.0.0.1 -U bench -d benchmark -v ON_ERROR_STOP=1 -f measure/seed.sql
+      - name: install V 0.5.3
+        run: |
+          curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip
+          unzip -q /tmp/v.zip -d /tmp
+          echo /tmp/v >> "$GITHUB_PATH"
+          mkdir -p ~/.vmodules && ln -sfn "$GITHUB_WORKSPACE" ~/.vmodules/viltrum
+      - name: measure
+        run: bash measure/perf.sh

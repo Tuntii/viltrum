@@ -1,0 +1,29 @@
+name: vlib
+
+# V ships a copy of this module at vlib/viltrum, and its maintainers edit it. Once a week: do our
+# patches still apply on V master, and did V change a source we do not have?
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths: ['scripts/vlib-*', 'scripts/vlib-patches/**', '.github/workflows/vlib.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install V master
+        run: |
+          # the check reads V's history: all commits, file contents only when needed
+          git clone -q --filter=blob:none https://github.com/vlang/v /tmp/v
+          make -C /tmp/v
+
+      - name: Would a sync go through?
+        run: CHECK=1 bash scripts/vlib-sync.sh /tmp/v

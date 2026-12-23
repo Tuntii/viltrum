@@ -25,7 +25,7 @@ Four scenarios, with the same handlers as viltrum's HttpArena entry (`server.v`)
   runs. hostlab is a shared VM, so this swings about ±10% between runs. Read it as a rough size.
 
 `server.v` uses only API that viltrum has had since `v1.0.0`, so one source builds at every measured commit.
-The server is built with V 0.5.2 (the version CI pins) and `-prod`. A commit that does not build shows as
+The server is built with V 0.5.2, so commits stay comparable, and `-prod`. A commit that does not build shows as
 `build failed`.
 
 ## The PR gate

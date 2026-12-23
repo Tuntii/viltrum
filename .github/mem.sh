@@ -34,9 +34,9 @@ for p in $4; do
   docker logs srv1 > log 2>&1
   python3 .github/mem-gc.py log out
   start
-  sudo timeout -s INT 25 gdb -q -batch ./server -p $P -x .github/mem.gdb > trace 2>&1 & G=$!
+  sudo timeout -k 3 -s INT 25 gdb -q -batch ./server -p $P -x .github/mem.gdb > trace 2>&1 & G=$!
   for i in $(seq 60); do grep -q READY trace && break; sleep 0.25; done; sleep 0.5
-  if [ $p = items ]; then curl -s -o /dev/null "localhost:8080${I}[1-50]"; else curl -s -o /dev/null 'localhost:8080/fortunes?[1-50]'; fi
-  sudo pkill -INT -x gdb; wait $G; grep -v '^[A#]' trace | tail -5
+  if [ $p = items ]; then curl -m 20 -s -o /dev/null "localhost:8080${I}[1-50]"; else curl -m 20 -s -o /dev/null 'localhost:8080/fortunes?[1-50]'; fi
+  sleep 1; sudo pkill -INT -x gdb; sleep 2; sudo pkill -KILL -x gdb; wait $G; grep -v '^[A#]' trace | tail -5
   python3 .github/mem-trace.py trace 50
 done

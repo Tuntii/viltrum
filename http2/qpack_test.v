@@ -159,12 +159,9 @@ fn test_qpack_mutation_fuzz() {
 		}
 		seeds << b
 	}
+	iters := if n > 0 { n } else { 20000 }
 	mut ok := 0
-	for it in 0 .. if n > 0 {
-		n
-	} else {
-		20000
-	} {
+	for it in 0 .. iters {
 		mut b := seeds[it % seeds.len].clone()
 		for _ in 0 .. rand.intn(5)! {
 			match rand.intn(4)! {

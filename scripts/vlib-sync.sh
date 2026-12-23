@@ -3,11 +3,13 @@
 # $REF) in the form vlang/v#34097 added them, then check them with that checkout's V. Run it on Linux:
 # the engine tests need epoll. It does not commit; review `git -C V_CHECKOUT diff` and open the PR there.
 # SKIP_TESTS=1 leaves out `v test` (about 4 minutes on 4 cores).
+# CHECK=1 changes nothing in V_CHECKOUT: it answers whether a sync would go through (the patches apply,
+# V changed no source this repo lacks) and lists V's commits since the last one. CI runs it weekly.
 #
 # V's maintainers edit vlib/viltrum too, so the script never throws their work away (what this repo
 # cannot take while it supports V 0.5.2 stays in vlib as a patch in scripts/vlib-patches/):
-# - it stops when a source file there changed after the last sync (the last commit on its v.mod):
-#   port that change to this repo first, then sync. FORCE=1 overwrites anyway.
+# - it stops when a source file there changed after the last sync (the last commit on its v.mod) and
+#   this repo does not have the change: port it first, then sync. FORCE=1 overwrites anyway.
 # - the tests there are V's: they keep their own layout (several of ours merged into one file to save
 #   builds), so *_test.v files and tests/ are left alone. The test files this repo changed since that
 #   release are listed at the end, to port by hand.
@@ -56,23 +58,34 @@ sources() {
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+vlib_form "$ref" "$tmp/new"
 was=$(sed -n "s/^[[:space:]]*version:[[:space:]]*'\(.*\)'.*/\1/p" "$dst/v.mod" 2>/dev/null || true)
 if [ -n "$was" ] && [ "${FORCE:-}" != 1 ]; then
 	# only a sync changes v.mod, so whatever touched a source after it was V's work
 	[ "$(git -C "$v_root" rev-parse --is-shallow-repository)" = false ] ||
 		{ echo "vlib-sync: $v_root is a shallow clone; fetch its history (git fetch --unshallow) or set FORCE=1" >&2; exit 1; }
 	synced=$(git -C "$v_root" log -1 --format=%H -- vlib/viltrum/v.mod)
-	changed=$(git -C "$v_root" diff --name-only "$synced" HEAD -- vlib/viltrum \
-		':(exclude)*_test.v' ':(exclude)vlib/viltrum/tests' ':(exclude)vlib/viltrum/README.md')
+	echo "vlib-sync: V's commits on vlib/viltrum since the sync to v$was (a fix in a test may be worth porting):"
+	git -C "$v_root" log --format='  %h %as %an: %s' "$synced..HEAD" -- vlib/viltrum
+	changed=
+	for f in $(git -C "$v_root" diff --no-renames --name-only "$synced" HEAD -- vlib/viltrum \
+		':(exclude)*_test.v' ':(exclude)vlib/viltrum/tests' ':(exclude)vlib/viltrum/README.md'); do
+		# a change the new sources have already can be taken back out of them
+		git -C "$v_root" diff --no-renames "$synced" HEAD -- "$f" |
+			patch -s -R -p3 --force --dry-run -d "$tmp/new" >/dev/null 2>&1 || changed+=$f$'\n'
+	done
 	if [ -n "$changed" ]; then
 		echo "vlib-sync: V changed these sources since the sync to v$was; port that to this repo first:" >&2
-		echo "$changed" | sed 's/^/  /' >&2
+		printf %s "$changed" | sed 's/^/  /' >&2
 		echo "  (git -C $v_root log -p $synced..HEAD -- vlib/viltrum; FORCE=1 overwrites them)" >&2
 		exit 1
 	fi
 fi
+if [ "${CHECK:-}" = 1 ]; then
+	echo "vlib-sync: $ref would sync onto $(git -C "$v_root" log -1 --format='V %h (%as)')"
+	exit 0
+fi
 
-vlib_form "$ref" "$tmp/new"
 for f in $(sources "$dst"); do
 	rm -f "$dst/$f"
 done

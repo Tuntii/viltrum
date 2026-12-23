@@ -47,7 +47,7 @@ fn C.PQfinish(conn &C.PGconn)
 
 // From V 0.5.3 on .sort and .sort_with_compare take a new buffer the size of the array
 // at every call: 6.4 KB of garbage a fortunes page. C's qsort takes none from the GC.
-fn C.qsort(base voidptr, n uint, size uint, cb voidptr)
+fn C.qsort(base voidptr, n u64, size u64, cb voidptr)
 
 const pg_sql = r'SELECT id, name, category, price, quantity, active, tags::text, rating_score, rating_count FROM items WHERE price BETWEEN $1::int AND $2::int LIMIT $3::int'
 
@@ -685,7 +685,7 @@ fn fortunes_done(mut c viltrum.Ctx, arg u64) {
 		}
 	}
 	page.rows << Fortune{0, 'Additional fortune added at request time.'}
-	unsafe { C.qsort(page.rows.data, uint(page.rows.len), sizeof(Fortune), by_message) }
+	unsafe { C.qsort(page.rows.data, u64(page.rows.len), sizeof(Fortune), by_message) }
 	c.render(200, fortunes_tpl, *page)
 }
 

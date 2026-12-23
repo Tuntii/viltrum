@@ -49,7 +49,7 @@ app.post('/boards/:board/issues', fn (mut c viltrum.Ctx) {
 
 | Call | Reads |
 |------|-------|
-| `c.read_json(mut v)` | the JSON body, as `c.json` writes it: fields by name or `@[json: 'name']` (`@[skip]` leaves one alone, `@[required]` makes a missing member a 400), embedded and nested structs, arrays, maps with string or integer keys, options (`null` is none), enums by name or number, sum types (an object by its `"_type"`), `time.Time` as RFC 3339; unknown members ignored, `null` leaves other fields as they were |
+| `c.read_json(mut v)` | the JSON body, as `c.json` writes it: fields by name or `@[json: 'name']` (`@[skip]` leaves one alone, `@[required]` makes a missing member a 400), embedded and nested structs, arrays, maps with string or integer keys, options (`null` is none), enums by name or number, sum types (an object by its `"_type"`), `time.Time` as RFC 3339; unknown members ignored, `null` leaves other fields as they were; an object decoded into a `map` is capped at 252 keys, raise with `-d viltrum_max_map_keys=<n>` |
 | `c.read_query(mut v)` | the query string, each field from the parameter of its name; an array field takes every value of a repeated parameter (`?tag=a&tag=b`) |
 | `c.read_form(mut v)` | a urlencoded or multipart form body, the same way |
 | `c.read_params(mut v)` | the route's `:params`, the same way |

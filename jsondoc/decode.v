@@ -149,7 +149,15 @@ fn decode_array[E](v Value, mut out []E, path string) ! {
 	}
 }
 
+// max_decoded_map_keys bounds how many members one object may put into a map when it is
+// decoded, so a single object cannot cost the map an unbounded amount of work. Decoding
+// large trusted objects into a map? Raise it at build time: `-d viltrum_max_map_keys=<n>`.
+pub const max_decoded_map_keys = int($d('viltrum_max_map_keys', 252))
+
 fn decode_map[K, E](v Value, mut out map[K]E, path string) ! {
+	if v.len() > max_decoded_map_keys {
+		return error(at(path, 'object has too many keys: ${v.len()} > ${max_decoded_map_keys} (raise -d viltrum_max_map_keys)')) // cold: an error
+	}
 	mut m := map[K]E{} // cold: decode builds what it returns
 	for i in 0 .. v.len() {
 		name := v.key(i)

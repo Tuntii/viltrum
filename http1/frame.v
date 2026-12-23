@@ -63,9 +63,9 @@ pub mut:
 	head_end        int // index just past CRLFCRLF; 0 until the head is complete
 	content_length  int
 	chunked         bool
-	chunk           ChunkScan
-	expect_continue bool
 	continue_sent   bool
+	expect_continue bool
+	chunk           ChunkScan
 }
 
 // reset clears the framing state before the next message.

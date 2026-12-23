@@ -251,7 +251,7 @@ fn test_fragments_with_ping_between() {
 	assert f.len == 2
 	assert f[0].op == http1.ws_pong && f[0].data.bytestr() == 'p!'
 	assert f[1].op == http1.ws_text && f[1].data.bytestr() == 'fragmented'
-	assert c.ws_frag == 0 && c.ws_msg.len == 0
+	assert c.ws_frag == 0 && c.live.ws_msg.len == 0
 }
 
 // Fragments being joined count against the worker's ws_held_max, all connections
@@ -272,7 +272,7 @@ fn test_fragments_share_a_budget() {
 	feed(mut w, mut c, cframe(0, false, 'e'.bytes()))
 	f := sframes(c.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close
-	assert c.close_after && c.ws_code == 1013
+	assert c.close_after && c.live.ws_code == 1013
 }
 
 fn test_pong_is_absorbed() {
@@ -288,12 +288,12 @@ fn test_client_close_is_answered() {
 	feed(mut w, mut c, b)
 	f := sframes(c.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close && f[0].data == [u8(0x03), 0xe8]
-	assert c.close_after && c.ws_code == 1000 && c.rbuf.len == 0
+	assert c.close_after && c.live.ws_code == 1000 && c.rbuf.len == 0
 	// a Close without a code is answered without one
 	mut w2, mut c2, _ := fresh('/ws', '')
 	feed(mut w2, mut c2, cframe(http1.ws_close, true, []u8{}))
 	f2 := sframes(c2.wbuf)
-	assert f2.len == 1 && f2[0].data.len == 0 && c2.ws_code == 1005
+	assert f2.len == 1 && f2[0].data.len == 0 && c2.live.ws_code == 1005
 }
 
 fn fails_with(b []u8, code int) {
@@ -302,7 +302,7 @@ fn fails_with(b []u8, code int) {
 	f := sframes(c.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close, b.hex()
 	got := int(u16(f[0].data[0]) << 8 | u16(f[0].data[1]))
-	assert got == code && c.close_after && c.ws_code == code, b.hex()
+	assert got == code && c.close_after && c.live.ws_code == code, b.hex()
 }
 
 fn test_protocol_errors_close_the_connection() {
@@ -334,7 +334,7 @@ fn test_protocol_errors_close_the_connection() {
 	// the size check comes from the header alone, before the payload arrives
 	mut w, mut c, _ := fresh('/small', '')
 	feed(mut w, mut c, cframe(http1.ws_binary, true, []u8{len: 1 << 20})[..14])
-	assert c.close_after && c.ws_code == 1009
+	assert c.close_after && c.live.ws_code == 1009
 }
 
 fn test_server_close_waits_for_the_client() {
@@ -349,7 +349,7 @@ fn test_server_close_waits_for_the_client() {
 		c.wbuf.len = 0
 	}
 	feed(mut w, mut c, cclose(4000))
-	assert c.wbuf.len == 0 && c.close_after && c.ws_code == 4000
+	assert c.wbuf.len == 0 && c.close_after && c.live.ws_code == 4000
 }
 
 fn test_open_close_params_and_subprotocol() {
@@ -530,7 +530,7 @@ fn test_publish_subscribe_and_direct_send() {
 	feed(mut w, mut a, ctext('sub:room'))
 	feed(mut w, mut b, ctext('sub:room'))
 	feed(mut w, mut b, ctext('sub:room')) // twice is once
-	assert topic_size(w, 'room') == 2 && b.subs.len == 1
+	assert topic_size(w, 'room') == 2 && b.live.subs.len == 1
 	clear_out([a, b, c])
 	feed(mut w, mut a, ctext('pub:room:hello'))
 	assert a.wbuf.len == 0 // nothing until the inbox is drained
@@ -562,9 +562,9 @@ fn test_publish_subscribe_and_direct_send() {
 	assert texts(c) == ['dm']
 	// unsubscribe and close leave the topic, the last one out removes it
 	feed(mut w, mut b, ctext('unsub:room'))
-	assert topic_size(w, 'room') == 1 && b.subs.len == 0
+	assert topic_size(w, 'room') == 1 && b.live.subs.len == 0
 	w.ws_end(mut a)
-	assert 'room' !in w.topics && a.subs.len == 0
+	assert 'room' !in w.topics && a.live.subs.len == 0
 }
 
 fn test_publish_to_a_slow_client_closes_it() {
@@ -582,6 +582,6 @@ fn test_publish_to_a_slow_client_closes_it() {
 	}
 	deliver_all(mut w, mut h, &conns)
 	f := sframes(a.wbuf)
-	assert f.last().op == http1.ws_close && a.close_after && a.ws_code == 1008
+	assert f.last().op == http1.ws_close && a.close_after && a.live.ws_code == 1008
 	assert f.len < 50
 }

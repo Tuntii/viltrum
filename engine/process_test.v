@@ -492,3 +492,10 @@ fn test_max_headers_limit() {
 		'GET /pipeline HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\n\r\n'.bytes())
 	assert c.wbuf.bytestr().starts_with('HTTP/1.1 431 ') && c.close_after
 }
+
+// Every open connection holds a Conn. Boehm hands out sizes in steps: up to 383 bytes cost
+// 384, up to 447 cost 448, up to 511 cost 512 and the next step is 672. `int` is 8 bytes
+// from V 0.5.3 on, so the size there is the larger one.
+fn test_conn_size() {
+	assert sizeof(Conn) < 384
+}

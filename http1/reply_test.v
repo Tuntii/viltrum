@@ -53,8 +53,7 @@ fn test_reply_until_close() {
 }
 
 fn test_reply_without_body() {
-	for s in ['HTTP/1.1 204 No Content\r\n\r\n',
-		'HTTP/1.1 304 Not Modified\r\nContent-Length: 9\r\n\r\n'] {
+	for s in ['HTTP/1.1 204 No Content\r\n\r\n', 'HTTP/1.1 304 Not Modified\r\nContent-Length: 9\r\n\r\n'] {
 		n, f, _ := reply_of(s, false, false)!
 		assert n == s.len
 		assert f.keep

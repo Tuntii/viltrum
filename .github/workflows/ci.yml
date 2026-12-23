@@ -36,7 +36,7 @@ jobs:
 
       - name: Install V
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/v.zip" https://github.com/vlang/v/releases/download/0.5.2/${{ matrix.v_zip }}
+          curl -fsSL -o "$RUNNER_TEMP/v.zip" https://github.com/vlang/v/releases/download/0.5.3/${{ matrix.v_zip }}
           if [ "$RUNNER_OS" = macOS ]; then
             # Info-ZIP unzip on the runner image fails on the zip's symlinks ("symlink error")
             tar -xf "$RUNNER_TEMP/v.zip" -C "$RUNNER_TEMP"
@@ -91,6 +91,31 @@ jobs:
       - name: Build with -prod
         run: v -prod -o /tmp/hello examples/hello
 
+  # The oldest V the module supports.
+  v-0-5-2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install V 0.5.2
+        run: |
+          curl -fsSL -o /tmp/v_linux.zip https://github.com/vlang/v/releases/download/0.5.2/v_linux.zip
+          unzip -q /tmp/v_linux.zip -d /tmp
+          echo /tmp/v >> "$GITHUB_PATH"
+          mkdir -p ~/.vmodules
+          ln -sfn "$GITHUB_WORKSPACE" ~/.vmodules/viltrum
+
+      - name: Unit tests
+        run: bash scripts/check.sh tests
+
+      - name: Build examples
+        run: bash scripts/check.sh examples
+
+      # V 0.5.3 no longer writes these pins
+      - name: No GC scope pins on the hot path
+        run: bash scripts/gcpin_check.sh
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -99,7 +124,7 @@ jobs:
 
       - name: Install V
         run: |
-          curl -fsSL -o /tmp/v_linux.zip https://github.com/vlang/v/releases/download/0.5.2/v_linux.zip
+          curl -fsSL -o /tmp/v_linux.zip https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip
           unzip -q /tmp/v_linux.zip -d /tmp
           echo /tmp/v >> "$GITHUB_PATH"
           /tmp/v/v version
@@ -135,9 +160,6 @@ jobs:
 
       - name: Hot-path lint
         run: bash scripts/hotpath_lint.sh
-
-      - name: No GC scope pins on the hot path
-        run: bash scripts/gcpin_check.sh
 
       - name: Build examples
         run: bash scripts/check.sh examples

@@ -35,7 +35,7 @@ pub:
 pub struct StaticOptions {
 pub:
 	index    string = 'index.html' // served for a directory; '' answers 404 instead
-	max_age  int    = -1           // seconds for Cache-Control; -1 sends no Cache-Control
+	max_age  int    = -1         // seconds for Cache-Control; -1 sends no Cache-Control
 	dotfiles bool // serve names starting with '.' (.env, .git/...); refused by default
 	// precompressed serves name.br or name.gz, the copies compressed ahead of time
 	// beside a file, to a client that accepts that coding (br first), with the file's

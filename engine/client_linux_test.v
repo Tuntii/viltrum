@@ -460,7 +460,9 @@ fn test_fetch_retries_a_pooled_connection_once() {
 
 fn script_shapes(n int) (string, bool) {
 	return match n {
-		1 { 'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\nContent-Type: a/b\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n', false }
+		1 {
+			'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\nContent-Type: a/b\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n', false
+		}
 		2 { 'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4\r\n\r\nlast', true }
 		else { '', true }
 	}
@@ -1132,8 +1134,8 @@ fn test_https_tls12_upstream() {
 	}
 	addr := free_addr()
 	mut p := os.new_process(os.find_abs_path_of_executable('openssl') or { panic(err) })
-	p.set_args(['s_server', '-accept', addr.all_after_last(':'), '-cert', tls_crt('up'),
-		'-cert_chain', tls_crt('up'), '-key', tls_key, '-tls1_2', '-www', '-quiet'])
+	p.set_args(['s_server', '-accept', addr.all_after_last(':'), '-cert', tls_crt('up'), '-cert_chain',
+		tls_crt('up'), '-key', tls_key, '-tls1_2', '-www', '-quiet'])
 	p.run()
 	defer {
 		p.signal_kill()

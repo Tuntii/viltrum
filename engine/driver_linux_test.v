@@ -173,8 +173,9 @@ fn http1_get(addr string, path string) string {
 	mut buf := []u8{len: 4096}
 	for {
 		n := conn.read(mut buf) or { break }
-		if n == 0 { break
-		 }
+		if n == 0 {
+			break
+		}
 		out << buf[..n]
 	}
 	return out.bytestr()

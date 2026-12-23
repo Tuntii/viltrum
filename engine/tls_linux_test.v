@@ -968,6 +968,62 @@ fn test_ktls_refused_tx_passes_bytes_through() {
 	a.close() or {}
 }
 
+// A kTLS write arrives whole whether it goes as one send (packets too small for a record,
+// as on Ethernet) or as a MSG_MORE batch and its rest (loopback), and the socket's MSS
+// decides which.
+fn test_ktls_send_by_packet_size() {
+	if !ktls_host() {
+		eprintln('skipped: no kTLS module on this host')
+		return
+	}
+	data := []u8{len: 100_000, init: u8(index * 7 + index / 251)}
+	lo := os.read_file('/sys/class/net/lo/mtu') or { panic(err) }
+	for mss in [i32(0), 1448] {
+		mut l := net.listen_tcp(.ip, '127.0.0.1:0') or { panic(err) }
+		if mss > 0 {
+			assert C.setsockopt(l.sock.handle, C.IPPROTO_TCP, C.TCP_MAXSEG, &mss, 4) == 0
+		}
+		addr := l.addr() or { panic(err) }
+		mut c := net.dial_tcp(addr.str()) or { panic(err) }
+		mut a := l.accept() or { panic(err) }
+		l.close() or {}
+		batch := C.viltrum_ktls_fits(a.sock.handle)
+		assert (batch != 0) == (mss == 0 && lo.trim_space().int() > 16500)
+		secrets := C.viltrum_tls_secrets{
+			len:  32
+			have: 3
+		}
+		seq := [8]u8{}
+		for fd in [a.sock.handle, c.sock.handle] {
+			assert C.viltrum_ktls_ulp(fd) == 0
+			assert C.viltrum_ktls_keys(fd, 0x1301, &secrets, &seq[0], &seq[0]) == 0
+			C.fcntl(fd, C.F_SETFL, C.O_NONBLOCK)
+		}
+		mut got := []u8{}
+		mut buf := []u8{len: 20_000}
+		mut off := 0
+		sw := time.new_stopwatch()
+		for got.len < data.len && sw.elapsed() < 10 * time.second {
+			if off < data.len {
+				n := C.viltrum_ktls_send(a.sock.handle, unsafe { &u8(data.data) + off },
+					u64(data.len - off), batch)
+				assert n != -2
+				if n > 0 {
+					off += n
+				}
+			}
+			r := C.viltrum_ktls_recv(c.sock.handle, buf.data, u64(buf.len))
+			assert r != 0 && r >= -1
+			if r > 0 {
+				got << buf[..r]
+			}
+		}
+		assert got == data
+		c.close() or {}
+		a.close() or {}
+	}
+}
+
 // A kTLS session counts the records it hands the kernel, at least one a send and one
 // per 16 KiB. At 2^24, where AES-GCM's margin ends (RFC 8446 5.5), its KeyUpdate is due.
 fn test_ktls_tx_records() {

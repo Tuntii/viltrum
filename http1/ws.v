@@ -381,7 +381,7 @@ pub fn (mut c Context) ws_upgrade(h &WsHandler) {
 	if c.ws_proto >= 0 {
 		c.set_header('Sec-WebSocket-Protocol', h.protocols[c.ws_proto])
 	}
-	c.ws = unsafe { h }
+	c.ws = h
 	c.no_content(101)
 }
 

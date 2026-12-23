@@ -328,7 +328,7 @@ fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, conten
 		return
 	}
 	if c.out.cap - c.out.len < n {
-		unsafe { c.out.grow_cap(int(n)) } // cold: a write buffer smaller than the file
+		c.out.grow_cap(int(n)) // cold: a write buffer smaller than the file
 	}
 	mut got := n
 	if slot >= 0 {

@@ -1,5 +1,5 @@
 diff --git a/engine/h2.v b/engine/h2.v
-index de4b1a1..9ebd16b 100644
+index 8bd056e..9ebd16b 100644
 --- a/engine/h2.v
 +++ b/engine/h2.v
 @@ -50,7 +50,7 @@ mut:
@@ -29,15 +29,6 @@ index de4b1a1..9ebd16b 100644
  			hend = out.len
  			break
  		}
-@@ -1562,7 +1562,7 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
- 		return false
- 	}
- 	if c.wbuf.cap - c.wbuf.len < http2.frame_header_len + k {
--		unsafe { c.wbuf.grow_cap(http2.frame_header_len + k) } // cold: the first file on this connection
-+		c.wbuf.grow_cap(http2.frame_header_len + k) // cold: the first file on this connection
- 	}
- 	end := i64(k) == s.file_left
- 	http2.write_frame_header(mut c.wbuf, k, http2.frame_data, if end {
 diff --git a/engine/h2_stream.v b/engine/h2_stream.v
 index 1162a64..8e9eeaa 100644
 --- a/engine/h2_stream.v
@@ -61,80 +52,68 @@ index 1162a64..8e9eeaa 100644
  	for slot.subs.len > 0 {
  		w.leave_topic(mut c, slot.id, mut slot.subs, slot.subs.len - 1)
 diff --git a/engine/process.v b/engine/process.v
-index 9c3edd3..095d9ad 100644
+index 5473c4b..5c07927 100644
 --- a/engine/process.v
 +++ b/engine/process.v
-@@ -78,7 +78,7 @@ pub mut:
+@@ -94,7 +94,7 @@ fn (mut c Conn) go_live() {
  // Pending is what survives of a request whose response was deferred (Ctx.after).
  struct Pending {
  mut:
 -	cb         http1.Resume = unsafe { nil }
 +	cb         http1.Resume = nil
  	arg        u64
- 	token      u64  // App.wake; 0 when this wait is only a timer
- 	parking    bool // Ctx.park: a driver's resume or the timer answers it
-@@ -119,9 +119,9 @@ pub fn (mut c Conn) reset(fd int) {
- 	c.h2_ok = false
- 	c.h2_only = false
+ 	token      u64 // App.wake; 0 when this wait is only a timer
+ 	driver_val u64 // what c.resumed() gives its callback
+@@ -137,7 +137,7 @@ pub fn (mut c Conn) reset(fd int) {
  	c.st = unsafe { nil }
--	c.st_data = unsafe { nil }
-+	c.st_data = nil
  	c.ws = unsafe { nil }
--	c.ws_data = unsafe { nil }
-+	c.ws_data = nil
- 	unsafe {
- 		c.ws_msg.len = 0
- 	}
-@@ -585,7 +585,7 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
- fn (mut w Worker) inline_file(mut c Conn) {
- 	n := c.file_left
- 	if c.wbuf.cap - c.wbuf.len < n {
--		unsafe { c.wbuf.grow_cap(int(n)) } // cold: tests only
-+		c.wbuf.grow_cap(int(n)) // cold: tests only
- 	}
- 	got := http1.read_at(c.file_fd, unsafe { &u8(c.wbuf.data) + c.wbuf.len }, n, c.file_off)
- 	if got > 0 {
+ 	c.ws_closing = false
+-	c.data = unsafe { nil }
++	c.data = nil
+ 	c.linger = false
+ 	c.lingering = false
+ }
 diff --git a/engine/stream.v b/engine/stream.v
-index be08de6..2bd881a 100644
+index eee90a7..30f1259 100644
 --- a/engine/stream.v
 +++ b/engine/stream.v
-@@ -23,7 +23,7 @@ fn (mut w Worker) st_open(mut c Conn) {
+@@ -25,7 +25,7 @@ fn (mut w Worker) st_open(mut c Conn) {
  	// a Connection: close, or HTTP/1.0's end of body, waits for the end of the stream
- 	c.st_close = c.close_after
+ 	l.st_close = c.close_after
  	c.close_after = false
--	c.st_data = unsafe { nil }
-+	c.st_data = nil
- 	c.st_serial++
- 	c.st_last = time.ticks()
+-	c.data = unsafe { nil }
++	c.data = nil
+ 	l.st_serial++
+ 	l.st_last = time.ticks()
  	c.reading = false
-@@ -101,7 +101,7 @@ pub fn (mut w Worker) st_end(mut c Conn) {
+@@ -104,7 +104,7 @@ pub fn (mut w Worker) st_end(mut c Conn) {
  		}
  	}
  	c.st = unsafe { nil }
--	c.st_data = unsafe { nil }
-+	c.st_data = nil
- 	for c.subs.len > 0 {
- 		w.leave_topic(mut c, 0, mut c.subs, c.subs.len - 1)
+-	c.data = unsafe { nil }
++	c.data = nil
+ 	for c.live.subs.len > 0 {
+ 		w.leave_topic(mut c, 0, mut c.live.subs, c.live.subs.len - 1)
  	}
 diff --git a/engine/ws.v b/engine/ws.v
-index ff7bf49..4182512 100644
+index 455d00b..7ac9471 100644
 --- a/engine/ws.v
 +++ b/engine/ws.v
-@@ -19,7 +19,7 @@ const ws_held_max = 64 * 1024 * 1024
- fn (mut w Worker) ws_open(mut c Conn) {
+@@ -20,7 +20,7 @@ fn (mut w Worker) ws_open(mut c Conn) {
+ 	c.go_live()
  	c.ws = w.ctx.ws
- 	c.ws_proto = w.ctx.ws_proto
--	c.ws_data = unsafe { nil }
-+	c.ws_data = nil
+ 	c.ws_proto = i16(w.ctx.ws_proto)
+-	c.data = unsafe { nil }
++	c.data = nil
  	c.ws_frag = 0
  	c.ws_closing = false
- 	c.ws_code = 1006 // until a Close says otherwise
-@@ -217,7 +217,7 @@ pub fn (mut w Worker) ws_end(mut c Conn) {
- 		w.leave_topic(mut c, 0, mut c.subs, c.subs.len - 1)
+ 	c.live.ws_code = 1006 // until a Close says otherwise
+@@ -218,7 +218,7 @@ pub fn (mut w Worker) ws_end(mut c Conn) {
+ 		w.leave_topic(mut c, 0, mut c.live.subs, c.live.subs.len - 1)
  	}
  	c.ws = unsafe { nil }
--	c.ws_data = unsafe { nil }
-+	c.ws_data = nil
+-	c.data = unsafe { nil }
++	c.data = nil
  }
  
  // ws_lend points the worker's Ws at c for one callback.
@@ -208,7 +187,7 @@ index dcc6d4e..6ae6bba 100644
  
  // --- cookies ---
 diff --git a/http1/file.v b/http1/file.v
-index a63d23b..296cbe6 100644
+index d07a6bd..296cbe6 100644
 --- a/http1/file.v
 +++ b/http1/file.v
 @@ -116,9 +116,7 @@ pub fn (mut c Context) static_file_at(dir string, rel string, o &StaticOptions)
@@ -245,15 +224,6 @@ index a63d23b..296cbe6 100644
  	return fd
  }
  
-@@ -328,7 +323,7 @@ fn (mut c Context) send_file(fd int, slot int, info &C.viltrum_file_info, conten
- 		return
- 	}
- 	if c.out.cap - c.out.len < n {
--		unsafe { c.out.grow_cap(int(n)) } // cold: a write buffer smaller than the file
-+		c.out.grow_cap(int(n)) // cold: a write buffer smaller than the file
- 	}
- 	mut got := n
- 	if slot >= 0 {
 diff --git a/http1/file_cache.v b/http1/file_cache.v
 index 6906745..bd90751 100644
 --- a/http1/file_cache.v
@@ -293,7 +263,7 @@ index da1e5c7..7153728 100644
 +	_ = c.respond(200, ct_grpc, nil, 0)
  }
 diff --git a/http1/stream.v b/http1/stream.v
-index 13de0a8..924e572 100644
+index 6c0d17a..924e572 100644
 --- a/http1/stream.v
 +++ b/http1/stream.v
 @@ -22,9 +22,9 @@ pub type StreamTick = fn (mut s Stream, arg u64)
@@ -318,19 +288,11 @@ index 13de0a8..924e572 100644
  	arg u64
  }
  
-@@ -393,6 +393,6 @@ fn (mut c Context) open_stream(status int, content_type string, h &StreamHandler
- 	if !streams {
- 		return
- 	}
--	c.st = unsafe { h }
-+	c.st = h
- 	c.st_sse = sse
- }
 diff --git a/http1/template.v b/http1/template.v
-index 07d4d90..1c70141 100644
+index f98e41e..5315357 100644
 --- a/http1/template.v
 +++ b/http1/template.v
-@@ -12,9 +12,8 @@ pub fn (t &Template) render[T](mut out []u8, data T) {
+@@ -14,9 +14,8 @@ pub fn (t &Template) render[T](mut out []u8, data T) {
  
  // render answers with the page the template makes of data, as text/html.
  pub fn (mut c Context) render[T](status int, t &Template, data T) {
@@ -343,7 +305,7 @@ index 07d4d90..1c70141 100644
  	_ = c.respond(status, ct_html, c.jbuf.data, c.jbuf.len)
  }
 diff --git a/http1/ws.v b/http1/ws.v
-index b4f34a7..6df3b82 100644
+index 7bafd8e..6df3b82 100644
 --- a/http1/ws.v
 +++ b/http1/ws.v
 @@ -27,13 +27,13 @@ pub type WsOrigin = fn (origin string) bool
@@ -364,30 +326,8 @@ index b4f34a7..6df3b82 100644
  }
  
  // WsMessage is one whole message. data points into connection buffers and is valid
-@@ -381,7 +381,7 @@ pub fn (mut c Context) ws_upgrade(h &WsHandler) {
- 	if c.ws_proto >= 0 {
- 		c.set_header('Sec-WebSocket-Protocol', h.protocols[c.ws_proto])
- 	}
--	c.ws = unsafe { h }
-+	c.ws = h
- 	c.no_content(101)
- }
- 
-diff --git a/jsondoc/doc.v b/jsondoc/doc.v
-index 959b85c..ac72bf3 100644
---- a/jsondoc/doc.v
-+++ b/jsondoc/doc.v
-@@ -316,7 +316,7 @@ fn (mut d Doc) string_node() u32 {
- 	off := d.strs.len
- 	need := off + d.src.len - start
- 	if d.strs.cap < need {
--		unsafe { d.strs.grow_cap(need - d.strs.cap) } // cold: to the largest body's strings
-+		d.strs.grow_cap(need - d.strs.cap) // cold: to the largest body's strings
- 	}
- 	p := &u8(d.strs.data)
- 	mut o := off
 diff --git a/jsonenc/encode.v b/jsonenc/encode.v
-index 1d4147f..70b7519 100644
+index 8665773..dcabaa7 100644
 --- a/jsonenc/encode.v
 +++ b/jsonenc/encode.v
 @@ -34,7 +34,7 @@ fn encode[T](mut out []u8, val T) bool {
@@ -399,7 +339,7 @@ index 1d4147f..70b7519 100644
  			_ = push(mut out, 'null')
  		} else {
  			_ = encode(mut out, *val)
-@@ -418,7 +418,7 @@ fn is_none[T](val T) bool {
+@@ -381,7 +381,7 @@ fn is_none[T](val T) bool {
  @[inline]
  fn is_nil[T](val T) bool {
  	$if T is $pointer {
@@ -408,7 +348,7 @@ index 1d4147f..70b7519 100644
  	}
  	return false
  }
-@@ -429,7 +429,7 @@ fn is_empty[T](val T) bool {
+@@ -392,7 +392,7 @@ fn is_empty[T](val T) bool {
  	$if T is $option {
  		return val == none || is_empty(unwrap(val))
  	} $else $if T is $pointer {
@@ -417,7 +357,7 @@ index 1d4147f..70b7519 100644
  	} $else $if T.unaliased_typ is string {
  		return string(val) == ''
  	} $else $if T.unaliased_typ is bool {
-@@ -439,7 +439,7 @@ fn is_empty[T](val T) bool {
+@@ -402,7 +402,7 @@ fn is_empty[T](val T) bool {
  	} $else $if T.unaliased_typ is $array || T.unaliased_typ is $map {
  		return val.len == 0
  	} $else $if T.unaliased_typ is $enum {
@@ -426,42 +366,11 @@ index 1d4147f..70b7519 100644
  	} $else $if T.unaliased_typ is $struct {
  		return val == T{}
  	}
-diff --git a/middleware.v b/middleware.v
-index 1c93422..6efb31f 100644
---- a/middleware.v
-+++ b/middleware.v
-@@ -103,7 +103,7 @@ pub fn request_id(mut c Ctx) {
- 			return
- 		}
- 	}
--	mut count := unsafe { rid_count }
-+	mut count := rid_count
- 	n := count.add(1)
- 	p := unsafe { malloc_noscan(33) }
- 	put_hex(p, rid_prefix)
 diff --git a/protobuf/protobuf.v b/protobuf/protobuf.v
-index cc8175c..51956e8 100644
+index ea1f40d..75d8dba 100644
 --- a/protobuf/protobuf.v
 +++ b/protobuf/protobuf.v
-@@ -200,7 +200,7 @@ fn nested[T](mut out []u8, val T) bool {
- 	for _ in 0 .. extra {
- 		_ = put(mut out, 0)
- 	}
--	unsafe {
-+	unsafe { // raw pointer writes into out's reserved bytes
- 		p := &u8(out.data)
- 		if extra > 0 {
- 			C.memmove(p + start + extra, p + start, n)
-@@ -265,7 +265,7 @@ fn decode_field[T](b []u8, p int, end int, wt int, mut v T) int {
- 	} $else $if T.unaliased_typ is string {
- 		q, l := span(b, p, end, wt)
- 		if q >= 0 {
--			v = unsafe { tos(&u8(b.data) + q, l) }
-+			v = unsafe { tos(&u8(b.data) + q, l) } // zero-copy view of b
- 		}
- 		return if q < 0 { -1 } else { q + l }
- 	} $else $if T.unaliased_typ is $struct {
-@@ -303,7 +303,7 @@ fn decode_scalar[T](b []u8, p int, end int, wt int, mut v T) int {
+@@ -330,7 +330,7 @@ fn decode_scalar[T](b []u8, p int, end int, wt int, mut v T) int {
  		$if T.unaliased_typ is bool {
  			v = x != 0
  		} $else $if T.unaliased_typ is $enum {
@@ -471,7 +380,7 @@ index cc8175c..51956e8 100644
  			v = T(x)
  		} $else $if T.unaliased_typ is u32 || T.unaliased_typ is u16 || T.unaliased_typ is u8 {
 diff --git a/viltrum.v b/viltrum.v
-index 1082dc5..2039ab9 100644
+index 2905422..c1ea69b 100644
 --- a/viltrum.v
 +++ b/viltrum.v
 @@ -65,12 +65,12 @@ pub type WsMessage = http1.WsMessage

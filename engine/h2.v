@@ -1562,7 +1562,7 @@ fn (mut w Worker) h2_pump_frame(mut c Conn, i int) bool {
 		return false
 	}
 	if c.wbuf.cap - c.wbuf.len < http2.frame_header_len + k {
-		unsafe { c.wbuf.grow_cap(http2.frame_header_len + k) } // cold: the first file on this connection
+		c.wbuf.grow_cap(http2.frame_header_len + k) // cold: the first file on this connection
 	}
 	end := i64(k) == s.file_left
 	http2.write_frame_header(mut c.wbuf, k, http2.frame_data, if end {

@@ -393,6 +393,6 @@ fn (mut c Context) open_stream(status int, content_type string, h &StreamHandler
 	if !streams {
 		return
 	}
-	c.st = unsafe { h }
+	c.st = h
 	c.st_sse = sse
 }

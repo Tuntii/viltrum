@@ -45,6 +45,10 @@ fn C.PQenterPipelineMode(conn &C.PGconn) int
 fn C.PQpipelineSync(conn &C.PGconn) int
 fn C.PQfinish(conn &C.PGconn)
 
+// From V 0.5.3 on .sort and .sort_with_compare take a new buffer the size of the array
+// at every call: 6.4 KB of garbage a fortunes page. C's qsort takes none from the GC.
+fn C.qsort(base voidptr, n uint, size uint, cb voidptr)
+
 const pg_sql = r'SELECT id, name, category, price, quantity, active, tags::text, rating_score, rating_count FROM items WHERE price BETWEEN $1::int AND $2::int LIMIT $3::int'
 
 const pg_fortune_sql = 'SELECT id, message FROM fortune'
@@ -647,7 +651,7 @@ fn items_done(mut c viltrum.Ctx, arg u64) {
 			category: pq_text(res, i, 2)
 			price:    pq_int(res, i, 3)
 			quantity: pq_int(res, i, 4)
-			active:   unsafe { C.PQgetvalue(res, i, 5)[0] } == `t`
+			active:   unsafe { C.PQgetvalue(res, i, 5)[0] } == u8(`t`)
 			tags:     pq_text(res, i, 6)
 			rating:   Rating{
 				score: pq_int(res, i, 7)
@@ -681,6 +685,10 @@ fn fortunes_done(mut c viltrum.Ctx, arg u64) {
 		}
 	}
 	page.rows << Fortune{0, 'Additional fortune added at request time.'}
-	page.rows.sort(a.message < b.message)
+	unsafe { C.qsort(page.rows.data, uint(page.rows.len), sizeof(Fortune), by_message) }
 	c.render(200, fortunes_tpl, *page)
+}
+
+fn by_message(a &Fortune, b &Fortune) int {
+	return compare_strings(&a.message, &b.message)
 }

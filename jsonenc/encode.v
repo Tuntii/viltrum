@@ -95,7 +95,17 @@ fn encode[T](mut out []u8, val T) bool {
 		// By name or its @[json: 'name'], as x.json2 does by default.
 		$for member in T.values {
 			if member.value == val {
-				_ = write_string(mut out, field_attrs(member.name, member.attrs).name)
+				mut a := jsondoc.Attrs{
+					name: member.name
+				}
+				$if new_int ? {
+					$for x in member.attributes {
+						a.read(x.name, x.has_arg, x.arg)
+					}
+				} $else {
+					a = jsondoc.text_attrs(member.name, member.attrs)
+				}
+				_ = write_string(mut out, a.name)
 			}
 		}
 	} $else $if T.unaliased_typ is $sumtype {
@@ -285,14 +295,32 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 		$if field.is_embed {
 			first = fields(mut out, val.$(field.name), first)
 		} $else {
+			mut plain := true
+			$if new_int ? {
+				$for _ in field.attributes {
+					plain = false
+				}
+			} $else {
+				plain = field.attrs.len == 0
+			}
 			// No attributes, not an option or pointer: always written, as before #110. The
 			// checks are constants in the generated C; the general path cost json/50 +25% Ir.
-			if field.attrs.len == 0 && !field.is_option && field.indirections == 0 {
+			if plain && !field.is_option && field.indirections == 0 {
 				_ = key(mut out, field.name, first)
 				first = false
 				_ = encode(mut out, val.$(field.name))
 			} else {
-				a := field_attrs(field.name, field.attrs)
+				// here, not above: V 0.5.2 walks a struct in scope at every call (+1.6% on json/50)
+				mut a := jsondoc.Attrs{
+					name: field.name
+				}
+				$if new_int ? {
+					$for x in field.attributes {
+						a.read(x.name, x.has_arg, x.arg)
+					}
+				} $else {
+					a = jsondoc.text_attrs(field.name, field.attrs)
+				}
 				if !a.skip && keep(val.$(field.name), a.omitempty, a.keep_null) {
 					_ = key(mut out, a.name, first)
 					first = false
@@ -312,54 +340,6 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 	return first
 }
 
-// field_attrs reads a field's (or enum value's) attributes as x.json2 does: its key,
-// and whether to skip it, leave it out when empty, or write null for none. A field
-// without attributes never gets here: fields() writes it directly.
-// A struct, not a multi-return: V master (12-07) types the first name of a multi-return
-// destructured inside $for as the whole tuple.
-struct Attrs {
-	name      string
-	skip      bool
-	omitempty bool
-	keep_null bool
-	raw       bool
-}
-
-fn field_attrs(name string, attrs []string) Attrs {
-	mut key_name := name
-	mut omitempty := false
-	mut keep_null := false
-	mut raw := false
-	for a in attrs {
-		if a == 'raw' {
-			raw = true
-		} else if a == 'skip' {
-			return Attrs{
-				name: name
-				skip: true
-			}
-		} else if a == 'omitempty' {
-			omitempty = true
-		} else if a == 'required' || a == 'json_null' {
-			keep_null = true
-		} else if a.starts_with('json:') {
-			key_name = attr_value(a)
-			if key_name == '-' {
-				return Attrs{
-					name: name
-					skip: true
-				}
-			}
-		}
-	}
-	return Attrs{
-		name:      key_name
-		omitempty: omitempty
-		keep_null: keep_null
-		raw:       raw
-	}
-}
-
 // write_raw writes a @[raw] string field: JSON text, as vlib json decodes into one,
 // written as it is; empty, it is null.
 fn write_raw(mut out []u8, s string) bool {
@@ -367,23 +347,6 @@ fn write_raw(mut out []u8, s string) bool {
 		return push(mut out, 'null')
 	}
 	return push(mut out, s)
-}
-
-// attr_value is the text after `json:`, unquoted, as a view into a.
-fn attr_value(a string) string {
-	mut i := 5
-	mut j := a.len
-	for i < j && a[i] == ` ` {
-		i++
-	}
-	for j > i && a[j - 1] == ` ` {
-		j--
-	}
-	if j - i > 1 && (a[i] == `'` || a[i] == `"`) && a[j - 1] == a[i] {
-		i++
-		j--
-	}
-	return unsafe { tos(a.str + i, j - i) }
 }
 
 // short_name drops the module from a type name, as x.json2's `_type` does.

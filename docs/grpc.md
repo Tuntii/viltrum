@@ -85,8 +85,8 @@ struct Order {
 - A zero or empty field is not sent, as in proto3; a message field always is. Unknown fields are skipped.
 - `string` and `[]u8` fields of a decoded request are views into the request body, valid until the handler
   returns. `.clone()` one to keep it.
-- Encoding and decoding allocate nothing, except that a repeated field grows its array, and a field that has
-  attributes costs one small allocation per message (V 0.5.2 builds a field's attribute list on every use):
+- Encoding and decoding allocate nothing, except that a repeated field grows its array, and that on V 0.5.2 a
+  field that has attributes costs one small allocation per message (it builds the attribute list on every use):
   put `@[pb: N]` only where the numbering has a gap.
 - Not supported: sint32/sint64 (zigzag), fixed32/fixed64/sfixed types, maps, oneof, optional field presence,
   the well-known types.

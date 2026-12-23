@@ -324,3 +324,23 @@ fn test_encoding_allocates_nothing() {
 	}
 	assert u64(gc_heap_usage().total_bytes) - before == 0
 }
+
+// With .attributes, that is: V 0.5.2's .attrs is an array on every use.
+fn test_attributes_allocate_nothing() {
+	$if new_int ? {
+		w := WithRaw{
+			id:   1
+			tags: '[]'
+		}
+		mut out := []u8{cap: 4096}
+		encode_into(mut out, w)
+		before := u64(gc_heap_usage().total_bytes)
+		for _ in 0 .. 10000 {
+			unsafe {
+				out.len = 0
+			}
+			encode_into(mut out, w)
+		}
+		assert u64(gc_heap_usage().total_bytes) - before == 0
+	}
+}

@@ -9,12 +9,6 @@ jobs:
   mem:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [fortunes]
-        entry:
-          - { name: next, branch: viltrum-next, ref: v2.18.1 }
     steps:
       - uses: actions/checkout@v4
-      - run: bash .github/mem.sh ${{ matrix.entry.name }} ${{ matrix.entry.branch }} ${{ matrix.entry.ref }} ${{ matrix.profile }}
+      - run: bash .github/ab.sh

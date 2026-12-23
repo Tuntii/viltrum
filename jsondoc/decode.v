@@ -89,7 +89,20 @@ fn decode_value[T](v Value, mut out T, path string) ! {
 
 fn decode_fields[T](v Value, mut out T, path string) ! {
 	$for field in T.fields {
-		name := json_name(field.name, field.attrs)
+		mut name := ''
+		mut required := false
+		$if new_int ? {
+			mut a := Attrs{
+				name: field.name
+			}
+			$for x in field.attributes {
+				a.read(x.name, x.has_arg, x.arg)
+			}
+			name = if a.skip { '' } else { a.name }
+			required = a.required
+		} $else {
+			name = json_name(field.name, field.attrs)
+		}
 		$if field.is_embed {
 			decode_value(v, mut out.$(field.name), path)!
 		} $else {
@@ -109,8 +122,13 @@ fn decode_fields[T](v Value, mut out T, path string) ! {
 							decode_value(fv, mut out.$(field.name), fpath)!
 						}
 					}
-				} else if 'required' in field.attrs {
-					return error(at(fpath, 'required')) // cold: an error
+				} else {
+					$if !new_int ? {
+						required = 'required' in field.attrs
+					}
+					if required {
+						return error(at(fpath, 'required')) // cold: an error
+					}
 				}
 			}
 		}
@@ -162,7 +180,18 @@ fn decode_enum[T](v Value, mut out T, path string) ! {
 	if k == .string {
 		s := v.as_string()
 		$for member in T.values {
-			name := json_name(member.name, member.attrs)
+			mut name := ''
+			$if new_int ? {
+				mut a := Attrs{
+					name: member.name
+				}
+				$for x in member.attributes {
+					a.read(x.name, x.has_arg, x.arg)
+				}
+				name = if a.skip { '' } else { a.name }
+			} $else {
+				name = json_name(member.name, member.attrs)
+			}
 			if name == s {
 				out = member.value
 				return
@@ -238,9 +267,82 @@ fn short_name(s string) string {
 	return s.all_after_last('.') // cold: sum types only
 }
 
-// json_name is a field's member name, or '' when @[skip] leaves it out, read as
-// jsonenc reads them for writing. One result, not two: V master miscompiles a
-// multi-return assigned in $for.
+// Attrs is what the attributes of a struct field, or of an enum's value, say about its
+// JSON. jsonenc writes by it and decode reads by it, as x.json2 does.
+//
+// V has two ways to read them. V 0.5.2 only has .attrs, the attributes as text, which V
+// deprecates (vlang/v#31467); .attributes, from 0.5.3 on, allocates an array where it is
+// used as a value, but a $for over it is unrolled. `$if new_int ?` tells them apart: V sets
+// it from 0.5.3 on.
+// shortcut: not on 32-bit targets, which stay on .attrs; drop .attrs along with V 0.5.2.
+pub struct Attrs {
+pub mut:
+	name      string // the key
+	skip      bool
+	omitempty bool
+	required  bool
+	keep_null bool // null for none, not left out: required does that too
+	raw       bool
+}
+
+// read takes one of .attributes.
+pub fn (mut a Attrs) read(name string, has_arg bool, arg string) {
+	if has_arg && name == 'json' {
+		a.skip = a.skip || arg == '-'
+		a.name = arg
+	} else if name == 'raw' {
+		a.raw = true
+	} else if name == 'skip' {
+		a.skip = true
+	} else if name == 'omitempty' {
+		a.omitempty = true
+	} else if name == 'required' {
+		a.required = true
+		a.keep_null = true
+	} else if name == 'json_null' {
+		a.keep_null = true
+	} else if name.starts_with('json:') { // @['json: x'] is all name
+		a.read('json', true, attr_value(name))
+	}
+}
+
+// text_attrs and json_name read .attrs, for V 0.5.2 alone: its -prod walks every struct
+// whose address is taken, so they build theirs once, at the end.
+pub fn text_attrs(name string, attrs []string) Attrs {
+	mut key_name := name
+	mut omitempty := false
+	mut keep_null := false
+	mut raw := false
+	for a in attrs {
+		if a == 'raw' {
+			raw = true
+		} else if a == 'skip' {
+			return Attrs{
+				name: name
+				skip: true
+			}
+		} else if a == 'omitempty' {
+			omitempty = true
+		} else if a == 'required' || a == 'json_null' {
+			keep_null = true
+		} else if a.starts_with('json:') {
+			key_name = attr_value(a)
+			if key_name == '-' {
+				return Attrs{
+					name: name
+					skip: true
+				}
+			}
+		}
+	}
+	return Attrs{
+		name:      key_name
+		omitempty: omitempty
+		keep_null: keep_null
+		raw:       raw
+	}
+}
+
 fn json_name(name string, attrs []string) string {
 	mut key := name
 	for a in attrs {
@@ -258,6 +360,23 @@ fn json_name(name string, attrs []string) string {
 		}
 	}
 	return key
+}
+
+// attr_value is the text after `json:`, unquoted, as a view into a.
+fn attr_value(a string) string {
+	mut i := 5
+	mut j := a.len
+	for i < j && a[i] == ` ` {
+		i++
+	}
+	for j > i && a[j - 1] == ` ` {
+		j--
+	}
+	if j - i > 1 && (a[i] == `'` || a[i] == `"`) && a[j - 1] == a[i] {
+		i++
+		j--
+	}
+	return unsafe { tos(a.str + i, j - i) }
 }
 
 fn mismatch(path string, want string, got Kind) IError {

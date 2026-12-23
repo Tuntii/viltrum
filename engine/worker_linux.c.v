@@ -1172,7 +1172,7 @@ fn (mut l Loop) queue_send(mut c Conn) bool {
 	e.off = off
 	e.len = n
 	l.sconns[l.nsend] = c
-	c.send_slot = l.nsend
+	c.send_slot = i16(l.nsend)
 	l.nsend++
 	c.sending = true
 	return true
@@ -1394,7 +1394,7 @@ fn (mut l Loop) close(mut c Conn) {
 	c.hs_queued = false
 	if c.sending {
 		// not given to the kernel yet (send_batch runs before the next wait): drop it
-		mut e := unsafe { &C.viltrum_send(l.sendq.data) + c.send_slot }
+		mut e := unsafe { &C.viltrum_send(l.sendq.data) + int(c.send_slot) }
 		e.fd = -1
 		c.sending = false
 	}
@@ -1424,12 +1424,14 @@ fn (mut l Loop) close(mut c Conn) {
 	if c.wbuf.cap > 0 {
 		l.w.give_back(mut c, false)
 	}
-	l.w.ws_held -= c.ws_msg.len // a fragmented message cut short
-	unsafe {
-		c.ws_msg.len = 0
-	}
-	if c.ws_msg.cap > shrink_rbuf_above {
-		c.ws_msg = []u8{} // cold: a large fragmented message
+	if !isnil(c.live) {
+		l.w.ws_held -= c.live.ws_msg.len // a fragmented message cut short
+		unsafe {
+			c.live.ws_msg.len = 0
+		}
+		if c.live.ws_msg.cap > shrink_rbuf_above {
+			c.live.ws_msg = []u8{} // cold: a large fragmented message
+		}
 	}
 	l.free << c // cold: grows only past the worker's peak
 }

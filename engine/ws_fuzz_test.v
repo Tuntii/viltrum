@@ -227,7 +227,7 @@ fn test_fuzz_ws_frames() {
 			cl := closes[0].data
 			if cl.len >= 2 {
 				code := int(u16(cl[0]) << 8 | u16(cl[1]))
-				assert code == c.ws_code, b.hex()
+				assert code == c.live.ws_code, b.hex()
 				assert http1.ws_valid_close_code(code), b.hex()
 			}
 		} else {

@@ -43,6 +43,9 @@ streamed responses (`c.stream`, SSE) and WebSocket. Clients reach those routes o
 | Streams | 128 requests open at once per connection, raised as they finish |
 | Flow control | 16 MiB per connection, 1 MiB per request stream |
 | Idle timeout | 30 s |
+| Timeouts | `read_timeout`: a handshake or a request that has begun must be whole by then. `write_timeout`: the client must acknowledge something of an answer within it. Either way the connection ends, whatever else it sends |
+| Connections | `max_conns` counts HTTP/3 connections with the others; 4096 handshakes may be open at once per worker, a client past that waits for one to end |
+| Out of order | 1024 pieces kept per stream or handshake; more ends the connection |
 | Response memory | a connection stops taking new requests while 512 KiB of answers wait to be sent; they are served as the client reads |
 | Workers | each worker has its own UDP socket on the port; a new connection goes to the worker holding the fewest, through a Retry when it reached a busier one, and its connection IDs keep it there (Linux 4.5+; before that the kernel spreads connections by address) |
 | QPACK | requests: static table only (we announce capacity 0). Responses: when the client allows a dynamic table, up to 4 KiB of it holds `content-type` and `Date`, and a head refers to them in one byte each once the client has acknowledged them; literals are Huffman coded when shorter, and a `Content-Type` that matches a static entry but for the space after `;` (`text/plain; charset=utf-8`) is sent as that entry |

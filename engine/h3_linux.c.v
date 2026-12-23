@@ -68,7 +68,6 @@ fn (mut q Quic) h3_open(mut c QuicConn) {
 	st.tx << u8(0x00) // stream type: control
 	st.tx << u8(0x04) // SETTINGS
 	st.tx << u8(0x00) // length 0
-	c.unsent += 3
 	c.ctl = st
 	q.enqueue(mut c, mut st)
 }
@@ -282,6 +281,9 @@ fn (mut q Quic) h3_respond(mut c QuicConn, mut st QStream, file_fd int, file_off
 		st.file_left = file_left
 	}
 	st.tx_fin = true
+	if c.unsent == 0 {
+		c.out_ns = q.now // the write timeout runs from here
+	}
 	c.unsent += i64(st.tx.len) + if has_file { file_left } else { 0 }
 	q.enqueue(mut c, mut st)
 }
@@ -468,7 +470,6 @@ fn (mut q Quic) h3_table(mut c QuicConn) bool {
 	st.tx_max = c.peer_uni
 	st.tx << u8(0x02) // stream type: QPACK encoder
 	http2.qpack_int(mut st.tx, 0x20, 5, int(tcap)) // Set Dynamic Table Capacity
-	c.unsent += i64(st.tx.len)
 	c.qenc = st
 	c.qp_cap = tcap
 	q.enqueue(mut c, mut st)
@@ -483,11 +484,9 @@ fn (mut q Quic) h3_insert(mut c QuicConn, name_idx int, name_len int, v &u8, vl 
 		return false
 	}
 	mut st := c.qenc
-	at := st.tx.len
 	http2.qpack_int(mut st.tx, 0xc0, 6, name_idx)
 	http2.qpack_int(mut st.tx, 0, 7, vl)
 	unsafe { st.tx.push_many(v, vl) }
-	c.unsent += i64(st.tx.len - at)
 	c.qp_used += size
 	c.qp_ins++
 	q.enqueue(mut c, mut st)

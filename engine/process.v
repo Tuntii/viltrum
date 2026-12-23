@@ -58,29 +58,45 @@ pub mut:
 	st        &http1.StreamHandler = unsafe { nil } // a streaming response (Ctx.stream), from its head until it ends (stream.v)
 	ws        &http1.WsHandler     = unsafe { nil } // WebSocket, once the connection is upgraded
 	file_fd   int                  = -1             // a file answer being streamed after wbuf: the open file
-	send_slot int // where in the batch of sends
-	frame     http1.Frame
+	// one word together
+	send_slot  i16  // where in the batch of sends, below ring_entries
+	touched    bool // in the worker's list of connections to flush
+	ws_closing bool // our Close went out
+	ws_proto   i16  // the subprotocol's index, -1 for none
+	ws_frag    u8   // the opcode of the message in live.ws_msg, 0 when none is in progress
+	frame      http1.Frame
 	// The rest only some requests touch.
 	pending    Pending
 	tls_keep   &TlsConn = unsafe { nil } // kept across connections so mbedtls' buffers are reused
 	h2_keep    &H2Conn  = unsafe { nil } // kept across connections, tables and buffers included
-	st_data    voidptr
-	st_chunked bool
-	st_sse     bool
-	st_close   bool // the connection closes when the stream ends
-	st_serial  u32  // counts the connection's streams, so a timer cannot reach a later one
-	st_last    i64  // when the stream last wrote, in time.ticks() ms, for the heartbeat
-	ws_data    voidptr
-	ws_msg     []u8 // a fragmented message being put back together
-	ws_frag    u8   // that message's opcode, 0 when none is in progress
-	ws_proto   int
-	ws_closing bool     // our Close went out
-	ws_code    int      // the code on_close reports
-	subs       []&Topic // topics this connection is subscribed to
-	touched    bool     // in the worker's list of connections to flush
-	file_off   i64      // where file_fd is, and what is left of it
+	live       &Live    = unsafe { nil } // not nil while st or ws is set, and kept across connections
+	data       voidptr // the callbacks' own, for st or ws
+	file_off   i64     // where file_fd is, and what is left of it
 	file_left  i64
 	linger_end i64
+}
+
+// Live is what a connection needs only as a stream or a WebSocket. It is made when a Conn
+// first becomes one, so that a connection that never does (most of the open ones) costs
+// less: see test_conn_size.
+@[heap]
+struct Live {
+mut:
+	st_chunked bool
+	st_sse     bool
+	st_close   bool     // the connection closes when the stream ends
+	st_serial  u32      // counts the connection's streams, so a timer cannot reach a later one
+	st_last    i64      // when the stream last wrote, in time.ticks() ms, for the heartbeat
+	ws_msg     []u8     // a fragmented message being put back together
+	ws_code    int      // the code on_close reports
+	subs       []&Topic // topics this connection is subscribed to
+}
+
+// go_live makes c.live for a stream or a WebSocket. cold: once per Conn that ever is one.
+fn (mut c Conn) go_live() {
+	if isnil(c.live) {
+		c.live = &Live{}
+	}
 }
 
 // Pending is what survives of a request whose response was deferred (Ctx.after).
@@ -88,15 +104,15 @@ struct Pending {
 mut:
 	cb         http1.Resume = unsafe { nil }
 	arg        u64
-	token      u64  // App.wake; 0 when this wait is only a timer
-	parking    bool // Ctx.park: a driver's resume or the timer answers it
-	driver_val u64  // what c.resumed() gives its callback
+	token      u64 // App.wake; 0 when this wait is only a timer
+	driver_val u64 // what c.resumed() gives its callback
+	due        u64 // time.sys_mono_now() ns
 	driver_err driver.ResumedErr
 	method     http1.Method
-	minor      int
+	serial     u32  // the timer that answers this wait; a kick moves it on
+	parking    bool // Ctx.park: a driver's resume or the timer answers it
 	close      bool
-	due        u64 // time.sys_mono_now() ns
-	serial     u32 // the timer that answers this wait; a kick moves it on
+	minor      u8
 }
 
 pub fn new_conn() &Conn {
@@ -127,15 +143,9 @@ pub fn (mut c Conn) reset(fd int) {
 	c.h2_ok = false
 	c.h2_only = false
 	c.st = unsafe { nil }
-	c.st_data = unsafe { nil }
 	c.ws = unsafe { nil }
-	c.ws_data = unsafe { nil }
-	unsafe {
-		c.ws_msg.len = 0
-	}
-	c.ws_frag = 0
 	c.ws_closing = false
-	c.ws_code = 0
+	c.data = unsafe { nil }
 	c.linger = false
 	c.lingering = false
 }
@@ -525,7 +535,7 @@ pub fn (mut w Worker) resume(mut c Conn) {
 	c.waiting = false
 	mut x := &w.ctx
 	x.out = c.wbuf
-	x.begin_resumed(c.pending.method, c.pending.minor, !c.pending.close)
+	x.begin_resumed(c.pending.method, int(c.pending.minor), !c.pending.close)
 	x.park_resumed = driver.Resumed{
 		err: c.pending.driver_err
 		val: c.pending.driver_val
@@ -630,7 +640,7 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 		c.pending.driver_val = 0
 		c.pending.driver_err = if x.parking { driver.ResumedErr.timeout } else { .none }
 		c.pending.method = x.head.method
-		c.pending.minor = x.head.minor
+		c.pending.minor = u8(x.head.minor)
 		c.pending.close = x.close_after
 		// park_names gave a park's ticket this same serial
 		c.pending.serial = next_serial(c.pending.serial)

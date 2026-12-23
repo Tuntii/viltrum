@@ -163,7 +163,7 @@ fn open_sub(mut w Worker) (&Conn, &FdTable) {
 	c.reset(3)
 	c.rbuf << 'GET /sub HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
 	w.process(mut c)
-	assert !isnil(c.st) && c.subs.len == 1
+	assert !isnil(c.st) && c.live.subs.len == 1
 	unsafe {
 		c.wbuf.len = 0
 	}
@@ -181,7 +181,7 @@ fn test_send_and_publish_reach_the_stream() {
 		worker: 0
 		fd:     3
 		gen:    c.gen
-		stream: c.st_serial
+		stream: c.live.st_serial
 	}
 	mut touched := []&Conn{}
 	w.deliver(http1.stream_post('', me, http1.StreamId{}, c'one', 3), conns, mut touched)
@@ -201,7 +201,7 @@ fn test_send_and_publish_reach_the_stream() {
 	assert touched.len == 1 && c.touched
 	// the stream that ends leaves its topics
 	w.st_end(mut c)
-	assert c.subs.len == 0 && w.topics.len == 0 && isnil(c.st)
+	assert c.live.subs.len == 0 && w.topics.len == 0 && isnil(c.st)
 }
 
 // A client that lets four times max_pending pile up unread is closed.
@@ -224,10 +224,10 @@ fn test_slow_stream_is_closed() {
 fn test_heartbeat() {
 	mut w := stream_worker(Options{})
 	mut c, _ := open_sub(mut w)
-	assert !w.st_heartbeat(mut c, c.st_last + 14000)
-	assert w.st_heartbeat(mut c, c.st_last + 15000)
+	assert !w.st_heartbeat(mut c, c.live.st_last + 14000)
+	assert w.st_heartbeat(mut c, c.live.st_last + 15000)
 	assert c.wbuf.bytestr() == '4\r\n: \n\n\r\n'
-	assert !w.st_heartbeat(mut c, c.st_last + 1000) // the comment counts as output
+	assert !w.st_heartbeat(mut c, c.live.st_last + 1000) // the comment counts as output
 }
 
 fn alloc_tick(mut s http1.Stream, arg u64) {
@@ -243,11 +243,11 @@ fn test_stream_allocates_nothing() {
 	me := http1.StreamId{
 		fd:     3
 		gen:    c.gen
-		stream: c.st_serial
+		stream: c.live.st_serial
 	}
 	post := http1.stream_post('', me, http1.StreamId{}, c'data: x\n\n', 9)
 	mut touched := []&Conn{}
-	w.timers.push_tick(0, 3, c.gen, c.st_serial, alloc_tick, 0)
+	w.timers.push_tick(0, 3, c.gen, c.live.st_serial, alloc_tick, 0)
 	mut before := u64(0)
 	for k in 0 .. 6000 {
 		if k == 1000 {

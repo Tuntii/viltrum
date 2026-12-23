@@ -22,7 +22,8 @@ fn C.viltrum_ktls_ulp(fd int) int
 fn C.viltrum_ktls_keys(fd int, suite int, s &C.viltrum_tls_secrets, tx &u8, rx &u8) int
 fn C.viltrum_ktls_install(fd int, ssl &C.mbedtls_ssl_context, s &C.viltrum_tls_secrets) int
 fn C.viltrum_ktls_recv(fd int, buf &u8, n u64) int
-fn C.viltrum_ktls_send(fd int, buf &u8, n u64) int
+fn C.viltrum_ktls_fits(fd int) int
+fn C.viltrum_ktls_send(fd int, buf &u8, n u64, batch int) int
 fn C.viltrum_ktls_close_notify(fd int)
 
 @[typedef]
@@ -282,6 +283,7 @@ mut:
 	fd          &int = unsafe { nil } // the Conn's fd
 	fast        bool // records are done by tls13 (TLS 1.3 with AES-GCM), not mbedtls
 	ktls        bool // records are done by the kernel: the socket reads and writes plaintext
+	batch       bool // a packet of this kTLS session holds more than a record (viltrum_ktls_fits)
 	tx_records  u64  // records a kTLS session has sealed under its current key (spend)
 	tx_update   bool // our KeyUpdate goes before the next byte we send (send_key_update)
 	updates     int  // KeyUpdates the client has sent (control)
@@ -523,7 +525,7 @@ fn (mut t TlsConn) write(buf &u8, n int) int {
 				return u
 			}
 		}
-		r := C.viltrum_ktls_send(*t.fd, buf, u64(n))
+		r := C.viltrum_ktls_send(*t.fd, buf, u64(n), if t.batch { 1 } else { 0 })
 		if r > 0 {
 			t.spend(r)
 		}
@@ -633,6 +635,7 @@ fn (mut t TlsConn) go_ktls() bool {
 		r := C.viltrum_ktls_install(*t.fd, &h.ssl, &t.secrets)
 		if r == 0 {
 			t.ktls = true
+			t.batch = C.viltrum_ktls_fits(*t.fd) != 0
 			return true
 		}
 		if r == -2 {

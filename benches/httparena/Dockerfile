@@ -4,12 +4,12 @@ RUN apt-get -qq update && \
     apt-get -qy install --no-install-recommends ca-certificates curl unzip git gcc libc6-dev libpq-dev && \
     rm -rf /var/lib/apt/lists/*
 
-# V 0.5.2 release (the version viltrum's CI pins) and viltrum at a release tag.
-RUN curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.2/v_linux.zip && \
+# V 0.5.3 release (the version viltrum's CI pins) and viltrum at a release tag.
+RUN curl -fsSL -o /tmp/v.zip https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip && \
     unzip -q /tmp/v.zip -d /opt && rm /tmp/v.zip
 ENV PATH=/opt/v:$PATH
 
-ARG VILTRUM_REF=v2.16.4
+ARG VILTRUM_REF=v2.18.1
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app

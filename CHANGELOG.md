@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.18.2](https://github.com/Tuntii/viltrum/compare/v2.18.1...v2.18.2) (2026-12-26)
+
+### Bug Fixes
+
+* **http1:** a Content-Length past i64 is 400 however the request arrives ([e0c6dd1](https://github.com/Tuntii/viltrum/commit/e0c6dd1a067cde8495453c3fd785f5789cd165f1)), closes [vlang/v#36307](https://github.com/vlang/v/issues/36307)
+
 ## [2.18.1](https://github.com/Tuntii/viltrum/compare/v2.18.0...v2.18.1) (2026-12-23)
 
 ### Performance Improvements

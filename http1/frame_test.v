@@ -13,6 +13,14 @@ fn status_of(raw string) int {
 	return 0
 }
 
+// status_of_fast is status_of for a request that arrived in one read
+fn status_of_fast(raw string) int {
+	mut f := Frame{}
+	mut h := Head{}
+	frame_fast(raw.bytes(), mut f, mut h, Limits{}) or { return err.code() }
+	return 0
+}
+
 fn test_content_length_framing() {
 	get := 'GET / HTTP/1.1\r\nHost: x\r\n\r\n'
 	assert frame_all(get + 'GET')! == get.len
@@ -31,10 +39,12 @@ fn test_framing_errors_carry_status() {
 	// a length past i64 is malformed, not too large
 	for cl in ['abc', '+5', '-1', '5, 5', '5 5', '', '99999999999999999999'] {
 		assert status_of('POST / HTTP/1.1\r\nContent-Length: ${cl}\r\n\r\nhello') == 400, cl
+		assert status_of_fast('POST / HTTP/1.1\r\nContent-Length: ${cl}\r\n\r\nhello') == 400, cl
 	}
 	// lengths past the limit are too large rather than malformed
 	for cl in ['2000000', '4294967301', '9223372036854775807'] {
 		assert status_of('POST / HTTP/1.1\r\nContent-Length: ${cl}\r\n\r\n') == 413, cl
+		assert status_of_fast('POST / HTTP/1.1\r\nContent-Length: ${cl}\r\n\r\n') == 413, cl
 	}
 	lead := 'POST / HTTP/1.1\r\nContent-Length: 00000000002\r\n\r\n20'
 	assert frame_all(lead)! == lead.len

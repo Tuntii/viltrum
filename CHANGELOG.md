@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.3](https://github.com/Tuntii/viltrum/compare/v2.20.2...v2.20.3) (2026-12-28)
+
+### Bug Fixes
+
+* **http1:** refuse a multipart boundary RFC 2046 does not allow ([f9da6b8](https://github.com/Tuntii/viltrum/commit/f9da6b815791f6e115cd944e0444b00b07dcecb9))
+
 ## [2.20.2](https://github.com/Tuntii/viltrum/compare/v2.20.1...v2.20.2) (2026-12-28)
 
 ### Performance Improvements

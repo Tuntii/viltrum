@@ -82,8 +82,8 @@ out without being decoded.
 
 `c.body_json()` reads a body with no struct to go into (`import viltrum.jsondoc`). The parser is strict
 RFC 8259 (no trailing commas, comments, leading zeros or lone surrogates; nesting up to 512) and allocates
-nothing once the worker's document has grown to the largest body seen. Strings without escapes stay views
-into the body, so the value is valid until the handler returns.
+nothing once the worker's document has grown to the largest body seen. The document holds its own copy of
+every key and string. It is the worker's, so the value is valid until the handler returns.
 
 ```v
 app.post('/orders', fn (mut c viltrum.Ctx) {

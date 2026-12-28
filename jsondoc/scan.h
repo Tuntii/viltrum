@@ -4,6 +4,7 @@
 #ifndef VILTRUM_JSON_SCAN_H
 #define VILTRUM_JSON_SCAN_H
 #include <stdint.h>
+#include <string.h>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 static inline uint32_t viltrum_json_special16(const uint8_t *p) {
@@ -22,4 +23,9 @@ static inline uint32_t viltrum_json_special16(const uint8_t *p) {
 	return m;
 }
 #endif
+// viltrum_json_copy16 copies the 16 bytes at p to to and flags them the same way.
+static inline uint32_t viltrum_json_copy16(uint8_t *to, const uint8_t *p) {
+	memcpy(to, p, 16);
+	return viltrum_json_special16(p);
+}
 #endif

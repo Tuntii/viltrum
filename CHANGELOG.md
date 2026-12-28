@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.0](https://github.com/Tuntii/viltrum/compare/v2.19.0...v2.20.0) (2026-12-28)
+
+### Features
+
+* V 0.5.3 is the oldest supported compiler ([213beca](https://github.com/Tuntii/viltrum/commit/213beca20c6e567cc6471471c82d5d1f6986d13d))
+
 ## [2.19.0](https://github.com/Tuntii/viltrum/compare/v2.18.2...v2.19.0) (2026-12-28)
 
 ### Features

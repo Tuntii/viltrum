@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.20.4](https://github.com/Tuntii/viltrum/compare/v2.20.3...v2.20.4) (2026-12-28)
+
+### Bug Fixes
+
+* **jsondoc:** a document holds its own copy of its strings ([a72d80a](https://github.com/Tuntii/viltrum/commit/a72d80ae063b2fa4927b217d527f5009b46a6d3c))
+
+### Performance Improvements
+
+* **httparena:** viltrum-engine rewrites json bodies in one pass ([97dd1ec](https://github.com/Tuntii/viltrum/commit/97dd1ec6a4f4ecf5e22701ca552fa429f9d59ba4))
+
 ## [2.20.3](https://github.com/Tuntii/viltrum/compare/v2.20.2...v2.20.3) (2026-12-28)
 
 ### Bug Fixes

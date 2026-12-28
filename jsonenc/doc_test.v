@@ -13,6 +13,21 @@ fn round_trip(src string) ?string {
 	return out.bytestr()
 }
 
+// A document holds its own copy of every key and string: what it was read from may change
+// or go away, and the values stay.
+fn test_a_document_outlives_its_source() {
+	src := r'{"plain":["text of more than sixteen bytes","","x"],"esc\u0061ped":"a\nb"}'
+	mut b := src.bytes()
+	mut d := jsondoc.Doc{}
+	root := d.parse(b)?
+	for i in 0 .. b.len {
+		b[i] = `#`
+	}
+	mut out := []u8{}
+	encode_into(mut out, root)
+	assert out.bytestr() == r'{"plain":["text of more than sixteen bytes","","x"],"escaped":"a\nb"}'
+}
+
 // reorder reverses every array, then rotates it right by k (HttpArena's json profile):
 // that is each side of the cut at k mod n reversed in place.
 fn reorder(v jsondoc.Value, k i64) {

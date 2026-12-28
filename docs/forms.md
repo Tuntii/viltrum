@@ -59,7 +59,7 @@ if it.malformed() {
 }
 ```
 
-`malformed()` is true when the walk stopped at a body that does not follow RFC 2046 (no `boundary`, a part
+`malformed()` is true when the walk stopped at a body that does not follow RFC 2046 (no `boundary` or an invalid one, a part
 with no delimiter after it); the parts before the damage were returned. Parts whose `Content-Disposition` is
 not `form-data` are skipped. Quoted names and filenames end at the next quote, which is how browsers send them
 (they percent-encode quotes and newlines in filenames, and send backslashes as they are). `filename*` is

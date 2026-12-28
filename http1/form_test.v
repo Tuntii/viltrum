@@ -106,6 +106,10 @@ fn test_malformed_multipart_stops() {
 		'unended headers':   ['multipart/form-data; boundary=b',
 			'--b\r\nContent-Disposition: form-data; name="a"']
 		'junk after delim':  ['multipart/form-data; boundary=b', '--bjunk\r\n\r\nx\r\n--b--']
+		'boundary with @':   ['multipart/form-data; boundary=a@b',
+			'--a@b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--a@b--']
+		'ends in a space':   ['multipart/form-data; boundary="b "',
+			'--b \r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b --']
 	}
 	for name, cs in cases {
 		mut c := post(cs[0], cs[1])!

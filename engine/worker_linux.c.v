@@ -23,6 +23,7 @@ fn C.epoll_create1(flags int) int
 fn C.prctl(option int, arg2 u64, arg3 u64, arg4 u64, arg5 u64) int
 fn C.epoll_ctl(epfd int, op int, fd int, event &C.epoll_event) int
 fn C.viltrum_epoll_wait(epfd int, events &C.epoll_event, maxevents int, timeout_ns i64) int
+fn C.viltrum_tick_open(ns i64) int
 fn C.viltrum_thread_cpu_ns() i64
 fn C.accept4(sockfd int, addr voidptr, addrlen voidptr, flags int) int
 fn C.sendfile(out_fd int, in_fd int, offset &i64, count u64) i64
@@ -66,6 +67,7 @@ struct Loop {
 mut:
 	w          &Worker = unsafe { nil }
 	epfd       int
+	tick       int = -1 // timerfd in epfd, readable once a second; -1: the waits end by themselves
 	lfds       []int        // one listening socket per Listener
 	srvs       []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
 	h2c        []bool       // per Listener: HTTP/2 with prior knowledge beside HTTP/1.1
@@ -230,7 +232,18 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 		}
 		return
 	}
+	l.open_tick()
 	l.run()
+}
+
+// open_tick starts the worker's tick. With it a wait needs no timeout of its own: the
+// kernel set up and cancelled a timer for every one, 3% of the CPU of a paced request.
+fn (mut l Loop) open_tick() {
+	l.tick = C.viltrum_tick_open(max_wait_ns)
+	if l.tick >= 0 && !l.ctl(C.EPOLL_CTL_ADD, l.tick, u32(C.EPOLLIN)) {
+		C.close(l.tick)
+		l.tick = -1
+	}
 }
 
 // run is the event loop; only the receiver pointer and scalars are in scope here.
@@ -242,7 +255,7 @@ fn (mut l Loop) run() {
 		}
 		// with handshakes queued, only look for what is ready and run the next one
 		wait := if l.hs_head < l.hs.len { i64(0) } else { l.wait_ns() }
-		n := if wait > 0 && l.spin.window > 0 {
+		n := if wait != 0 && l.spin.window > 0 {
 			l.wait_spin(&events[0], wait)
 		} else {
 			C.viltrum_epoll_wait(l.epfd, &events[0], max_events, wait)
@@ -285,7 +298,7 @@ fn (mut l Loop) run() {
 		l.fire_driver_resumes()
 		// a deadline that passed while events came in is seen by the next wait_ns, which then
 		// does not wait: the turns between need not read the clock for it
-		if l.driver_due == 0 || (l.driver_due != max_i64 && (wait <= 0 || n == 0)) {
+		if l.driver_due == 0 || (l.driver_due != max_i64 && (wait == 0 || n == 0)) {
 			l.fire_driver_ticks()
 		}
 		if !isnil(l.quic) {
@@ -322,34 +335,41 @@ fn (mut l Loop) run() {
 			C.close(fd)
 		}
 	}
+	if l.tick >= 0 {
+		C.close(l.tick)
+	}
 	C.close(l.epfd)
 }
 
-// wait_spin waits up to wait ns, polling first while the worker is busy (Spin).
+// wait_spin waits up to wait ns, below 0 without a limit, polling first while the worker is
+// busy (Spin).
 fn (mut l Loop) wait_spin(events &C.epoll_event, wait i64) int {
 	t0 := time.sys_mono_now() // the turn's end
 	mut n := 0
 	mut left := wait
 	if l.spin.hot() {
-		limit := if wait < l.spin.window { wait } else { l.spin.window }
+		limit := if wait > 0 && wait < l.spin.window { wait } else { l.spin.window }
 		for {
 			n = C.viltrum_epoll_wait(l.epfd, events, max_events, 0)
 			spent := i64(time.sys_mono_now() - t0)
 			if n != 0 || spent >= limit {
-				left = wait - spent
+				if wait > 0 {
+					left = if spent < wait { wait - spent } else { 0 }
+				}
 				break
 			}
 		}
 	}
-	if n == 0 && left > 0 {
+	if n == 0 && left != 0 {
 		n = C.viltrum_epoll_wait(l.epfd, events, max_events, left)
 	}
 	l.spin.after(n, t0, time.sys_mono_now())
 	return n
 }
 
-// wait_ns is the epoll timeout: until the next deferred response is due, and at most
-// a second so stop and sweep are noticed.
+// wait_ns is the epoll timeout: until the next deferred response is due. What is a second
+// away or more, stop and sweep included, waits for the tick: -1, no timeout. Without a tick
+// the wait ends after a second.
 fn (l &Loop) wait_ns() i64 {
 	if l.driver_resumes.len > 0 {
 		return 0 // queued after this turn's resumes ran (from a tick): run them next turn, not after the wait
@@ -364,14 +384,15 @@ fn (l &Loop) wait_ns() i64 {
 	if u64(l.driver_due) < due {
 		due = u64(l.driver_due)
 	}
+	most := if l.tick >= 0 { i64(-1) } else { max_wait_ns }
 	if due == u64(max_i64) {
-		return max_wait_ns
+		return most
 	}
 	now := time.sys_mono_now()
 	if due <= now {
 		return 0
 	}
-	return if due - now > max_wait_ns { max_wait_ns } else { i64(due - now) }
+	return if due - now > max_wait_ns { most } else { i64(due - now) }
 }
 
 pub fn (mut io DriverIo) wake_at(ns u64) {
@@ -768,6 +789,12 @@ fn gc_heap() u64 {
 fn (mut l Loop) on_event(fd int, ev u32) {
 	mut c := l.conns.get(fd)
 	if isnil(c) {
+		if fd == l.tick {
+			n := u64(0)
+			C.read(fd, &n, 8)
+			l.last_sweep = l.now - 1000 // sweep this turn: a tick can come 999 ms after the last one
+			return
+		}
 		if fd < l.peers.len && !isnil(l.peers[fd]) {
 			mut peer := l.peers[fd]
 			l.on_peer(mut peer, ev)

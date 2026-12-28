@@ -26,7 +26,7 @@
 
 ---
 
-**First on WebSocket, short-lived connections and latency at 10K req/s, second on HTTP/1.1 and HTTP/2** in
+**First on WebSocket, short-lived connections and async, third on HTTP/2, sixth on HTTP/1.1** in
 [HttpArena](https://http-arena.com/frameworks/viltrum/)'s Experimental category (December 2026). On 2026-10-14 the
 same benchmark had Viltrum 99th of 151 on its baseline. Everything between the two is in this repository: a new
 engine, TLS records in the kernel (kTLS), its own DEFLATE encoder, HTTP/2, HTTP/3, and a CI gate that fails if a
@@ -141,27 +141,24 @@ Not yet: serving off Linux.
 
 [HttpArena](https://http-arena.com) runs every entry on the same machine (AMD Threadripper PRO 3995WX, 64 cores)
 with the same load generator. Medals in the Experimental category, as shown on
-[http-arena.com/frameworks/viltrum](https://http-arena.com/frameworks/viltrum/) on 2026-12-04 (each row links to its
-board):
+[http-arena.com/frameworks/viltrum](https://http-arena.com/frameworks/viltrum/) on 2026-12-28 with v2.16.4 (each row
+links to its board):
 
 | | Board | Place |
 |:-:|-------|------:|
-| 🥇 | [WebSocket composite](https://http-arena.com/board/websocket/#type=experimental&tuned=0) | 1 / 26 |
-| 🥇 | [Short-lived connections](https://http-arena.com/board/short-lived/#type=experimental&tuned=0) | 1 / 36 |
-| 🥇 | [Latency at 10K req/s](https://http-arena.com/board/latency-10k/#type=experimental&tuned=0) | 1 / 34 |
-| 🥇 | [WebSocket echo, pipelined](https://http-arena.com/board/echo-ws-pipeline/#type=experimental&tuned=0) | 1 / 26 |
-| 🥇 | [WebSocket echo, short-lived](https://http-arena.com/board/echo-ws-limited/#type=experimental&tuned=0) | 1 / 24 |
-| 🥈 | [HTTP/1.1 composite](https://http-arena.com/#type=experimental&tuned=0) | 2 / 36 |
-| 🥈 | [HTTP/2 composite](https://http-arena.com/board/http2/#type=experimental&tuned=0) | 2 / 21 |
-| 🥈 | [HTTP/2 static files](https://http-arena.com/board/static-h2/#type=experimental&tuned=0) | 2 / 20 |
-| 🥈 | [WebSocket echo](https://http-arena.com/board/echo-ws/#type=experimental&tuned=0) | 2 / 26 |
-| 🥈 | [JSON over TLS](https://http-arena.com/board/json-tls/#type=experimental&tuned=0) | 2 / 33 |
-| 🥉 | [Async (`/delay`)](https://http-arena.com/board/async/#type=experimental&tuned=0) | 3 / 32 |
-| 🥉 | [1M connections](https://http-arena.com/board/connections-1m/#type=experimental&tuned=0) | 3 / 11 |
-| 🥉 | [HTTP/2 baseline, over TLS](https://http-arena.com/board/baseline-h2/#type=experimental&tuned=0) | 3 / 20 |
-| 🥉 | [HTTP/2 baseline, cleartext (h2c)](https://http-arena.com/board/baseline-h2c/#type=experimental&tuned=0) | 3 / 21 |
-| 🥉 | [JSON over h2c](https://http-arena.com/board/json-h2c/#type=experimental&tuned=0) | 3 / 21 |
-| 🥉 | [JSON, gzip](https://http-arena.com/board/json-compressed/#type=experimental&tuned=0) | 3 / 33 |
+| 🥇 | [WebSocket composite](https://http-arena.com/board/websocket/#type=experimental&tuned=0) | 1 / 32 |
+| 🥇 | [Short-lived connections](https://http-arena.com/board/short-lived/#type=experimental&tuned=0) | 1 / 46 |
+| 🥇 | [Async (`/delay`)](https://http-arena.com/board/async/#type=experimental&tuned=0) | 1 / 42 |
+| 🥇 | [WebSocket echo](https://http-arena.com/board/echo-ws/#type=experimental&tuned=0) | 1 / 32 |
+| 🥇 | [WebSocket echo, short-lived](https://http-arena.com/board/echo-ws-limited/#type=experimental&tuned=0) | 1 / 30 |
+| 🥇 | [JSON over h2c](https://http-arena.com/board/json-h2c/#type=experimental&tuned=0) | 1 / 23 |
+| 🥈 | [JSON, gzip](https://http-arena.com/board/json-compressed/#type=experimental&tuned=0) | 2 / 42 |
+| 🥈 | [WebSocket echo, pipelined](https://http-arena.com/board/echo-ws-pipeline/#type=experimental&tuned=0) | 2 / 32 |
+| 🥈 | [JSON](https://http-arena.com/board/json/#type=experimental&tuned=0) | 2 / 13 |
+| 🥉 | [HTTP/2 composite](https://http-arena.com/board/http2/#type=experimental&tuned=0) | 3 / 25 |
+
+The other composites: gRPC 5 / 13, database 4 / 18, HTTP/1.1 6 / 46. The weakest boards are 1M connections (20 / 26),
+8Gbit (31 / 42) and latency at 10K req/s (30 / 44).
 
 Latency profiles are scored on CPU per request and latency at a fixed rate, and JSON, gzip on throughput and bytes
 per response together, so their places do not follow the req/s order.

@@ -68,15 +68,8 @@ Success looks like:
 | Generic upgrade | **not on the 1.0 core yet** (it existed on 0.x) |
 
 Independent results: the [HttpArena](https://www.http-arena.com) entry lives in
-[benches/httparena](benches/httparena). In the 2026-10-26 results (v1.10.0) viltrum is first of 19 on HTTP/1.1
-(composite 7936), first of 14 on WebSocket and second of 10 on HTTP/2 in the Experimental category, with eleven
-gold medals: the HTTP/1.1 and WebSocket composites, async, short-lived connections, json-comp, json-tls,
-baseline-h2, baseline-h2c and the three echo-ws profiles. Silver on the HTTP/2 composite and json-h2c, bronze on
-baseline and latency at 1M req/s.
-[HttpArena#1660](https://github.com/MDA2AV/HttpArena/pull/1660) moves the entry to v1.13.1 (buffers lent per
-event, Phase 8) and waits for a benchmark run. The
-[the-benchmarker](https://github.com/the-benchmarker/web-frameworks) entry (v1.3.2) is merged and waits for
-their next run.
+[benches/httparena](benches/httparena), and its current places are in the [README](README.md#benchmarks).
+Viltrum is also in [the-benchmarker](https://github.com/the-benchmarker/web-frameworks).
 
 ---
 

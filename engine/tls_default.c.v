@@ -6,12 +6,17 @@ struct TlsConn {}
 
 struct TlsServer {}
 
-struct ClientTls {}
+pub struct ClientTls {}
 
-struct PeerTls {}
+pub struct PeerTls {}
 
-// new_client_tls: nothing connects to an upstream off Linux, so nothing is loaded either.
-fn new_client_tls(name string, ca_file string) !&ClientTls {
+pub fn (t &PeerTls) worn() bool {
+	return false
+}
+
+// new_client_tls: nothing connects to an upstream or a database off Linux, so nothing is
+// loaded either.
+pub fn new_client_tls(name string, ca_file string, http bool) !&ClientTls {
 	return unsafe { nil }
 }
 

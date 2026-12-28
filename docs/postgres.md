@@ -6,8 +6,7 @@ the same worker, like the callback of [`c.fetch`](client.md). Each worker keeps 
 database and pipelines its queries on them, and once the pool is warm a query allocates nothing.
 
 viltrum speaks the Postgres protocol itself: no libpq, nothing to install. Linux only, like the rest of the
-engine; connections are cleartext (TLS to the database comes later, see the
-[design](design/2.x-postgres.md)).
+engine. Connections are cleartext unless the URL asks for [TLS](#tls).
 
 ## Declare the database and its queries, then query
 
@@ -65,6 +64,33 @@ fn on_items(mut c viltrum.Ctx, arg u64) {
   pass what the callback needs in `arg`.
 - The callback may answer, query again, `fetch` or call `after`.
 
+## TLS
+
+```v
+db := app.postgres('postgres://app:secret@db.example.com/shop?sslmode=require', viltrum.PgOptions{})!
+// a managed database whose certificate its provider's own CA signed (Amazon RDS, for one)
+rds := app.postgres('postgres://app:secret@shop.abc.eu-west-1.rds.amazonaws.com/shop?sslmode=verify-full',
+	viltrum.PgOptions{
+	ca_file: '/etc/myapp/rds-ca.pem'
+})!
+```
+
+| `sslmode` | |
+|-----------|---|
+| none, `disable`, `allow`, `prefer` | cleartext. `prefer` does not try TLS, as libpq would |
+| `require`, `verify-ca`, `verify-full` | TLS, with the certificate always checked |
+
+The three that ask for TLS mean the same here: the server's certificate must chain to a trusted CA, be valid
+today, and name the host in the URL. That is stricter than libpq's `require`, which takes any certificate, and
+there is no switch that turns the check off: for a self-signed certificate, or a CA of your own, name it in
+`ca_file`. When the check fails, or the server has TLS off, no password and no query is sent, the queries
+answer `.connect`, and the reason goes to stderr.
+
+The rest is as for [https upstreams](client.md#https-upstreams): which CAs are trusted, TLS 1.3 and 1.2 on
+mbedtls, no client certificates, about 65 KB more memory per open connection. Other parameters in the URL
+(`channel_binding`, `sslrootcert`, ...) are ignored, so a URL copied from a provider works, but SCRAM runs
+without channel binding.
+
 ## Reading the result
 
 `c.queried()` is a `Queried`: `err`, `message` (the server's own message when it refused the query),
@@ -89,7 +115,7 @@ integer and float fields; a field of another type (an array, a struct) is left a
 |-------|---------|
 | `.none` | the query ran |
 | `.query` | the server refused it (a syntax error, a constraint): `message` says why; the connection goes on |
-| `.connect` | the database could not be reached, or refused the login (the reason is printed once per worker) |
+| `.connect` | the database could not be reached, its TLS did not check out, or it refused the login (the reason is printed once per worker) |
 | `.timeout` | no whole result within `timeout`; the connection is closed |
 | `.closed` | the connection closed before the result was whole |
 | `.too_big` | the result is past `max_result` |
@@ -109,6 +135,7 @@ A query that fails is never sent again: nothing tells a read from a write.
 | `max_queue` | 1024 | queries waiting for room past that; more answer `.busy` |
 | `timeout` | 10 s | from the query to its whole result; checked once a second |
 | `max_result` | 1 MiB | one query's result |
+| `ca_file` | the system's CAs | a PEM file with the CAs a [TLS](#tls) server's certificate must chain to, read at startup |
 
 A worker opens a new connection when every one it has is busy, up to `max_conns`; past that, queries share
 the connections, up to `max_pipeline` each, sent together when they come in on the same loop turn. Results
@@ -123,5 +150,5 @@ password is not SASLprep-normalised, which only matters for non-ASCII passwords.
 ## Not yet
 
 Transactions spanning callbacks (each query runs on whichever connection has room), `LISTEN`/`NOTIFY`, `COPY`,
-binary results, TLS to the database. A query builder or ORM is out of scope; one can be a module on top of
+binary results, TLS client certificates. A query builder or ORM is out of scope; one can be a module on top of
 `c.db_query`.

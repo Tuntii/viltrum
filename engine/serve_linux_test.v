@@ -1435,6 +1435,40 @@ fn test_wait_ns_keeps_sub_millisecond_timeouts() {
 	assert l.wait_ns() == 0
 }
 
+// With its tick a worker sleeps without a timeout, except for what is due before the tick.
+fn test_wait_ns_leaves_the_second_to_the_tick() {
+	mut stop := new_stop()
+	mut count := &ConnCount{}
+	mut l := &Loop{
+		w:     new_worker(make_router(), Options{}, 0)
+		epfd:  C.epoll_create1(0)
+		stop:  stop
+		count: count
+	}
+	l.open_tick()
+	defer {
+		C.close(l.tick)
+		C.close(l.epfd)
+	}
+	assert l.tick >= 0
+	assert l.wait_ns() == -1
+	l.w.timers.push(time.sys_mono_now() + 10 * u64(time.second), 0, 0, 0)
+	assert l.wait_ns() == -1
+	l.w.timers.push(time.sys_mono_now() + 300_000, 1, 0, 0)
+	ns := l.wait_ns()
+	assert ns > 0 && ns <= 300_000
+	mut ev := C.epoll_event{}
+	t0 := time.ticks()
+	assert C.viltrum_epoll_wait(l.epfd, &ev, 1, -1) == 1 // sleeps until the tick
+	assert unsafe { ev.data.fd } == l.tick
+	assert time.ticks() - t0 < 1500
+	l.now = time.ticks()
+	l.last_sweep = l.now
+	l.on_event(l.tick, ev.events)
+	assert l.now - l.last_sweep >= 1000 // this turn sweeps
+	assert C.viltrum_epoll_wait(l.epfd, &ev, 1, 0) == 0 // and the tick is read
+}
+
 // Port 0 asks the kernel for a port once: the other workers join that port instead
 // of each getting a port of its own.
 fn test_port_zero_is_one_port_for_every_worker() {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.2](https://github.com/Tuntii/viltrum/compare/v2.20.1...v2.20.2) (2026-12-28)
+
+### Performance Improvements
+
+* **engine:** sign RSA handshakes by rows on CPUs with ADX ([45c8777](https://github.com/Tuntii/viltrum/commit/45c877729ec2fca0b0846c0740fa6510198a00bf))
+
 ## [2.20.1](https://github.com/Tuntii/viltrum/compare/v2.20.0...v2.20.1) (2026-12-28)
 
 ### Performance Improvements

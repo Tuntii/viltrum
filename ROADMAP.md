@@ -61,7 +61,7 @@ Success looks like:
 | Streaming responses and Server-Sent Events (`c.stream`, `c.sse`), HTTP/1.1 and HTTP/2 | done (Phase 7) |
 | HTTP client: `app.upstream`, `c.fetch`, HTTP/1.1 upstreams, `http://` and `https://` | done (Phase 9) |
 | HTTP/2 trailer fields (`c.set_trailer`), gRPC unary | done (2.0.0) |
-| Postgres client: `app.postgres`, `app.prepare`, `c.db_query`, pipelined on the workers ([design](docs/design/2.x-postgres.md)) | done (Phase 10a); TLS to the database open (10c) |
+| Postgres client: `app.postgres`, `app.prepare`, `c.db_query`, pipelined on the workers ([design](docs/design/2.x-postgres.md)) | done (Phase 10a), over TLS too (10c) |
 | Protobuf messages as V structs, `c.grpc_read` / `c.grpc_reply` ([design](docs/design/2.x-grpc.md)) | done (2.1.0) |
 | HTTP/3: own QUIC v1 (RFC 9000/9001/9002) and QPACK on the same workers ([design](docs/design/1.x-http3.md)) | done (2.0.0); key update, `Alt-Svc`, deferred and streamed responses over HTTP/3 open |
 | Templates (`c.render`, Mustache syntax) | done (2.0.0) |
@@ -189,7 +189,8 @@ A query builder or ORM stays out (see Non-goals); it can be a module on top.
       queries pipelined on per-worker pooled connections, SCRAM-SHA-256. The HttpArena entry moves to it
 - [x] 10b: Redis: `app.redis`, `c.redis`, RESP2 on the same pools and pipelining, AUTH and SELECT, replies read
       as rows ([docs/redis.md](docs/redis.md))
-- [ ] 10c: TLS to the database, with 9b
+- [x] 10c: TLS to the database: `sslmode=require` and `rediss://`, on 9b's client; the certificate is always
+      checked ([docs/postgres.md](docs/postgres.md#tls))
 
 ## Feature backlog
 

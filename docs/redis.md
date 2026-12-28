@@ -5,9 +5,7 @@ A handler binds a command's arguments, calls `c.redis` and answers when the repl
 callback runs on the same worker. Each worker keeps a few connections to Redis and pipelines its commands on
 them, and once the pool is warm a command allocates nothing.
 
-viltrum speaks RESP itself: no hiredis, nothing to install. Linux only, like the rest of the engine;
-connections are cleartext (`rediss://` comes with TLS to the database, see the
-[design](design/2.x-postgres.md)).
+viltrum speaks RESP itself: no hiredis, nothing to install. Linux only, like the rest of the engine.
 
 ## Declare the server, then send commands
 
@@ -41,6 +39,9 @@ fn on_views(mut c viltrum.Ctx, arg u64) {
   and again, on a thread of its own, each time a connection is lost: a Redis that moves (a failover, a managed
   service's new address) is reached by the next connection, and the event loop never waits on DNS. A worker
   connects when its first command needs it.
+- `rediss://` is the same over TLS. The server's certificate is always checked, against the system's CAs or
+  `RedisOptions.ca_file`, and must name the host in the URL; when it does not check out, no command is sent
+  and they answer `.connect`. More under [TLS to Postgres](postgres.md#tls).
 - A command is its arguments, bound in order with `c.bind_str`, `c.bind_int` or `c.bind_bool`: the first
   is the command's name. At most 16. Each goes as its own RESP string, so a value cannot change the
   command, and `bind_str` copies its value, so a view of the request is fine. `bind_null` sends an empty

@@ -128,8 +128,8 @@ of 146 over TLS. [Autobahn|Testsuite](benches/AUTOBAHN.md) reports no failures i
 | Typed input | `c.read_json(mut v)`, `c.read_query`, `c.read_form`, `c.read_params`: fill a struct, or answer 400 naming the field that did not fit ([Typed input](docs/request-response.md#typed-input)) |
 | Deferred responses | `c.after(ms, cb, arg)`: answer later from a per-worker timer without holding a thread |
 | HTTP client | `c.fetch(upstream, method, target, cb, arg)`: call another HTTP or HTTPS service from a handler without holding the worker; certificates always checked, keep-alive pools per worker, no allocation per fetch ([Client](docs/client.md)) |
-| Postgres | `app.postgres`, `app.prepare`, `c.db_query(stmt, cb, arg)`: the protocol on the workers, no libpq; queries pipelined on a few connections per worker, bound parameters, rows read in place ([Postgres](docs/postgres.md)) |
-| Redis | `app.redis`, `c.redis(db, cb, arg)`: RESP on the same per-worker pools, commands pipelined, arguments bound, replies read in place ([Redis](docs/redis.md)) |
+| Postgres | `app.postgres`, `app.prepare`, `c.db_query(stmt, cb, arg)`: the protocol on the workers, no libpq; queries pipelined on a few connections per worker, bound parameters, rows read in place, TLS with `sslmode=require` ([Postgres](docs/postgres.md)) |
+| Redis | `app.redis`, `c.redis(db, cb, arg)`: RESP on the same per-worker pools, commands pipelined, arguments bound, replies read in place, TLS with `rediss://` ([Redis](docs/redis.md)) |
 | Testing | `app.handle_raw(raw)` serves a raw request in-process |
 
 > **Panics.** V cannot catch a panic: it exits the process. `recover` turns a handler that wrote nothing into a 500

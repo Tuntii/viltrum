@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.1](https://github.com/Tuntii/viltrum/compare/v2.20.0...v2.20.1) (2026-12-28)
+
+### Performance Improvements
+
+* **engine:** wait without a timeout, and tick once a second ([0a434b2](https://github.com/Tuntii/viltrum/commit/0a434b2d48bea601aa311c98d625e7c304bd9e9a))
+
 ## [2.20.0](https://github.com/Tuntii/viltrum/compare/v2.19.0...v2.20.0) (2026-12-28)
 
 ### Features

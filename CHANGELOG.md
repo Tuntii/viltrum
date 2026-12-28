@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.19.0](https://github.com/Tuntii/viltrum/compare/v2.18.2...v2.19.0) (2026-12-28)
+
+### Features
+
+* **pg:** TLS to Postgres and Redis ([cf499f7](https://github.com/Tuntii/viltrum/commit/cf499f7a9e506a97018277bdadada3397983f62b))
+
+### Bug Fixes
+
+* **pg:** build on V master, which refuses a nil returned from a plain function ([c3c82dc](https://github.com/Tuntii/viltrum/commit/c3c82dc8c971b4f8644b12192706284367eaca45))
+
 ## [2.18.2](https://github.com/Tuntii/viltrum/compare/v2.18.1...v2.18.2) (2026-12-26)
 
 ### Bug Fixes

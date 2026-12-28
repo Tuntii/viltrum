@@ -3,7 +3,6 @@ module main
 import net
 import os
 import viltrum
-import viltrum.jsondoc
 import x.json2
 
 struct Rating {
@@ -106,16 +105,18 @@ fn main() {
 			count: n
 		})
 	})
-	// json: the body parsed into viltrum's JSON document, every array in it reordered by
-	// k, and the document written back
-	app.post('/json', fn (mut c viltrum.Ctx) {
+	// json: every array of the body reordered by k (turn.v), one Turner per worker
+	mut turners := []&Turner{}
+	for _ in 0 .. app.worker_count() {
+		turners << &Turner{}
+	}
+	app.post('/json', fn [mut turners] (mut c viltrum.Ctx) {
 		k := c.query_int('k') or { 0 }
-		root := c.body_json() or {
+		body := turners[c.worker_id()].turn(c.body(), k) or {
 			c.text(400, 'invalid JSON')
 			return
 		}
-		_ = reorder(root, k)
-		c.json(200, root)
+		c.bytes(200, 'application/json', body)
 	})
 	// The worker is not held while a request waits: after() answers it from a timer.
 	app.get('/delay/:ms', fn (mut c viltrum.Ctx) {
@@ -237,57 +238,6 @@ fn db_limit(mut c viltrum.Ctx) int {
 }
 
 // first is a view of a's first n items; safe because n <= a.len and jsonenc only reads.
-// reorder reverses every array in v, at every depth, then rotates it right by k mod its
-// length: that is each side of the cut at k mod n reversed in place.
-fn reorder(v jsondoc.Value, k i64) bool {
-	match v.kind() {
-		.array {
-			n := v.len()
-			for i in 0 .. n {
-				x := v.at(i)
-				if is_container(x) {
-					_ = reorder(x, k)
-				}
-			}
-			if n > 1 {
-				r := int(k % i64(n))
-				_ = reverse(v, 0, r)
-				_ = reverse(v, r, n)
-			}
-		}
-		.object {
-			for i in 0 .. v.len() {
-				x := v.value(i)
-				if is_container(x) {
-					_ = reorder(x, k)
-				}
-			}
-		}
-		else {}
-	}
-
-	return true
-}
-
-// is_container is whether reorder has anything to do in v: no call per leaf.
-@[inline]
-fn is_container(v jsondoc.Value) bool {
-	k := v.kind()
-	return k == .array || k == .object
-}
-
-// reverse reverses items from .. to-1 of the array v.
-fn reverse(v jsondoc.Value, from int, to int) bool {
-	mut i := from
-	mut j := to - 1
-	for i < j {
-		_ = v.swap(i, j)
-		i++
-		j--
-	}
-	return true
-}
-
 fn first(a []Item, n int) []Item {
 	mut v := unsafe { a }
 	unsafe {

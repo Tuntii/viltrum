@@ -17,7 +17,7 @@ pub fn (t &PeerTls) worn() bool {
 // new_client_tls: nothing connects to an upstream or a database off Linux, so nothing is
 // loaded either.
 pub fn new_client_tls(name string, ca_file string, http bool) !&ClientTls {
-	return unsafe { nil }
+	return &ClientTls{}
 }
 
 fn (mut w Worker) tls_lend(mut t TlsConn) {}

@@ -45,8 +45,8 @@ pub:
 	database string // Redis: the database number SELECT picks, '' for 0
 	opts     Options
 	redis    bool
-	tls      &engine.ClientTls = unsafe { nil } // nil: in the clear
 pub mut:
+	tls   &engine.ClientTls = unsafe { nil } // nil: in the clear
 	stmts []string
 	id    int = -1 // the driver App.driver registered for it: Statement.db and Redis.id
 }
@@ -88,26 +88,25 @@ pub fn new_postgres(url string, opts Options) !&Spec {
 		return error('viltrum: database ${u.hostname()}: max_conns, max_pipeline and max_result must be positive')
 	}
 	db := u.path.trim_left('/')
-	return &Spec{
+	mut spec := &Spec{
 		addr:     addrs[0]
 		host:     engine.new_host_addr('${host}:${port}', addrs[0])
 		user:     who.username
 		password: who.password
 		database: if db == '' { who.username } else { db }
 		opts:     opts
-		tls:      new_tls(u.hostname(), tls, opts)!
 	}
+	spec.set_tls(u.hostname(), tls)!
+	return spec
 }
 
-// new_tls is what the connections to host share for TLS: nil when tls is off.
-fn new_tls(host string, tls bool, opts Options) !&engine.ClientTls {
-	if tls {
-		return engine.new_client_tls(host, opts.ca_file, false)
-	}
-	if opts.ca_file != '' {
+// set_tls loads what the connections to host share for TLS, when it is on.
+fn (mut s Spec) set_tls(host string, on bool) ! {
+	if on {
+		s.tls = engine.new_client_tls(host, s.opts.ca_file, false)!
+	} else if s.opts.ca_file != '' {
 		return error('viltrum: ${host}: ca_file is for TLS: add sslmode=require to a postgres:// URL, or use rediss://')
 	}
-	return unsafe { nil }
 }
 
 // new_redis resolves a `redis://[[user]:password@]host[:port][/db]` URL once, at
@@ -141,7 +140,7 @@ pub fn new_redis(url string, opts Options) !&Spec {
 		user = who.username
 		password = who.password
 	}
-	return &Spec{
+	mut spec := &Spec{
 		addr:     addrs[0]
 		host:     engine.new_host_addr('${host}:${port}', addrs[0])
 		user:     user
@@ -149,6 +148,7 @@ pub fn new_redis(url string, opts Options) !&Spec {
 		database: if db == '0' { '' } else { db }
 		opts:     opts
 		redis:    true
-		tls:      new_tls(u.hostname(), tls, opts)!
 	}
+	spec.set_tls(u.hostname(), tls)!
+	return spec
 }

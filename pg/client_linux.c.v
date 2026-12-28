@@ -18,10 +18,6 @@ fn new_client(spec &Spec, mut io driver.DriverIo) !driver.Driver {
 		tag:   u64(spec.id + 1) << 48
 		sweep: mono_ms() + 1000
 	} // cold: once per database and worker
-	// V 0.5.2 answers `d is http1.Querier` (Ctx.db_query) only for a type converted to
-	// it somewhere in the program
-	q := http1.Querier(cl)
-	_ = q
 	return cl
 }
 

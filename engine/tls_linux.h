@@ -132,7 +132,7 @@ static int viltrum_tls_conf(mbedtls_ssl_config *conf, int (*cert_cb)(mbedtls_ssl
 // into one per batch of records. drained means the last recv came back short, so the
 // socket is empty until epoll says otherwise (level-triggered, so it will): no
 // EAGAIN syscall to find that out. fd points at the Conn's V int, fd_size bytes wide
-// (4 on V 0.5.2, 8 on V master's 64-bit int).
+// (8, or 4 on a 32-bit target).
 // exact turns the read-ahead off: each recv takes no more than mbedtls asks for, so
 // whatever the client sends behind its Finished stays in the socket for kTLS.
 typedef struct {

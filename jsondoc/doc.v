@@ -806,8 +806,7 @@ pub fn (v Value) as_bool() bool {
 }
 
 // swap exchanges items i and j of an array; false, changing nothing, when v is not an
-// array or i or j is not below its len. It returns a value so that callers can write it
-// `_ = v.swap(i, j)`, which V -prod does not pin v around (see jsonenc.encode_into).
+// array or i or j is not below its len.
 pub fn (v Value) swap(i int, j int) bool {
 	n := v.node()
 	if n.kind != .array || i < 0 || j < 0 || i >= int(n.n) || j >= int(n.n) {

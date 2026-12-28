@@ -102,7 +102,7 @@ fn (mut c Conn) go_live() {
 // Pending is what survives of a request whose response was deferred (Ctx.after).
 struct Pending {
 mut:
-	cb         http1.Resume = unsafe { nil }
+	cb         http1.Resume = nil
 	arg        u64
 	token      u64 // App.wake; 0 when this wait is only a timer
 	driver_val u64 // what c.resumed() gives its callback
@@ -145,7 +145,7 @@ pub fn (mut c Conn) reset(fd int) {
 	c.st = unsafe { nil }
 	c.ws = unsafe { nil }
 	c.ws_closing = false
-	c.data = unsafe { nil }
+	c.data = nil
 	c.linger = false
 	c.lingering = false
 }

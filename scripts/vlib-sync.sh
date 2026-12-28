@@ -7,7 +7,7 @@
 # V changed no source this repo lacks) and lists V's commits since the last one. CI runs it weekly.
 #
 # V's maintainers edit vlib/viltrum too, so the script never throws their work away (what this repo
-# cannot take while it supports V 0.5.2 stays in vlib as a patch in scripts/vlib-patches/):
+# cannot take while it supports V 0.5.3 stays in vlib as a patch in scripts/vlib-patches/):
 # - it stops when a source file there changed after the last sync (the last commit on its v.mod) and
 #   this repo does not have the change: port it first, then sync. FORCE=1 overwrites anyway.
 # - the tests there are V's: they keep their own layout (several of ours merged into one file to save
@@ -40,8 +40,8 @@ vlib_form() {
 	find "$2" -name '*_test.v' -delete
 	cp "$here/scripts/vlib-readme.md" "$2/README.md"
 	"$v" fmt -w "$2" >/dev/null
-	# Changes V's maintainers made in vlib that this repo cannot take while it supports V 0.5.2
-	# (unsafe blocks V master no longer asks for, declarations builtin has since): each is kept
+	# Changes V's maintainers made in vlib that this repo cannot take while it supports V 0.5.3
+	# (declarations builtin has since): each is kept
 	# as a patch to the vlib form, named after its V PR or commit. One that no longer applies
 	# stops the sync: refresh it against the new release.
 	for p in "$here"/scripts/vlib-patches/*.diff; do

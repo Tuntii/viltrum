@@ -25,8 +25,10 @@ Four scenarios, with the same handlers as viltrum's HttpArena entry (`server.v`)
   runs. hostlab is a shared VM, so this swings about ±10% between runs. Read it as a rough size.
 
 `server.v` uses only API that viltrum has had since `v1.0.0`, so one source builds at every measured commit.
-The server is built with V 0.5.2, so commits stay comparable, and `-prod`. A commit that does not build shows as
-`build failed`.
+The server is built with `-prod` and V 0.5.2, or V 0.5.3 for the commits after v2.19.0, which 0.5.2 does not
+build (`measure.sh` falls back to it and fetches it into `work/`). Most older commits do not build on 0.5.3, so one
+compiler cannot cover them all: the step at the first commit after v2.19.0 is the compiler's as well. A commit that
+neither builds shows as `build failed`.
 
 ## The PR gate
 
@@ -64,7 +66,7 @@ them, the page keeps showing the previous setup, so the chart never mixes two se
 - `viltrum-fast.timer` starts `viltrum-fast.service` every 5 minutes; a run that finds the lock held exits.
   The service runs as the system user `viltrum-fast` with only `/opt/viltrum-fast` writable (it builds and
   runs whatever reaches main), `MemoryMax=6G`, and `nice`/`ionice` behind hostlab's live services. V is a
-  private copy of 0.5.2 at `/opt/viltrum-fast/v`. The bench server listens on 127.0.0.1:28090 only (`smoke.sh`
+  private copy of 0.5.2 at `/opt/viltrum-fast/v`, and 0.5.3 in `work/v053`. The bench server listens on 127.0.0.1:28090 only (`smoke.sh`
   uses 28091: viltrum binds with `SO_REUSEPORT`, so a second server on the same port would take connections).
 - Each measurement has 20 minutes. A `run_failed` (a busy host, a hung server) is retried up to three times;
   a taken port records nothing and waits for the next run.

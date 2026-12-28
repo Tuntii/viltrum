@@ -629,7 +629,7 @@ fn test_small_responses_into_a_full_socket_stay_in_order() {
 	c.close() or {}
 }
 
-// roundtrips calls send and recv itself: net's read_ptr and write_ptr allocate in V 0.5.2.
+// roundtrips calls send and recv itself: net's read_ptr and write_ptr may allocate.
 fn roundtrips(mut c net.TcpConn, req string, want int, mut buf []u8, n int) {
 	fd := c.sock.handle
 	for _ in 0 .. n {

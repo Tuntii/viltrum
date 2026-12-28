@@ -39,7 +39,7 @@ request allocates a single byte.
 
 ## Quick start
 
-On V master, `import viltrum` is enough and nothing needs installing. On V 0.5.2 and 0.5.3:
+On V master, `import viltrum` is enough and nothing needs installing. On V 0.5.3:
 
 ```bash
 v install Tuntii.Viltrum
@@ -77,8 +77,8 @@ $ curl localhost:8080/hi/ada
 {"message":"hello","name":"ada"}
 ```
 
-Requires [V](https://vlang.io) 0.5.2 or later, and is faster on 0.5.3; CI builds and tests on both and on V
-master. Serving needs Linux (the engine is epoll). On macOS and Windows the framework builds and its unit tests
+Requires [V](https://vlang.io) 0.5.3 or later; CI builds and tests on it and on V master. On V 0.5.2 stay on
+viltrum v2.19.0. Serving needs Linux (the engine is epoll). On macOS and Windows the framework builds and its unit tests
 run, so handlers can be written and tested there with `app.handle_raw`.
 
 Working on Viltrum itself? Clone it and link the checkout as `import viltrum`:

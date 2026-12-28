@@ -22,9 +22,9 @@ pub type StreamTick = fn (mut s Stream, arg u64)
 @[heap]
 pub struct StreamHandler {
 pub:
-	on_open  StreamOpen  = unsafe { nil }
-	on_drain StreamDrain = unsafe { nil }
-	on_close StreamClose = unsafe { nil }
+	on_open  StreamOpen  = nil
+	on_drain StreamDrain = nil
+	on_close StreamClose = nil
 	// SSE only: a comment line goes out when nothing else has for this long, so proxies
 	// and load balancers keep the connection; 0 sends none
 	heartbeat time.Duration
@@ -48,7 +48,7 @@ pub const stream_data = u8(0x20)
 pub struct StreamTimer {
 pub:
 	ms  int
-	cb  StreamTick = unsafe { nil }
+	cb  StreamTick = nil
 	arg u64
 }
 

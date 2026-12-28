@@ -4,7 +4,7 @@
 # ir is callgrind instructions per request on one worker and one connection, so
 # it does not move with machine noise; rps is a short run on 4 CPUs and is only
 # roughly comparable (skipped with FAST_IR_ONLY=1). Logs go to stderr. Needs LOAD (the built load client).
-# Exits 3 with no line when FAST_PORT is taken, so nothing is recorded.
+# Exits 3 with no line when FAST_PORT is taken or V 0.5.3 cannot be fetched, so nothing is recorded.
 # Changing anything that moves the numbers means bumping SETUP (README.md).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -80,7 +80,25 @@ stop_server() {
 mkdir -p "$d/vm/viltrum"
 git -C "$repo" archive "$hash" | tar -x -C "$d/vm/viltrum" || emit build_failed
 echo "building $hash" >&2
-VMODULES=$d/vm VCACHE=${VCACHE:-$work/.vcache} "$v" -prod -o "$d/server" "$here/server.v" >"$d/build.log" 2>&1 || {
+build() { # v cache-suffix
+	VMODULES=$d/vm VCACHE=${VCACHE:-$work/.vcache}$2 "$1" -prod -o "$d/server" "$here/server.v" >"$d/build.log" 2>&1
+}
+# The page's commits up to v2.19.0 are built with V 0.5.2, which most of them need; the
+# later ones need V 0.5.3. Without it (no network) nothing is said about the commit: exit 3.
+v053() {
+	[ -x "$work/v053/v/v" ] && return
+	rm -rf "$work/v053" "$work/v053.new"
+	curl -fsSL -o "$work/v053.zip" https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip &&
+		unzip -q -o "$work/v053.zip" -d "$work/v053.new" && mv "$work/v053.new" "$work/v053"
+}
+built=
+build "$v" "" && built=1
+case $built$("$v" version) in "V 0.5.2 "*)
+	v053 || { echo "could not fetch V 0.5.3" >&2; exit 3; }
+	build "$work/v053/v/v" 053 && built=1
+	;;
+esac
+[ -n "$built" ] || {
 	tail -20 "$d/build.log" >&2
 	emit build_failed
 }

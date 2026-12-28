@@ -116,9 +116,7 @@ pub fn (mut c Context) static_file_at(dir string, rel string, o &StaticOptions) 
 	// a name under dir without a trailing slash: maybe a file
 	named := c.pbuf.len > base && rel[rel.len - 1] != `/`
 	if c.pbuf.len > 1 && c.pbuf[c.pbuf.len - 1] == `/` {
-		unsafe {
-			c.pbuf.len-- // dir itself: Windows' stat refuses a trailing slash
-		}
+		c.pbuf.len-- // dir itself: Windows' stat refuses a trailing slash
 	}
 	if o.precompressed {
 		c.set_header('Vary', 'Accept-Encoding')
@@ -231,9 +229,7 @@ fn (mut c Context) append_rel(rel string, dotfiles bool) bool {
 		start = c.pbuf.len
 	}
 	if c.pbuf.len > base && start == c.pbuf.len {
-		unsafe {
-			c.pbuf.len--
-		}
+		c.pbuf.len--
 	}
 	return true
 }
@@ -263,9 +259,8 @@ fn (mut c Context) redirect_slash() {
 fn (mut c Context) open_pbuf(info &C.viltrum_file_info) int {
 	c.pbuf << 0
 	fd := C.viltrum_file_open(c.pbuf.data, info)
-	unsafe {
-		c.pbuf.len--
-	}
+	c.pbuf.len--
+
 	return fd
 }
 

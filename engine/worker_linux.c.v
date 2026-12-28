@@ -158,8 +158,8 @@ fn run_worker(index int, cpu int, lfds []int, listeners []Listener, r &router.Ro
 	}
 	mut ok := true
 	for factory in opts.driver_factories {
-		// made an interface value once: V 0.5.2 converts a &DriverIo to driver.DriverIo
-		// with a heap copy, which was one allocation per readable and per tick
+		// made an interface value once: converted at each call, it could cost a heap copy
+		// per readable and per tick
 		mut io := driver.DriverIo(&DriverIo{
 			l:   l
 			idx: l.drivers.len

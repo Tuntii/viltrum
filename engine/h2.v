@@ -50,7 +50,7 @@ mut:
 	trailer   []u8 // trailer fields as lines, sent after out
 	// a deferred response (Ctx.after): its timer is on the worker
 	waiting bool
-	cb      http1.Resume = unsafe { nil }
+	cb      http1.Resume = nil
 	arg     u64
 	method  http1.Method
 	// a park (Ctx.park): which one, and what its callback gets in c.resumed()
@@ -456,7 +456,7 @@ fn (mut h H2Conn) release(i int) {
 		// h2_st_end ran first wherever a stream can end; this is the backstop
 		h.streaming--
 		s.st = unsafe { nil }
-		s.st_data = unsafe { nil }
+		s.st_data = nil
 	}
 	if s.file_fd >= 0 {
 		http1.close_file(s.file_fd)
@@ -1245,7 +1245,7 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	mut hend := p
 	for hend + 3 < out.len && !(out[hend + 2] == `\r` && out[hend + 3] == `\n`) {
 		q := unsafe { C.memchr(&u8(out.data) + hend + 2, `\r`, u64(out.len - hend - 2)) }
-		if q == unsafe { nil } {
+		if q == nil {
 			hend = out.len
 			break
 		}

@@ -20,7 +20,7 @@ fn (mut w Worker) ws_open(mut c Conn) {
 	c.go_live()
 	c.ws = w.ctx.ws
 	c.ws_proto = i16(w.ctx.ws_proto)
-	c.data = unsafe { nil }
+	c.data = nil
 	c.ws_frag = 0
 	c.ws_closing = false
 	c.live.ws_code = 1006 // until a Close says otherwise
@@ -218,7 +218,7 @@ pub fn (mut w Worker) ws_end(mut c Conn) {
 		w.leave_topic(mut c, 0, mut c.live.subs, c.live.subs.len - 1)
 	}
 	c.ws = unsafe { nil }
-	c.data = unsafe { nil }
+	c.data = nil
 }
 
 // ws_lend points the worker's Ws at c for one callback.

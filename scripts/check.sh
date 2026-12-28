@@ -38,13 +38,12 @@ all)
 	bash scripts/hotpath_lint.sh
 	build_examples
 	if [ "$(uname -s)" = Linux ]; then
-		case "$(v version)" in "V 0.5.2 "*) bash scripts/gcpin_check.sh ;; esac # later versions write no pins
 		if command -v gcc >/dev/null 2>&1; then
 			v -cc gcc test engine/aesgcm_linux_test.v engine/tls13_linux_test.v engine/tls_linux_test.v engine/hs13_linux_test.v
 			v -cc gcc test http1/deflate_test.v jsonenc/
 		fi
 	else
-		echo "skipped (Linux only): gcpin_check, the gcc TLS tests; the engine's socket tests did not run"
+		echo "skipped (Linux only): the gcc TLS tests; the engine's socket tests did not run"
 	fi
 	echo "all checks passed"
 	;;

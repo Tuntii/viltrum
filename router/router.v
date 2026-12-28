@@ -98,8 +98,7 @@ fn (r &Router) find_method(method http1.Method, path string, plen int, mut m Mat
 	clean := is_clean(path, plen)
 	if clean {
 		key := unsafe { tos(path.str, plen) }
-		// one lookup: entries are index + 1, so a miss reads 0 (`if x := m[key]` allocates
-		// on a miss in V 0.5.2)
+		// one lookup: entries are index + 1, so a miss reads 0
 		hit := r.statics[int(method)][key]
 		if hit > 0 {
 			m.n = 0

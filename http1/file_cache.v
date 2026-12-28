@@ -66,9 +66,7 @@ fn (mut c Context) stat_pbuf(info &C.viltrum_file_info) {
 	}
 	c.pbuf << 0
 	C.viltrum_file_stat(c.pbuf.data, info)
-	unsafe {
-		c.pbuf.len--
-	}
+	c.pbuf.len--
 	if !isnil(e) {
 		e.turn = c.stat_turn
 		e.n = n

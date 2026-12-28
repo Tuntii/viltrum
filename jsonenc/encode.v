@@ -9,12 +9,9 @@ import viltrum.jsondoc
 // the number of bytes appended. It is generated per type at compile time, so there is
 // no reflection at run time.
 //
-// V 0.5.2 -prod builds with Boehm pin every by-value struct or array of pointers in
-// scope around each call statement: they walk all its pointers and, past 32, take
-// the global GC lock. Encoding a 40-item page that way serialized every worker. So
-// every call made while a struct or array is in scope is written as `_ = f()`, an
-// assignment, which is not pinned. Keep it that way: scripts/gcpin_check.sh fails CI
-// on a pin in the hot path.
+// The calls written `_ = f()`, here and in other hot code, are from V 0.5.2, whose -prod
+// builds took the GC's lock around plain call statements. V 0.5.3 does not: new code can
+// call f() as usual.
 pub fn encode_into[T](mut out []u8, val T) int {
 	start := out.len
 	_ = encode(mut out, val)
@@ -34,7 +31,7 @@ fn encode[T](mut out []u8, val T) bool {
 			_ = encode(mut out, unwrap(val))
 		}
 	} $else $if T is $pointer {
-		if voidptr(val) == unsafe { nil } {
+		if voidptr(val) == nil {
 			_ = push(mut out, 'null')
 		} else {
 			_ = encode(mut out, *val)
@@ -98,12 +95,8 @@ fn encode[T](mut out []u8, val T) bool {
 				mut a := jsondoc.Attrs{
 					name: member.name
 				}
-				$if new_int ? {
-					$for x in member.attributes {
-						a.read(x.name, x.has_arg, x.arg)
-					}
-				} $else {
-					a = jsondoc.text_attrs(member.name, member.attrs)
+				$for x in member.attributes {
+					a.read(x.name, x.has_arg, x.arg)
 				}
 				_ = write_string(mut out, a.name)
 			}
@@ -296,12 +289,8 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 			first = fields(mut out, val.$(field.name), first)
 		} $else {
 			mut plain := true
-			$if new_int ? {
-				$for _ in field.attributes {
-					plain = false
-				}
-			} $else {
-				plain = field.attrs.len == 0
+			$for _ in field.attributes {
+				plain = false
 			}
 			// No attributes, not an option or pointer: always written, as before #110. The
 			// checks are constants in the generated C; the general path cost json/50 +25% Ir.
@@ -310,16 +299,11 @@ fn fields[T](mut out []u8, val T, was_first bool) bool {
 				first = false
 				_ = encode(mut out, val.$(field.name))
 			} else {
-				// here, not above: V 0.5.2 walks a struct in scope at every call (+1.6% on json/50)
 				mut a := jsondoc.Attrs{
 					name: field.name
 				}
-				$if new_int ? {
-					$for x in field.attributes {
-						a.read(x.name, x.has_arg, x.arg)
-					}
-				} $else {
-					a = jsondoc.text_attrs(field.name, field.attrs)
+				$for x in field.attributes {
+					a.read(x.name, x.has_arg, x.arg)
 				}
 				if !a.skip && keep(val.$(field.name), a.omitempty, a.keep_null) {
 					_ = key(mut out, a.name, first)
@@ -368,8 +352,6 @@ fn keep[T](val T, omitempty bool, keep_null bool) bool {
 	return !omitempty || !is_empty(val)
 }
 
-// is_none and is_nil only return under $if: V 0.5.2 miscompiles an `if val == none`
-// branch in an option's $if.
 @[inline]
 fn is_none[T](val T) bool {
 	$if T is $option {
@@ -381,7 +363,7 @@ fn is_none[T](val T) bool {
 @[inline]
 fn is_nil[T](val T) bool {
 	$if T is $pointer {
-		return voidptr(val) == unsafe { nil }
+		return voidptr(val) == nil
 	}
 	return false
 }
@@ -392,7 +374,7 @@ fn is_empty[T](val T) bool {
 	$if T is $option {
 		return val == none || is_empty(unwrap(val))
 	} $else $if T is $pointer {
-		return voidptr(val) == unsafe { nil }
+		return voidptr(val) == nil
 	} $else $if T.unaliased_typ is string {
 		return string(val) == ''
 	} $else $if T.unaliased_typ is bool {
@@ -402,7 +384,7 @@ fn is_empty[T](val T) bool {
 	} $else $if T.unaliased_typ is $array || T.unaliased_typ is $map {
 		return val.len == 0
 	} $else $if T.unaliased_typ is $enum {
-		return val == unsafe { T(0) }
+		return val == T(0)
 	} $else $if T.unaliased_typ is $struct {
 		return val == T{}
 	}

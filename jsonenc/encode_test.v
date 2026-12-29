@@ -310,6 +310,27 @@ fn test_floats_round_trip() {
 	assert enc(math.inf(1)) == 'null'
 }
 
+// A slice has the array's bytes after it: what is written goes into a copy.
+fn test_encoding_into_a_slice_leaves_its_array_alone() {
+	whole := 'keep me as I am'.bytes()
+	mut out := unsafe { whole[..4] }
+	assert encode_into(mut out, 'x') == 3
+	assert out.bytestr() == 'keep"x"'
+	assert whole.bytestr() == 'keep me as I am'
+}
+
+// Every length of what is already there, so that each writer meets the end of the buffer.
+fn test_a_buffer_grows_at_any_point() {
+	p := sample()
+	want := enc(p)
+	for cap in 0 .. want.len + 40 {
+		mut out := []u8{cap: cap}
+		out << `>`
+		assert encode_into(mut out, p) == want.len
+		assert out.bytestr() == '>' + want
+	}
+}
+
 fn test_encoding_allocates_nothing() {
 	p := sample()
 	mut out := []u8{cap: 4096}

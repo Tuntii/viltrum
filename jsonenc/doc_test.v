@@ -5,6 +5,13 @@ import os
 import rand
 import viltrum.jsondoc
 
+fn write_float_doc(mut out []u8, f f64) {
+	p := write_doc_float(mut out, unsafe { &u8(out.data) + out.len }, f)
+	unsafe {
+		out.len = int(p - &u8(out.data))
+	}
+}
+
 fn round_trip(src string) ?string {
 	mut d := jsondoc.Doc{}
 	root := d.parse(src.bytes())?
@@ -260,7 +267,7 @@ fn test_doc_floats_read_and_write_exactly() {
 		}
 		out.clear()
 		out << `[`
-		_ = write_doc_float(mut out, f)
+		write_float_doc(mut out, f)
 		out << `]`
 		back := d.parse(out) or { panic('wrote what it does not take: ${out.bytestr()}') }
 		assert back.at(0).kind() == .float, out.bytestr()
@@ -282,7 +289,7 @@ fn test_doc_float_edges() {
 			assert math.f64_bits(f) == math.f64_bits(C.strtod(&char(s.str), unsafe { nil })), s
 		}
 		mut out := []u8{}
-		_ = write_doc_float(mut out, f)
+		write_float_doc(mut out, f)
 		back := d.parse(out) or { panic('wrote what it does not take: ${out.bytestr()}') }
 		assert back.kind() == .float, out.bytestr()
 		assert math.f64_bits(back.as_f64()) == math.f64_bits(f), '${s} -> ${out.bytestr()}'

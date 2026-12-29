@@ -259,7 +259,7 @@ fn test_escapes_are_found_at_every_offset() {
 // Short strings and the tail of long ones take other paths than the eight-byte turns:
 // every length, with an escape at every offset and with none.
 fn test_escapes_are_found_in_strings_of_every_length() {
-	for n in 0 .. 21 {
+	for n in 0 .. 70 {
 		plain := 'b'.repeat(n)
 		assert enc(plain) == '"' + plain + '"'
 		for at in 0 .. n {
@@ -308,6 +308,27 @@ fn test_floats_round_trip() {
 	assert enc(1e300).f64() == 1e300
 	assert enc(math.nan()) == 'null'
 	assert enc(math.inf(1)) == 'null'
+}
+
+// A slice has the array's bytes after it: what is written goes into a copy.
+fn test_encoding_into_a_slice_leaves_its_array_alone() {
+	whole := 'keep me as I am'.bytes()
+	mut out := unsafe { whole[..4] }
+	assert encode_into(mut out, 'x') == 3
+	assert out.bytestr() == 'keep"x"'
+	assert whole.bytestr() == 'keep me as I am'
+}
+
+// Every length of what is already there, so that each writer meets the end of the buffer.
+fn test_a_buffer_grows_at_any_point() {
+	p := sample()
+	want := enc(p)
+	for cap in 0 .. want.len + 40 {
+		mut out := []u8{cap: cap}
+		out << `>`
+		assert encode_into(mut out, p) == want.len
+		assert out.bytestr() == '>' + want
+	}
 }
 
 fn test_encoding_allocates_nothing() {

@@ -299,7 +299,8 @@ fn fields[T](mut out []u8, at &u8, val T, was_first bool) (&u8, bool) {
 			p, first = fields(mut out, p, val.$(field.name), first)
 		} $else {
 			mut plain := true
-			$for _ in field.attributes {
+			$for attr in field.attributes {
+				_ = attr // V master takes no `$for _`
 				plain = false
 			}
 			// No attributes, not an option or pointer: always written, as before #110. The

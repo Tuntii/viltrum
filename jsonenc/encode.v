@@ -480,6 +480,19 @@ const hex_digits = '0123456789abcdef'
 // out quotes and all behind one capacity check, inlined; the rest takes the call.
 @[direct_array_access; inline]
 fn write_string(mut out []u8, s string) bool {
+	$if amd64 && !tinyc {
+		if s.len <= 32 && room(out, s.len + 2) {
+			unsafe {
+				mut p := &u8(out.data) + out.len
+				p[0] = `"`
+				if C.viltrum_json_copy_short(p + 1, s.str, s.len) == 0 {
+					p[s.len + 1] = `"`
+					out.len += s.len + 2
+					return true
+				}
+			}
+		}
+	}
 	i := next_special(s, 0)
 	if i == s.len && room(out, s.len + 2) {
 		unsafe {
@@ -711,6 +724,7 @@ fn write_i64(mut out []u8, n i64) bool {
 
 fn C.strtod(&char, voidptr) f64
 fn C.viltrum_json_special16(p &u8) u32
+fn C.viltrum_json_copy_short(to &u8, p &u8, n int) u32
 fn C.viltrum_digits64(n u64) int
 fn C.viltrum_f2u(x f64) u64
 

@@ -259,7 +259,7 @@ fn test_escapes_are_found_at_every_offset() {
 // Short strings and the tail of long ones take other paths than the eight-byte turns:
 // every length, with an escape at every offset and with none.
 fn test_escapes_are_found_in_strings_of_every_length() {
-	for n in 0 .. 21 {
+	for n in 0 .. 70 {
 		plain := 'b'.repeat(n)
 		assert enc(plain) == '"' + plain + '"'
 		for at in 0 .. n {

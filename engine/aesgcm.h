@@ -231,7 +231,7 @@ VILTRUM_GCM_TARGET static inline __m128i viltrum_ghash(const viltrum_gcm *g, __m
 	return y;
 }
 
-// The eight counter blocks from c on, whose last word is the counter as a number; NEXT8
+// The eight counter blocks from c on, whose last word is the counter as a number; CTR8
 // also XORs the first round key in. A round of all eight, and the last one with the text.
 #define VILTRUM_CTR_START(iv, ctr) _mm_insert_epi32(_mm_loadu_si128((const __m128i *)(iv)), (int)(ctr), 3)
 #define VILTRUM_CTR1(k) b##k = _mm_xor_si128(_mm_shuffle_epi8(_mm_add_epi32(c, _mm_set_epi32(k, 0, 0, 0)), swap), g->rk[0])
@@ -245,13 +245,23 @@ VILTRUM_GCM_TARGET static inline __m128i viltrum_ghash(const viltrum_gcm *g, __m
 	b2 = _mm_aesenc_si128(b2, rk_); b3 = _mm_aesenc_si128(b3, rk_); \
 	b4 = _mm_aesenc_si128(b4, rk_); b5 = _mm_aesenc_si128(b5, rk_); \
 	b6 = _mm_aesenc_si128(b6, rk_); b7 = _mm_aesenc_si128(b7, rk_); } while (0)
-// aesenclast XORs its key last, so the text goes in with the key
+// aesenclast XORs its key last, so the text goes in with the key. That key is loaded here:
+// held across the rounds it takes a register too many, and a compiler may leave a copy of
+// it on the stack.
 #define VILTRUM_LAST1(k, in, out) _mm_storeu_si128((__m128i *)((out) + 16 * k), \
 	_mm_aesenclast_si128(b##k, _mm_xor_si128(last, _mm_loadu_si128((const __m128i *)((in) + 16 * k)))))
-#define VILTRUM_LAST8(in, out) \
+#define VILTRUM_LAST8(in, out) do { \
+	const __m128i last = g->rk[nr]; \
 	VILTRUM_LAST1(0, in, out); VILTRUM_LAST1(1, in, out); VILTRUM_LAST1(2, in, out); VILTRUM_LAST1(3, in, out); \
-	VILTRUM_LAST1(4, in, out); VILTRUM_LAST1(5, in, out); VILTRUM_LAST1(6, in, out); VILTRUM_LAST1(7, in, out)
+	VILTRUM_LAST1(4, in, out); VILTRUM_LAST1(5, in, out); VILTRUM_LAST1(6, in, out); VILTRUM_LAST1(7, in, out); } while (0)
 #define VILTRUM_CTR_SWAP _mm_set_epi8(12, 13, 14, 15, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)
+
+// viltrum_gcm_clear zeroes a buffer that held text, so that none stays on the stack; the
+// empty asm keeps the compiler from dropping the writes.
+static inline void viltrum_gcm_clear(uint8_t end[128]) {
+	memset(end, 0, 128);
+	__asm__ volatile("" : : "r"(end) : "memory");
+}
 
 // viltrum_gcm_ctr_from XORs n bytes of in with the keystream from counter block ctr on,
 // eight blocks at a time: the end of the text goes through a buffer of that size, since
@@ -261,7 +271,6 @@ VILTRUM_GCM_TARGET static void viltrum_gcm_ctr_from(const viltrum_gcm *g, const 
 	memcpy(cb, iv, 12);
 	memset(cb + 12, 0, 4);
 	const __m128i swap = VILTRUM_CTR_SWAP;
-	const __m128i last = g->rk[g->nr];
 	const int nr = g->nr;
 	__m128i c = VILTRUM_CTR_START(cb, ctr);
 	__m128i b0, b1, b2, b3, b4, b5, b6, b7;
@@ -273,7 +282,7 @@ VILTRUM_GCM_TARGET static void viltrum_gcm_ctr_from(const viltrum_gcm *g, const 
 		VILTRUM_LAST8(in, out);
 	}
 	if (n > 0) {
-		uint8_t end[128];
+		uint8_t end[128] = {0};
 		memcpy(end, in, n);
 		VILTRUM_CTR8();
 		for (int r = 1; r < nr; r++) {
@@ -281,6 +290,7 @@ VILTRUM_GCM_TARGET static void viltrum_gcm_ctr_from(const viltrum_gcm *g, const 
 		}
 		VILTRUM_LAST8(end, end);
 		memcpy(out, end, n);
+		viltrum_gcm_clear(end);
 	}
 }
 
@@ -299,7 +309,6 @@ VILTRUM_GCM_TARGET static size_t viltrum_gcm_enc_ghash(const viltrum_gcm *g, con
 	memcpy(cb, iv, 12);
 	memset(cb + 12, 0, 4);
 	const __m128i swap = VILTRUM_CTR_SWAP;
-	const __m128i last = g->rk[g->nr];
 	const int nr = g->nr;
 	__m128i c = VILTRUM_CTR_START(cb, ctr + 8);
 	__m128i b0, b1, b2, b3, b4, b5, b6, b7;
@@ -372,13 +381,14 @@ VILTRUM_GCM_TARGET static void viltrum_gcm_seal(const viltrum_gcm *g, const uint
 VILTRUM_GCM_TARGET static void viltrum_gcm_seal_record(const viltrum_gcm *g, const uint8_t iv[12], const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t n, uint8_t typ, uint8_t *out, uint8_t tag[16]) {
 	__m128i y = viltrum_ghash(g, _mm_setzero_si128(), aad, aad_len);
 	size_t done = viltrum_gcm_enc_ghash(g, iv, 2, in, out, n, &y);
-	uint8_t end[128];
+	uint8_t end[128] = {0};
 	size_t rest = n - done; // below 128, so typ fits
 	if (rest > 0) {
 		memcpy(end, in + done, rest);
 	}
 	end[rest] = typ;
 	viltrum_gcm_ctr_from(g, iv, 2 + (uint32_t)(done / 16), end, out + done, rest + 1);
+	viltrum_gcm_clear(end);
 	y = viltrum_ghash(g, y, out + done, rest + 1);
 	viltrum_gcm_tag(g, iv, y, aad_len, n + 1, tag);
 }

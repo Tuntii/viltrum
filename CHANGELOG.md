@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.20.5](https://github.com/Tuntii/viltrum/compare/v2.20.4...v2.20.5) (2026-12-29)
+
+### Bug Fixes
+
+* **engine:** leave no text or round key on the stack after AES-GCM ([063cea9](https://github.com/Tuntii/viltrum/commit/063cea956f86c3d2bc8ff82d00e2565a39a6c1e8))
+* **jsonenc:** build with -prod on today's V master ([1b6e1ee](https://github.com/Tuntii/viltrum/commit/1b6e1eec152632bd2a12b6022268e1e685b8cb96))
+
+### Performance Improvements
+
+* **engine:** AES-GCM an eighth faster ([b4fde6d](https://github.com/Tuntii/viltrum/commit/b4fde6d3ac7d7f3a048da18f3529065f3498fdd3))
+* **jsonenc:** carry the write position instead of storing it per byte ([4d1f340](https://github.com/Tuntii/viltrum/commit/4d1f340c9ae3732c8088160bd05d0d27489a53a8))
+* **jsonenc:** scan and copy a short string in one step ([9eb7d11](https://github.com/Tuntii/viltrum/commit/9eb7d117bae89e6bedb27398105338a17c0c8541))
+
 ## [2.20.4](https://github.com/Tuntii/viltrum/compare/v2.20.3...v2.20.4) (2026-12-28)
 
 ### Bug Fixes

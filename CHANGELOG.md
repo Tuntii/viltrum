@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.7](https://github.com/Tuntii/viltrum/compare/v2.20.6...v2.20.7) (2026-12-30)
+
+### Bug Fixes
+
+* **engine:** connections that wait in turn share buffers again ([0a86010](https://github.com/Tuntii/viltrum/commit/0a860107256e21ebd5a965f5ac6a7e7055e2cca1))
+
 ## [2.20.6](https://github.com/Tuntii/viltrum/compare/v2.20.5...v2.20.6) (2026-12-30)
 
 ### Performance Improvements

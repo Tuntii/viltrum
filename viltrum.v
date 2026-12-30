@@ -10,7 +10,7 @@ import viltrum.pg
 // Viltrum is an HTTP/1.1 framework for V with its own engine: one epoll worker per
 // CPU, and no allocation per request inside the framework.
 
-pub const version = '2.20.6'
+pub const version = '2.20.7'
 
 pub type Ctx = http1.Context
 pub type Handler = fn (mut Ctx)

@@ -14,10 +14,13 @@ ARG VILTRUM_REF=v2.20.5
 RUN git clone --depth 1 --branch ${VILTRUM_REF} https://github.com/Tuntii/viltrum /root/.vmodules/viltrum
 
 WORKDIR /app
-COPY main.v pg.v grpc.v turn.v turn.h fortunes.html ./
+COPY main.v pg.v grpc.v turn.v turn.h fortunes.html hot.txt ./
 # The image is built on the host that runs it, so the compiler may use all of its CPU's
 # instructions (BMI2 shifts, AVX2 copies), as other entries build with -march=native.
-RUN v -cc gcc -prod -cflags -march=native -o server .
+# hot.txt puts the functions every request runs next to each other: 16 pages of code a
+# request against 31, which a worker that sleeps between requests finds cold. A name in it
+# that no longer exists is ignored.
+RUN v -cc gcc -prod -cflags "-march=native -ffunction-sections -fuse-ld=gold -Wl,--section-ordering-file=/app/hot.txt" -o server .
 
 FROM debian:bookworm-slim
 COPY --from=build /app/server /server

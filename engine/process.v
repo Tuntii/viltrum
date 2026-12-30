@@ -155,22 +155,26 @@ pub fn (mut c Conn) reset(fd int) {
 @[heap]
 pub struct Worker {
 pub mut:
-	ctx      http1.Ctx
+	ctx http1.Ctx
+	// what every turn or request touches, together (see http1.Context)
 	r        &router.Router
-	opts     Options
-	m        router.Match
+	hub      &Hub = unsafe { nil } // where publish and send go; nil drops them (handle_raw)
 	requests u64
 	timers   Timers // deferred responses, earliest first
-	gen      u32    // last Conn.gen handed out
-	ws       http1.Ws
-	ws_held  int // bytes of fragmented WebSocket messages being joined, all connections
-	st       http1.Stream
-	hub      &Hub = unsafe { nil } // where publish and send go; nil drops them (handle_raw)
-	topics   map[string]&Topic // this worker's subscribers per topic
 	// read and write buffers no connection holds (lend, settle)
 	rpool BufPool
 	wpool BufPool
-	bpool BufPool // grown write buffers, at most big_pool_max (lend_big)
+	ready []&Peer // the HTTP client's peers to connect or write on this turn (client.v)
+	fails []Fail  // and its fetches to answer at once
+	opts  Options
+	m     router.Match
+	// the rest only some of them do
+	gen     u32 // last Conn.gen handed out
+	ws      http1.Ws
+	ws_held int // bytes of fragmented WebSocket messages being joined, all connections
+	st      http1.Stream
+	topics  map[string]&Topic // this worker's subscribers per topic
+	bpool   BufPool           // grown write buffers, at most big_pool_max (lend_big)
 	// TLS 1.3 record buffers no connection holds (tls13_linux.c.v)
 	tin_pool  BufPool
 	tout_pool BufPool
@@ -184,11 +188,8 @@ pub mut:
 	h2out  []u8
 	h2blk  []u8
 	h2tr   []u8
-	// the HTTP client (client.v): a pool per upstream, peers to connect or write on
-	// this turn, fetches to answer at once, and closed peers kept for reuse
+	// the HTTP client (client.v): a pool per upstream, and closed peers kept for reuse
 	pools     []Pool
-	ready     []&Peer
-	fails     []Fail
 	peer_free []&Peer
 	refused   http1.HttpError // why frame_fast_n refused the last request
 }
@@ -412,7 +413,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 		msg := http1.view(c.rbuf, off, c.rbuf.len - off)
 		resumed := c.frame.head_end != 0
 		n := http1.frame_fast_n(msg, mut c.frame, mut w.ctx.head, w.opts.limits, mut w.refused)
-		if n == -2 {
+		if _unlikely_(n == -2) {
 			w.refuse(mut c, w.refused)
 			off = c.rbuf.len
 			break
@@ -424,7 +425,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 			}
 			break
 		}
-		if resumed {
+		if _unlikely_(resumed) {
 			http1.parse_head(msg, c.frame.head_end, mut w.ctx.head) or {
 				w.refuse(mut c, err)
 				off = c.rbuf.len
@@ -438,7 +439,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 			break // what follows the upgrade is WebSocket frames
 		}
 	}
-	if c.close_after {
+	if _unlikely_(c.close_after) {
 		c.linger = c.linger || off < c.rbuf.len
 		off = c.rbuf.len
 	}
@@ -458,14 +459,14 @@ fn (mut w Worker) serve(mut c Conn, msg []u8) {
 	mut x := &w.ctx
 	w.park_names(mut c)
 	// head already parsed by frame_fast in the caller, do not re-parse
-	if x.head.nfields > w.opts.limits.max_headers {
+	if _unlikely_(x.head.nfields > w.opts.limits.max_headers) {
 		w.refuse(mut c, http1.HttpError{
 			status: 431
 			reason: 'too many header fields'
 		})
 		return
 	}
-	if w.opts.require_host && x.head.minor == 1 && !x.head.host_seen {
+	if _unlikely_(w.opts.require_host && x.head.minor == 1 && !x.head.host_seen) {
 		w.refuse(mut c, http1.HttpError{
 			status: 400
 			reason: 'missing host header'
@@ -474,7 +475,7 @@ fn (mut w Worker) serve(mut c Conn, msg []u8) {
 	}
 	x.out = c.wbuf
 	x.begin(msg)
-	if c.frame.chunked {
+	if _unlikely_(c.frame.chunked) {
 		x.set_chunked_body(c.frame.head_end)
 	} else {
 		x.set_body(http1.view(msg, c.frame.head_end, c.frame.content_length))
@@ -494,8 +495,10 @@ fn (mut w Worker) run_chain(mut x http1.Ctx) int {
 	idx := w.r.find(x.head.method, x.path(), mut w.m)
 	if idx >= 0 {
 		x.chain = w.r.routes[idx].chain
-		x.param_names = w.r.routes[idx].param_names
 		x.nparams = w.m.n
+		if w.m.n > 0 {
+			x.param_names = w.r.routes[idx].param_names
+		}
 		for k in 0 .. w.m.n {
 			x.params[k] = http1.Span{
 				start: x.head.path.start + w.m.spans[k].start

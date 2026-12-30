@@ -294,6 +294,7 @@ fn make_router() &router.Router {
 	r.add(.get, '/sub', [http1.Handler(h_sub)]) or { panic(err) }
 	r.add(.get, '/p/*rest', [http1.Handler(h_path)]) or { panic(err) }
 	r.add(.get, '/f/*rest', [http1.Handler(h_fill)]) or { panic(err) }
+	r.add(.get, '/hold', [http1.Handler(h_hold)]) or { panic(err) }
 	r.add(.get, '/ws', [http1.Handler(h_ws)]) or { panic(err) }
 	r.add(.get, '/chat', [http1.Handler(h_chat)]) or { panic(err) }
 	r.add(.post, '/echo', [http1.Handler(h_echo)]) or { panic(err) }
@@ -606,9 +607,9 @@ fn test_large_response_survives_partial_writes() {
 	c.close() or {}
 }
 
-// Small responses sent while the client reads nothing: the socket fills, so a batched
-// send (ring_linux.h) takes part of a response, or none, and the rest must go out
-// before the responses written after it. Every response arrives whole and in order.
+// Small responses sent while the client reads nothing: the socket fills, so a send takes
+// part of a response, or none, and the rest must go out before the responses written
+// after it. Every response arrives whole and in order.
 fn test_small_responses_into_a_full_socket_stay_in_order() {
 	addr, mut stop := start(Options{})
 	defer {
@@ -629,6 +630,88 @@ fn test_small_responses_into_a_full_socket_stay_in_order() {
 	c.close() or {}
 }
 
+fn h_hold(mut c http1.Ctx) {
+	time.sleep(500 * time.microsecond)
+	c.text(200, 'held')
+}
+
+// burst sends req on every connection while the only worker is held in a handler, so
+// one turn finds them all: their responses go out as a batch (Loop.send_batch), which a
+// turn with one or two does not use.
+fn burst(hold &net.TcpConn, cs []&net.TcpConn, req string) {
+	h := 'GET /hold HTTP/1.1\r\nHost: x\r\n\r\n'
+	assert C.send(hold.sock.handle, h.str, h.len, 0) == h.len
+	time.sleep(100 * time.microsecond) // it is in the handler by now
+	for c in cs {
+		assert C.send(c.sock.handle, req.str, req.len, 0) == req.len
+	}
+}
+
+fn take(c &net.TcpConn, want int, mut buf []u8) {
+	mut got := 0
+	for got < want {
+		r := C.recv(c.sock.handle, unsafe { &u8(buf.data) + got }, want - got, 0)
+		if r < 0 && C.errno == C.EINTR {
+			continue // the GC's signal
+		}
+		assert r > 0
+		got += int(r)
+	}
+}
+
+// wait_for_stop lets the last test's server, which looks at its stop flag once a second,
+// close: the 16 bytes that allocates are not a request's.
+fn wait_for_stop() {
+	time.sleep(1100 * time.millisecond)
+}
+
+// Batched responses allocate nothing, and into sockets that fill up, where a send takes
+// part of a response or none, each connection still gets its own, whole and in order.
+fn test_batched_responses() {
+	wait_for_stop()
+	addr, mut stop := start(Options{ workers: 1 })
+	defer {
+		stop.request()
+	}
+	mut hold := dial(addr)
+	mut cs := []&net.TcpConn{}
+	for _ in 0 .. 4 {
+		cs << dial(addr)
+	}
+	head := 'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: '
+	held := head + '4\r\n\r\nheld'
+	zero := head + '7\r\n\r\n/p/zero'
+	mut buf := []u8{len: 4096}
+	mut before := u64(0)
+	for i in 0 .. 600 {
+		if i == 100 {
+			before = u64(http1.allocated_bytes())
+		}
+		burst(hold, cs, 'GET /p/zero HTTP/1.1\r\nHost: x\r\n\r\n')
+		take(hold, held.len, mut buf)
+		for c in cs {
+			take(c, zero.len, mut buf)
+			assert unsafe { tos(buf.data, zero.len) } == zero
+		}
+	}
+	assert u64(http1.allocated_bytes()) - before == 0
+	n := 2000
+	for i in 0 .. n {
+		burst(hold, cs, 'GET /f/${i} HTTP/1.1\r\nHost: x\r\n\r\n')
+		take(hold, held.len, mut buf)
+	}
+	for mut c in cs {
+		mut r := Reader{}
+		for i in 0 .. n {
+			status, body := r.response(mut c) or { panic('response ${i}: ${err}') }
+			assert status == 200
+			assert body.len == 4000 && body.starts_with('/f/${i}x'), 'response ${i}'
+		}
+		c.close() or {}
+	}
+	hold.close() or {}
+}
+
 // roundtrips calls send and recv itself: net's read_ptr and write_ptr may allocate.
 fn roundtrips(mut c net.TcpConn, req string, want int, mut buf []u8, n int) {
 	fd := c.sock.handle
@@ -644,8 +727,9 @@ fn roundtrips(mut c net.TcpConn, req string, want int, mut buf []u8, n int) {
 }
 
 // Once buffers are warm, cleartext requests allocate nothing on the GC heap, one at a
-// time or pipelined, with their sends batched (ring_linux.h) or not.
+// time or pipelined (test_batched_responses does it with their sends batched).
 fn test_hot_path_allocates_nothing() {
+	wait_for_stop()
 	addr, mut stop := start(Options{})
 	defer {
 		stop.request()
@@ -1467,7 +1551,7 @@ fn test_wait_ns_leaves_the_second_to_the_tick() {
 	assert time.ticks() - t0 < 1500
 	l.now = time.ticks()
 	l.last_sweep = l.now
-	l.on_event(l.tick, ev.events)
+	l.on_other(l.tick, ev.events)
 	assert l.now - l.last_sweep >= 1000 // this turn sweeps
 	assert C.viltrum_epoll_wait(l.epfd, &ev, 1, 0) == 0 // and the tick is read
 }

@@ -65,50 +65,52 @@ const busy_msg = 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 19\r\nConn
 
 struct Loop {
 mut:
-	w          &Worker = unsafe { nil }
-	epfd       int
-	tick       int = -1 // timerfd in epfd, readable once a second; -1: the waits end by themselves
-	lfds       []int        // one listening socket per Listener
-	srvs       []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
-	h2c        []bool       // per Listener: HTTP/2 with prior knowledge beside HTTP/1.1
-	h2only     []bool       // per Listener: HTTP/2 with prior knowledge and no HTTP/1.1
-	conns      FdTable      // open connections by fd
-	all        []&Conn      // every Conn this worker allocated, open (fd >= 0) or in free
-	free       []&Conn      // closed connections, kept with their buffers for the next accept
-	opts       Options
-	stop       &Stop
-	count      &ConnCount
-	now        i64 // ms (time.ticks)
-	last_sweep i64
-	paused     bool // listener removed from epoll after EMFILE/ENFILE
-	inbox      &Inbox = unsafe { nil }
-	posts      []&http1.WsPost // the inbox's last batch
-	kicks      []Kick          // wakes drained with that batch
-	touched    []&Conn         // connections a batch wrote to, to flush
-	hs         []int           // fds whose first handshake step waits, oldest first from hs_head
-	hs_head    int
-	peers      []&Peer // connections to upstreams (client_linux.c.v), indexed by fd
-	gc_watch   bool    // worker 0: grows the GC heap when collections come too often (gc_pace)
-	gc_no      u64     // the collection count at the last sweep
-	quic       &Quic   = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
-	tls        &TlsOps = unsafe { nil } // the TLS and HTTP/3 code (tls_ops_linux.c.v); nil: cleartext only
-	ring       voidptr          // io_uring for the batched sends (ring_linux.h); nil: send() at once
-	sendq      []C.viltrum_send // the output waiting for send_batch: the first nsend
-	sconns     []&Conn          // and its connections
-	nsend      int
-	slab       []u8 // their output (send_slab), so wbuf goes back to the pool at once
-	direct     bool // send_batch is finishing flushes: they call send()
-	slice      int  // events between due timers and sends inside a turn; 0: at its end only
-	spin       Spin // adaptive busy-poll before a blocking wait
-	pin        Pin  // the worker's CPU, kept while it is busy
+	// what every turn touches comes first, together (see http1.Context)
+	w              &Worker = unsafe { nil }
+	epfd           int
+	tick           int = -1 // timerfd in epfd, readable once a second; -1: the waits end by themselves
+	stop           &Stop
+	inbox          &Inbox = unsafe { nil }
+	quic           &Quic  = unsafe { nil } // HTTP/3 listeners' UDP sockets and connections
+	ring           voidptr // io_uring for the batched sends (ring_linux.h); nil: send() at once
+	now            i64     // ms (time.ticks)
+	last_sweep     i64
+	driver_due     i64 = max_i64 // no later than the earliest of driver_deadlines: 0 is a tick this turn
+	nsend          int     // sends waiting in sendq
+	slice          int     // events between due timers and sends inside a turn; 0: at its end only
+	hs_head        int     // the oldest in hs
+	direct         bool    // flushes call send() now: a turn too small for a batch, or send_batch finishing them
+	paused         bool    // listener removed from epoll after EMFILE/ENFILE
+	gc_watch       bool    // worker 0: grows the GC heap when collections come too often (gc_pace)
+	spin           Spin    // adaptive busy-poll before a blocking wait
+	conns          FdTable // open connections by fd
+	driver_resumes []driver.DriverResume
+	lfds           []int // one listening socket per Listener
+	hs             []int // fds whose first handshake step waits, oldest first from hs_head
+	opts           Options
+	// the rest only some of them do
+	srvs    []&TlsServer // per Listener: this worker's TLS state, nil for cleartext
+	h2c     []bool       // per Listener: HTTP/2 with prior knowledge beside HTTP/1.1
+	h2only  []bool       // per Listener: HTTP/2 with prior knowledge and no HTTP/1.1
+	all     []&Conn      // every Conn this worker allocated, open (fd >= 0) or in free
+	free    []&Conn      // closed connections, kept with their buffers for the next accept
+	count   &ConnCount
+	posts   []&http1.WsPost // the inbox's last batch
+	kicks   []Kick          // wakes drained with that batch
+	touched []&Conn         // connections a batch wrote to, to flush
+	peers   []&Peer         // connections to upstreams (client_linux.c.v), indexed by fd
+	gc_no   u64             // the collection count at the last sweep
+	tls     &TlsOps = unsafe { nil } // the TLS and HTTP/3 code (tls_ops_linux.c.v); nil: cleartext only
+	sendq   []C.viltrum_send // the output waiting for send_batch: the first nsend
+	sconns  []&Conn          // and its connections
+	slab    []u8             // their output (send_slab), so wbuf goes back to the pool at once
+	pin     Pin              // the worker's CPU, kept while it is busy
 
 	drivers          []driver.Driver
 	driver_ios       []driver.DriverIo // parallel to drivers: one each for the worker's life, so a driver may keep it
 	driver_deadlines []i64             // parallel to drivers, max_i64 when no deadline
-	driver_due       i64 = max_i64 // no later than the earliest of driver_deadlines: 0 is a tick this turn
-	driver_by_fd     []int  // indexed by fd, -1 when not a driver fd
-	driver_watched   []bool // indexed by fd, ADD vs MOD for epoll
-	driver_resumes   []driver.DriverResume
+	driver_by_fd     []int             // indexed by fd, -1 when not a driver fd
+	driver_watched   []bool            // indexed by fd, ADD vs MOD for epoll
 	drivers_closed   bool
 }
 
@@ -274,24 +276,17 @@ fn (mut l Loop) run() {
 				}
 			}
 			fd := unsafe { events[i].data.fd }
-			if fd == l.inbox.efd {
-				l.drain_inbox()
+			mut c := l.conns.get(fd)
+			if _unlikely_(isnil(c)) {
+				l.on_other(fd, events[i].events)
 				continue
 			}
-			if !isnil(l.quic) {
-				qi := l.quic.fd_index(fd)
-				if qi >= 0 {
-					mut q := l.quic
-					l.tls.quic_read(mut q, qi)
-					continue
-				}
-			}
-			li := l.listener_index(fd)
-			if li >= 0 {
-				l.accept_all(li)
-			} else {
-				l.on_event(fd, events[i].events)
-				l.settle(fd)
+			// send_batch sends this few with send() anyway: skip its copy
+			l.direct = n < C.VILTRUM_RING_MIN
+			l.on_event(mut c, events[i].events)
+			l.direct = false
+			if c.fd == fd { // still open
+				l.w.settle(mut c)
 			}
 		}
 		l.fire()
@@ -310,7 +305,7 @@ fn (mut l Loop) run() {
 		if l.w.ready.len > 0 || l.w.fails.len > 0 {
 			l.kick() // only with fetches to start: the call alone cost 32 Ir a turn
 		}
-		if l.now - l.last_sweep >= 1000 {
+		if _unlikely_(l.now - l.last_sweep >= 1000) {
 			l.sweep()
 			l.last_sweep = l.now
 		}
@@ -786,49 +781,66 @@ fn gc_heap() u64 {
 	return 0
 }
 
-fn (mut l Loop) on_event(fd int, ev u32) {
-	mut c := l.conns.get(fd)
-	if isnil(c) {
-		if fd == l.tick {
-			n := u64(0)
-			C.read(fd, &n, 8)
-			l.last_sweep = l.now - 1000 // sweep this turn: a tick can come 999 ms after the last one
+// on_other handles an event on anything but a connection.
+fn (mut l Loop) on_other(fd int, ev u32) {
+	if fd == l.tick {
+		n := u64(0)
+		C.read(fd, &n, 8)
+		l.last_sweep = l.now - 1000 // sweep this turn: a tick can come 999 ms after the last one
+		return
+	}
+	if fd == l.inbox.efd {
+		l.drain_inbox()
+		return
+	}
+	if !isnil(l.quic) {
+		qi := l.quic.fd_index(fd)
+		if qi >= 0 {
+			mut q := l.quic
+			l.tls.quic_read(mut q, qi)
 			return
 		}
-		if fd < l.peers.len && !isnil(l.peers[fd]) {
-			mut peer := l.peers[fd]
-			l.on_peer(mut peer, ev)
-		}
+	}
+	li := l.listener_index(fd)
+	if li >= 0 {
+		l.accept_all(li)
+		return
+	}
+	if fd < l.peers.len && !isnil(l.peers[fd]) {
+		mut peer := l.peers[fd]
+		l.on_peer(mut peer, ev)
+	}
 
+	if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
+		idx := l.driver_by_fd[fd]
+		mut d := l.drivers[idx]
+		// its address, not a copy: V 0.5.3 moves a local passed as mut to the heap
+		mut io := unsafe { &l.driver_ios[idx] }
+		if ev & (u32(C.EPOLLIN) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
+			d.readable(mut io, fd)
+		}
+		// driver may have called io.unwatch(fd) inside readable() on ERR/HUP
 		if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
-			idx := l.driver_by_fd[fd]
-			mut d := l.drivers[idx]
-			// its address, not a copy: V 0.5.3 moves a local passed as mut to the heap
-			mut io := unsafe { &l.driver_ios[idx] }
-			if ev & (u32(C.EPOLLIN) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
-				d.readable(mut io, fd)
+			if ev & (u32(C.EPOLLOUT) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
+				d.writable(mut io, fd)
 			}
-			// driver may have called io.unwatch(fd) inside readable() on ERR/HUP
-			if fd < l.driver_by_fd.len && l.driver_by_fd[fd] >= 0 {
-				if ev & (u32(C.EPOLLOUT) | u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
-					d.writable(mut io, fd)
-				}
-			}
-			return
 		}
 		return
 	}
-	if ev & (u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0 {
+}
+
+fn (mut l Loop) on_event(mut c Conn, ev u32) {
+	if _unlikely_(ev & (u32(C.EPOLLERR) | u32(C.EPOLLHUP)) != 0) {
 		l.close(mut c)
 		return
 	}
-	if c.lingering {
+	if _unlikely_(c.lingering) {
 		l.discard(mut c)
 		return
 	}
 	if !isnil(c.tls) {
 		c.tls.readable()
-		if c.tls.handshaking {
+		if _unlikely_(c.tls.handshaking) {
 			if l.tls.fresh(c.tls) {
 				l.queue_handshake(mut c)
 			} else {
@@ -981,7 +993,7 @@ fn (mut l Loop) on_readable(mut c Conn) {
 		} else {
 			c.ws.max_message + 64 * 1024
 		}
-		if c.rbuf.len == c.rbuf.cap {
+		if _unlikely_(c.rbuf.len == c.rbuf.cap) {
 			if c.rbuf.cap >= max_total {
 				if !isnil(c.ws) || c.waiting || !isnil(c.st) || !isnil(c.h2) {
 					// input piling up behind a WebSocket message, a deferred response, a
@@ -1007,7 +1019,7 @@ fn (mut l Loop) on_readable(mut c Conn) {
 		}
 		spare := c.rbuf.cap - c.rbuf.len
 		n := l.read(mut c, unsafe { &u8(c.rbuf.data) + c.rbuf.len }, spare)
-		if n == 0 || n == -2 {
+		if _unlikely_(n == 0 || n == -2) {
 			l.close(mut c)
 			return
 		}
@@ -1076,7 +1088,7 @@ fn (mut l Loop) flush(mut c Conn) {
 	for {
 		for c.woff < c.wbuf.len {
 			n := l.write(mut c, unsafe { &u8(c.wbuf.data) + c.woff }, c.wbuf.len - c.woff)
-			if n < 0 {
+			if _unlikely_(n < 0) {
 				if n == -1 {
 					l.arm_out(mut c, moved)
 					return

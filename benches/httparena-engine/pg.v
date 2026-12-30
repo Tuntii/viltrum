@@ -28,6 +28,10 @@ struct DbItem {
 	rating   Rating
 }
 
+// From V 0.5.3 on .sort and .sort_with_compare take a new buffer the size of the array
+// at every call: 6.4 KB of garbage a fortunes page. C's qsort takes none from the GC.
+fn C.qsort(base voidptr, n u64, size u64, cb voidptr)
+
 struct DbPage {
 mut:
 	items []DbItem
@@ -124,6 +128,10 @@ fn fortunes_done(mut c viltrum.Ctx, arg u64) {
 		}
 	}
 	page.rows << Fortune{0, 'Additional fortune added at request time.'}
-	page.rows.sort(a.message < b.message)
+	unsafe { C.qsort(page.rows.data, u64(page.rows.len), sizeof(Fortune), by_message) }
 	c.render(200, fortunes_tpl, *page)
+}
+
+fn by_message(a &Fortune, b &Fortune) int {
+	return compare_strings(&a.message, &b.message)
 }

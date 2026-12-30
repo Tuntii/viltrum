@@ -1360,6 +1360,9 @@ fn test_refused_upload_is_drained_not_reset() {
 		panic(err)
 	}
 	time.sleep(50 * time.millisecond) // the 413 is out and the server is closing
+	// a lingering socket reads through a small buffer: 4 MiB take ~12 s, and V master
+	// counts the timeout over the whole write
+	c.set_write_timeout(30 * time.second)
 	c.write(body.bytes()) or { assert false, 'upload reset: ${err}' }
 	mut r := Reader{}
 	st, _ := r.response(mut c) or { panic(err) }

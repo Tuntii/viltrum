@@ -454,8 +454,9 @@ fn test_waiting_connection_keeps_its_io() {
 			c.io.wbuf.len = 0
 		}
 		w.settle(mut c)
-		assert c.idle() && w.ios.n == 2
-		_ = w.ios.take()
+		// the wait answered from d's buffers: one pair served both
+		assert c.idle() && w.ios.n == 1 && w.bare.n == 1
+		assert w.rpool.n == 0 && w.wpool.n == 0
 	}
 	assert idle_io.rbuf.cap == 0 && idle_io.wbuf.cap == 0 && isnil(idle_io.pending.cb)
 }
@@ -475,6 +476,52 @@ fn test_quiet_connections_share_the_pool() {
 	}
 	assert w.ios.n == 1 && w.rpool.n == 0 && w.wpool.n == 0
 	assert conns.all(it.idle())
+}
+
+// pooled_buffers counts the read and write buffers in w's pools, those inside a free Io too.
+fn pooled_buffers(w &Worker) (int, int) {
+	mut r, mut o := w.rpool.n, w.wpool.n
+	for io in w.ios.slots[..w.ios.n] {
+		r += int(io.rbuf.cap > 0)
+		o += int(io.wbuf.cap > 0)
+	}
+	return r, o
+}
+
+// Connections that wait on a timer in turn share buffers as quiet ones do: there are never
+// more than were in use at the same moment, however many connections wait.
+fn test_waiting_connections_share_the_pool() {
+	req := 'GET /delay/1 HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
+	for at_once in [1, 4] {
+		mut w := new_worker(make_router(), Options{ send_date: false }, 0)
+		mut conns := []&Conn{}
+		for _ in 0 .. 100 {
+			conns << &Conn{}
+		}
+		for _ in 0 .. 3 {
+			for mut c in conns {
+				assert serve_lent(mut w, mut c, req) == ''
+				assert c.waiting
+			}
+			for i := 0; i < conns.len; i += at_once {
+				for mut c in conns[i..i + at_once] {
+					w.lend(mut c)
+					w.resume(mut c)
+				}
+				for mut c in conns[i..i + at_once] {
+					assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 200 OK\r\n')
+					unsafe {
+						c.io.wbuf.len = 0
+					}
+					w.settle(mut c)
+					assert c.idle()
+				}
+			}
+		}
+		r, o := pooled_buffers(w)
+		assert r == at_once
+		assert o == at_once
+	}
 }
 
 // Lending and taking back allocate nothing once the pools hold a buffer of each.

@@ -191,9 +191,10 @@ pub mut:
 	hub      &Hub = unsafe { nil } // where publish and send go; nil drops them (handle_raw)
 	requests u64
 	timers   Timers // deferred responses, earliest first
-	// what no connection holds (lend, settle): Ios, most with their buffers, and buffers
-	// taken from an Io that its connection still needs
+	// what no connection holds (lend, settle): Ios with both their buffers, Ios without, and
+	// buffers without an Io
 	ios   IoPool
+	bare  IoPool
 	rpool BufPool
 	wpool BufPool
 	ready []&Peer // the HTTP client's peers to connect or write on this turn (client.v)
@@ -330,7 +331,21 @@ fn (mut p BufPool) put(b []u8) {
 @[inline]
 fn (mut w Worker) hold(mut c Conn) {
 	if c.idle() {
-		c.io = w.ios.take()
+		c.io = if w.ios.n > 0 { w.ios.take() } else { w.bare.take() }
+	}
+}
+
+// spare_buffers moves the buffers of a free Io to the pools lend takes single ones from. A
+// connection that waited holds an Io without buffers: a new pair for it each time, while
+// free Ios keep theirs, would end as a pair for every connection that ever waits.
+fn (mut w Worker) spare_buffers() {
+	if w.ios.n > 0 {
+		mut o := w.ios.take()
+		w.rpool.put(o.rbuf)
+		w.wpool.put(o.wbuf)
+		o.rbuf = w.rpool.empty
+		o.wbuf = w.wpool.empty
+		w.bare.put(o)
 	}
 }
 
@@ -340,6 +355,9 @@ fn (mut w Worker) hold(mut c Conn) {
 pub fn (mut w Worker) lend(mut c Conn) {
 	w.hold(mut c)
 	if c.io.rbuf.cap == 0 {
+		if w.rpool.n == 0 {
+			w.spare_buffers()
+		}
 		c.io.rbuf = w.rpool.take(read_buf_size)
 	}
 	if _unlikely_(c.big_out) {
@@ -348,6 +366,9 @@ pub fn (mut w Worker) lend(mut c Conn) {
 		w.lend_big(mut c)
 	}
 	if c.io.wbuf.cap == 0 {
+		if w.wpool.n == 0 {
+			w.spare_buffers()
+		}
 		c.io.wbuf = w.wpool.take(write_buf_size)
 	}
 	if !isnil(c.tls) {
@@ -388,17 +409,21 @@ pub fn (mut w Worker) settle(mut c Conn) {
 }
 
 // release returns c's Io, which holds nothing any more, to the pool with its buffers. One
-// that grew is not left in it (give_back).
+// that grew is not left in it (give_back), and an Io without both goes to bare.
 @[inline]
 fn (mut w Worker) release(mut c Conn) {
-	if _unlikely_(c.io.rbuf.cap > read_buf_size) {
-		w.give_back(mut c, true)
-	}
-	if _unlikely_(c.io.wbuf.cap > write_buf_size) {
-		w.give_back(mut c, false)
-	}
 	c.io.woff = 0
-	w.ios.put(c.io)
+	if _unlikely_(c.io.rbuf.cap != read_buf_size || c.io.wbuf.cap != write_buf_size) {
+		if c.io.rbuf.cap > 0 {
+			w.give_back(mut c, true)
+		}
+		if c.io.wbuf.cap > 0 {
+			w.give_back(mut c, false)
+		}
+		w.bare.put(c.io)
+	} else {
+		w.ios.put(c.io)
+	}
 	c.io = idle_io
 }
 

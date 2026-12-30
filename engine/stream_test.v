@@ -5,7 +5,7 @@ import viltrum.http1
 import viltrum.router
 
 // Streaming responses on the worker, driven through process and process_waiting like
-// the HTTP/1.1 tests: requests in through c.rbuf, the stream out of c.wbuf.
+// the HTTP/1.1 tests: requests in through c.io.rbuf, the stream out of c.io.wbuf.
 
 struct Counter {
 mut:
@@ -106,13 +106,13 @@ fn stream_worker(opts Options) &Worker {
 
 fn run(mut w Worker, req string) &Conn {
 	mut c := new_conn()
-	c.rbuf << req.bytes()
+	c.io.rbuf << req.bytes()
 	w.process_waiting(mut c)
 	return c
 }
 
 fn body_after_head(c &Conn) string {
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	return s[s.index('\r\n\r\n') or { panic(s) } + 4..]
 }
 
@@ -122,13 +122,13 @@ fn test_sse_stream_then_pipelined_request() {
 	mut w := stream_worker(Options{})
 	closed := counts.closed
 	c := run(mut w, 'GET /sse?n=2 HTTP/1.1\r\nHost: x\r\n\r\nGET /p HTTP/1.1\r\nHost: x\r\n\r\n')
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	assert s.starts_with('HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n'), s
 	assert s.contains('Transfer-Encoding: chunked\r\n')
 	assert body_after_head(c).starts_with('1f\r\nid: 1\nevent: hello\ndata: /sse\n\n\r\n' +
 		'15\r\nevent: tick\ndata: x\n\n\r\n'.repeat(2) + '0\r\n\r\nHTTP/1.1 200 OK\r\n')
 	assert s.ends_with('\r\n\r\nafter')
-	assert counts.closed == closed + 1 && isnil(c.st) && !c.close_after && c.rbuf.len == 0
+	assert counts.closed == closed + 1 && isnil(c.st) && !c.close_after && c.io.rbuf.len == 0
 }
 
 // A body generated as the client takes it: on_drain runs each time the output is out.
@@ -140,20 +140,20 @@ fn test_stream_generated_on_drain() {
 	// HTTP/1.0 has no chunks: the body is the bytes, and the connection closes after
 	d := run(mut w, 'GET /gen HTTP/1.0\r\n\r\n')
 	assert body_after_head(d) == 'chunk'.repeat(5) && d.close_after
-	assert !d.wbuf.bytestr().contains('Transfer-Encoding')
+	assert !d.io.wbuf.bytestr().contains('Transfer-Encoding')
 }
 
 // Connection: close waits for the end of the stream, then applies.
 fn test_stream_with_connection_close() {
 	mut w := stream_worker(Options{})
 	mut c := new_conn()
-	c.rbuf << 'GET /sse?n=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'.bytes()
+	c.io.rbuf << 'GET /sse?n=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'.bytes()
 	w.process(mut c)
 	assert !isnil(c.st) && !c.close_after && !c.reading
 	for !isnil(c.st) {
 		w.st_run_inline(mut c)
 	}
-	assert c.close_after && c.wbuf.bytestr().ends_with('0\r\n\r\n')
+	assert c.close_after && c.io.wbuf.bytestr().ends_with('0\r\n\r\n')
 	w.timers = Timers{}
 }
 
@@ -161,11 +161,11 @@ fn test_stream_with_connection_close() {
 fn open_sub(mut w Worker) (&Conn, &FdTable) {
 	mut c := new_conn()
 	c.reset(3)
-	c.rbuf << 'GET /sub HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
+	c.io.rbuf << 'GET /sub HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
 	w.process(mut c)
 	assert !isnil(c.st) && c.live.subs.len == 1
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	mut conns := &FdTable{}
 	conns.set(3, c)
@@ -197,7 +197,7 @@ fn test_send_and_publish_reach_the_stream() {
 	w.deliver(http1.stream_post('', stale, http1.StreamId{}, c'no', 2), conns, mut touched)
 	w.deliver(http1.ws_post('news', http1.WsId{}, http1.WsId{}, http1.ws_text, c'ws', 2), conns, mut
 		touched)
-	assert c.wbuf.bytestr() == '3\r\none\r\n3\r\ntwo\r\n16\r\nevent: e\ndata: three\n\n\r\n'
+	assert c.io.wbuf.bytestr() == '3\r\none\r\n3\r\ntwo\r\n16\r\nevent: e\ndata: three\n\n\r\n'
 	assert touched.len == 1 && c.touched
 	// the stream that ends leaves its topics
 	w.st_end(mut c)
@@ -226,7 +226,7 @@ fn test_heartbeat() {
 	mut c, _ := open_sub(mut w)
 	assert !w.st_heartbeat(mut c, c.live.st_last + 14000)
 	assert w.st_heartbeat(mut c, c.live.st_last + 15000)
-	assert c.wbuf.bytestr() == '4\r\n: \n\n\r\n'
+	assert c.io.wbuf.bytestr() == '4\r\n: \n\n\r\n'
 	assert !w.st_heartbeat(mut c, c.live.st_last + 1000) // the comment counts as output
 }
 
@@ -259,7 +259,7 @@ fn test_stream_allocates_nothing() {
 		touched.clear()
 		c.touched = false
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
 	}
 	assert http1.allocated_bytes() - before == 0

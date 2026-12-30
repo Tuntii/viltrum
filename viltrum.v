@@ -533,9 +533,9 @@ pub fn (app &App) handle_raw(raw string) !string {
 		send_date: false
 	}, 0)
 	mut c := engine.new_conn()
-	unsafe { c.rbuf.push_many(raw.str, raw.len) }
+	unsafe { c.io.rbuf.push_many(raw.str, raw.len) }
 	w.process_waiting(mut c)
-	return c.wbuf.bytestr()
+	return c.io.wbuf.bytestr()
 }
 
 // to_chain converts to the router's handler type (viltrum.Handler is a distinct fn alias).

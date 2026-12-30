@@ -491,12 +491,12 @@ fn (mut l Loop) close_drivers() {
 	l.driver_resumes.clear()
 	for i in 0 .. l.all.len {
 		mut c := l.all[i]
-		if c.fd < 0 || !c.waiting || !c.pending.parking {
+		if c.fd < 0 || !c.waiting || !c.io.pending.parking {
 			continue
 		}
-		c.pending.serial = next_serial(c.pending.serial)
-		c.pending.driver_val = 0
-		c.pending.driver_err = .closed
+		c.wait_serial = next_serial(c.wait_serial)
+		c.io.pending.driver_val = 0
+		c.io.pending.driver_err = .closed
 		l.w.lend(mut c)
 		l.w.resume(mut c)
 		l.after_wait(mut c, c.fd)
@@ -537,13 +537,13 @@ fn (mut l Loop) fire_driver_resumes() {
 			h.streams[s].park_err = r.err
 			// the stream's timer finds it answered and is dropped (h2_resume)
 		} else {
-			if !isnil(c.h2) || !c.waiting || !c.pending.parking || c.pending.serial != t.serial {
+			if !isnil(c.h2) || !c.waiting || !c.io.pending.parking || c.wait_serial != t.serial {
 				continue
 			}
-			c.pending.driver_val = r.val
-			c.pending.driver_err = r.err
+			c.io.pending.driver_val = r.val
+			c.io.pending.driver_err = r.err
 			// the timer that was going to answer this wait must not answer the next one
-			c.pending.serial = next_serial(c.pending.serial)
+			c.wait_serial = next_serial(c.wait_serial)
 		}
 		l.answer(Waiter{
 			fd:     t.fd
@@ -579,7 +579,7 @@ fn (mut l Loop) fire() {
 				l.w.settle(mut c)
 				continue
 			}
-		} else if c.waiting && t.serial == c.pending.serial {
+		} else if c.waiting && t.serial == c.wait_serial {
 			l.w.resume(mut c)
 		} else {
 			l.w.settle(mut c)
@@ -624,13 +624,13 @@ fn (mut l Loop) drain_inbox() {
 	for i in 0 .. l.kicks.len {
 		k := l.kicks[i]
 		mut c := l.conns.get(k.fd)
-		if isnil(c) || c.gen != k.gen || !c.waiting || c.pending.serial != k.serial {
+		if isnil(c) || c.gen != k.gen || !c.waiting || c.wait_serial != k.serial {
 			continue
 		}
 		// the timer that was going to answer this wait must not answer the next one
-		c.pending.serial++
-		if c.pending.serial == 0 {
-			c.pending.serial = 1
+		c.wait_serial++
+		if c.wait_serial == 0 {
+			c.wait_serial = 1
 		}
 		l.w.lend(mut c)
 		l.w.resume(mut c)
@@ -993,8 +993,8 @@ fn (mut l Loop) on_readable(mut c Conn) {
 		} else {
 			c.ws.max_message + 64 * 1024
 		}
-		if _unlikely_(c.rbuf.len == c.rbuf.cap) {
-			if c.rbuf.cap >= max_total {
+		if _unlikely_(c.io.rbuf.len == c.io.rbuf.cap) {
+			if c.io.rbuf.cap >= max_total {
 				if !isnil(c.ws) || c.waiting || !isnil(c.st) || !isnil(c.h2) {
 					// input piling up behind a WebSocket message, a deferred response, a
 					// stream, or HTTP/2 frames not taken (they are at most 16 KiB, so never
@@ -1009,16 +1009,16 @@ fn (mut l Loop) on_readable(mut c Conn) {
 					reason: 'payload too large'
 				})
 				unsafe {
-					c.rbuf.len = 0
+					c.io.rbuf.len = 0
 				}
 				c.reading = false
 				l.flush(mut c)
 				return
 			}
-			unsafe { c.rbuf.grow_cap(c.rbuf.cap) } // cold: a request larger than the buffer
+			unsafe { c.io.rbuf.grow_cap(c.io.rbuf.cap) } // cold: a request larger than the buffer
 		}
-		spare := c.rbuf.cap - c.rbuf.len
-		n := l.read(mut c, unsafe { &u8(c.rbuf.data) + c.rbuf.len }, spare)
+		spare := c.io.rbuf.cap - c.io.rbuf.len
+		n := l.read(mut c, unsafe { &u8(c.io.rbuf.data) + c.io.rbuf.len }, spare)
 		if _unlikely_(n == 0 || n == -2) {
 			l.close(mut c)
 			return
@@ -1027,7 +1027,7 @@ fn (mut l Loop) on_readable(mut c Conn) {
 			return
 		}
 		unsafe {
-			c.rbuf.len += n
+			c.io.rbuf.len += n
 		}
 		if !isnil(c.h2) {
 			c.h2.read_ahead = !isnil(c.tls) && c.tls.read_ahead()
@@ -1060,10 +1060,10 @@ fn (mut l Loop) on_readable(mut c Conn) {
 // drain serves buffered requests and flushes until nothing more can be done now.
 fn (mut l Loop) drain(mut c Conn) {
 	for {
-		before := c.rbuf.len
+		before := c.io.rbuf.len
 		l.w.process(mut c)
 		l.flush(mut c)
-		if c.fd < 0 || c.out_armed || c.lingering || c.rbuf.len == before {
+		if c.fd < 0 || c.out_armed || c.lingering || c.io.rbuf.len == before {
 			return
 		}
 	}
@@ -1081,13 +1081,13 @@ fn (mut l Loop) flush(mut c Conn) {
 	mut drained := 0 // what on_drain wrote in this flush
 	mut ended := false // and whether it ended its stream
 	mut moved := false // whether the socket took anything: write progress
-	if c.woff < c.wbuf.len && !isnil(l.ring) && !l.direct && c.plain_io() && !c.out_armed
+	if c.io.woff < c.io.wbuf.len && !isnil(l.ring) && !l.direct && c.plain_io() && !c.out_armed
 		&& l.queue_send(mut c) {
 		return
 	}
 	for {
-		for c.woff < c.wbuf.len {
-			n := l.write(mut c, unsafe { &u8(c.wbuf.data) + c.woff }, c.wbuf.len - c.woff)
+		for c.io.woff < c.io.wbuf.len {
+			n := l.write(mut c, unsafe { &u8(c.io.wbuf.data) + c.io.woff }, c.io.wbuf.len - c.io.woff)
 			if _unlikely_(n < 0) {
 				if n == -1 {
 					l.arm_out(mut c, moved)
@@ -1096,13 +1096,13 @@ fn (mut l Loop) flush(mut c Conn) {
 				l.close(mut c)
 				return
 			}
-			c.woff += n
+			c.io.woff += n
 			moved = moved || n > 0
 		}
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
-		c.woff = 0
+		c.io.woff = 0
 		// TLS 1.3 takes what it seals: records the socket has not taken wait in the
 		// session, and wbuf, empty, goes back to the pool meanwhile (Worker.settle)
 		if !isnil(c.tls) && c.tls.out_pending() {
@@ -1117,7 +1117,7 @@ fn (mut l Loop) flush(mut c Conn) {
 			}
 			moved = true
 		}
-		if c.file_fd >= 0 {
+		if c.io.file_fd >= 0 {
 			if !l.send_file(mut c, moved) {
 				return
 			}
@@ -1137,7 +1137,7 @@ fn (mut l Loop) flush(mut c Conn) {
 				return
 			}
 			n := l.w.h2_drain(mut c)
-			if n == 0 && c.wbuf.len == 0 {
+			if n == 0 && c.io.wbuf.len == 0 {
 				break
 			}
 			drained += n
@@ -1156,7 +1156,7 @@ fn (mut l Loop) flush(mut c Conn) {
 		if !l.w.st_drain(mut c) {
 			break
 		}
-		drained += c.wbuf.len
+		drained += c.io.wbuf.len
 		ended = isnil(c.st)
 	}
 	if c.close_after {
@@ -1180,7 +1180,7 @@ fn (mut l Loop) flush(mut c Conn) {
 			}
 		}
 	}
-	if ended && c.rbuf.len > 0 {
+	if ended && c.io.rbuf.len > 0 {
 		l.drain(mut c) // the stream ended: requests the client pipelined behind it are next
 	}
 }
@@ -1189,7 +1189,7 @@ fn (mut l Loop) flush(mut c Conn) {
 // to the pool when the event is done, as with send(). False when the output is larger
 // than send_copy_max or the batch is full: flush sends it at once.
 fn (mut l Loop) queue_send(mut c Conn) bool {
-	n := c.wbuf.len - c.woff
+	n := c.io.wbuf.len - c.io.woff
 	if n > send_copy_max || l.nsend == ring_entries {
 		return false
 	}
@@ -1201,11 +1201,11 @@ fn (mut l Loop) queue_send(mut c Conn) bool {
 	}
 	off := l.slab.len
 	unsafe {
-		vmemcpy(&u8(l.slab.data) + off, &u8(c.wbuf.data) + c.woff, n)
+		vmemcpy(&u8(l.slab.data) + off, &u8(c.io.wbuf.data) + c.io.woff, n)
 		l.slab.len += n
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
-	c.woff = 0
+	c.io.woff = 0
 	mut e := unsafe { &C.viltrum_send(l.sendq.data) + l.nsend }
 	e.fd = c.fd
 	e.off = off
@@ -1240,10 +1240,10 @@ fn (mut l Loop) send_batch() {
 			mut t := c.tls
 			l.tls.spend(mut t, e.sent) // kTLS: the kernel sealed it
 		}
-		if e.sent == e.len && c.wbuf.len == 0 && !c.close_after && c.file_fd < 0 && isnil(c.st)
+		if e.sent == e.len && c.io.wbuf.len == 0 && !c.close_after && c.io.file_fd < 0 && isnil(c.st)
 			&& isnil(c.h2) {
 			// all out and nothing behind it: flush would only lend buffers and settle take them back
-			if c.rbuf.len > 0 {
+			if c.io.rbuf.len > 0 {
 				l.drain(mut c)
 				l.settle(e.fd)
 			}
@@ -1252,10 +1252,10 @@ fn (mut l Loop) send_batch() {
 		if e.sent < e.len {
 			// cold: the socket did not take all of it; the rest goes before what was added since
 			l.w.lend(mut c)
-			c.wbuf.prepend(l.slab[e.off + e.sent..e.off + e.len]) // cold: a full socket
+			c.io.wbuf.prepend(l.slab[e.off + e.sent..e.off + e.len]) // cold: a full socket
 		}
 		l.flush(mut c)
-		if c.fd >= 0 && !c.out_armed && !c.lingering && c.rbuf.len > 0 {
+		if c.fd >= 0 && !c.out_armed && !c.lingering && c.io.rbuf.len > 0 {
 			l.drain(mut c)
 		}
 		l.settle(e.fd)
@@ -1306,32 +1306,32 @@ fn (mut l Loop) arm_out(mut c Conn, progressed bool) {
 fn (mut l Loop) send_file(mut c Conn, moved bool) bool {
 	mut progressed := moved
 	if !c.plain_io() {
-		n := if c.file_left < c.wbuf.cap { c.file_left } else { i64(c.wbuf.cap) }
-		got := http1.read_at(c.file_fd, c.wbuf.data, n, c.file_off)
+		n := if c.io.file_left < c.io.wbuf.cap { c.io.file_left } else { i64(c.io.wbuf.cap) }
+		got := http1.read_at(c.io.file_fd, c.io.wbuf.data, n, c.io.file_off)
 		if got <= 0 {
 			l.close(mut c) // the file shrank: the promised Content-Length cannot be kept
 			return false
 		}
 		unsafe {
-			c.wbuf.len = int(got)
+			c.io.wbuf.len = int(got)
 		}
-		c.file_off += got
-		c.file_left -= got
-		if c.file_left == 0 {
+		c.io.file_off += got
+		c.io.file_left -= got
+		if c.io.file_left == 0 {
 			c.end_file()
 		}
 		return true
 	}
-	for c.file_left > 0 {
-		chunk := if c.file_left < sendfile_max { c.file_left } else { sendfile_max }
-		r := C.sendfile(c.fd, c.file_fd, &c.file_off, u64(chunk)) // advances file_off
+	for c.io.file_left > 0 {
+		chunk := if c.io.file_left < sendfile_max { c.io.file_left } else { sendfile_max }
+		r := C.sendfile(c.fd, c.io.file_fd, &c.io.file_off, u64(chunk)) // advances file_off
 		if r > 0 {
-			c.file_left -= r
+			c.io.file_left -= r
 			progressed = true
 			if !isnil(c.tls) {
 				mut t := c.tls
 				l.tls.spend(mut t, int(r)) // kTLS: the kernel sealed it
-				if c.tls.tx_update && c.file_left > 0 {
+				if c.tls.tx_update && c.io.file_left > 0 {
 					return true // cold: the KeyUpdate goes first, through flush and write
 				}
 			}
@@ -1376,7 +1376,8 @@ fn (mut l Loop) linger(mut c Conn) {
 	C.shutdown(c.fd, C.SHUT_WR)
 	c.lingering = true
 	c.reading = false
-	c.linger_end = l.now + linger_max_ms
+	l.w.hold(mut c)
+	c.io.linger_end = l.now + linger_max_ms
 	c.deadline_ms = l.now + linger_idle_ms
 	l.discard(mut c)
 }
@@ -1387,10 +1388,10 @@ fn (mut l Loop) linger(mut c Conn) {
 fn (mut l Loop) discard(mut c Conn) {
 	l.w.lend(mut c) // what is read is dropped: rbuf is scratch, and stays empty
 	for _ in 0 .. 16 {
-		n := int(C.recv(c.fd, c.rbuf.data, c.rbuf.cap, 0))
+		n := int(C.recv(c.fd, c.io.rbuf.data, c.io.rbuf.cap, 0))
 		if n > 0 {
 			idle := l.now + linger_idle_ms
-			c.deadline_ms = if idle < c.linger_end { idle } else { c.linger_end }
+			c.deadline_ms = if idle < c.io.linger_end { idle } else { c.io.linger_end }
 			continue
 		}
 		if n < 0 && C.errno == C.EINTR {
@@ -1456,12 +1457,9 @@ fn (mut l Loop) close(mut c Conn) {
 	}
 	l.conns.delete(c.fd)
 	c.fd = -1
-	// the buffers go back to the pools; ones grown past what is worth keeping, to the GC
-	if c.rbuf.cap > 0 {
-		l.w.give_back(mut c, true)
-	}
-	if c.wbuf.cap > 0 {
-		l.w.give_back(mut c, false)
+	if !c.idle() {
+		c.io.clear()
+		l.w.release(mut c)
 	}
 	if !isnil(c.live) {
 		l.w.ws_held -= c.live.ws_msg.len // a fragmented message cut short

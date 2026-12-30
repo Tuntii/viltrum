@@ -80,12 +80,12 @@ fn h1_answers(mut w Worker, mut c Conn, b []u8, cuts []int) (string, bool, strin
 	c.reset(3)
 	mut at := 0
 	for cut in cuts {
-		unsafe { c.rbuf.push_many(&u8(b.data) + at, cut - at) }
+		unsafe { c.io.rbuf.push_many(&u8(b.data) + at, cut - at) }
 		at = cut
 		for {
-			before := c.rbuf.len
+			before := c.io.rbuf.len
 			w.process(mut c)
-			if c.close_after || c.rbuf.len == 0 || c.rbuf.len == before {
+			if c.close_after || c.io.rbuf.len == 0 || c.io.rbuf.len == before {
 				break
 			}
 		}
@@ -93,10 +93,10 @@ fn h1_answers(mut w Worker, mut c Conn, b []u8, cuts []int) (string, bool, strin
 			break
 		}
 	}
-	return c.wbuf.bytestr(), c.close_after, if c.close_after {
+	return c.io.wbuf.bytestr(), c.close_after, if c.close_after {
 		''
 	} else {
-		c.rbuf.bytestr()
+		c.io.rbuf.bytestr()
 	}
 }
 

@@ -87,12 +87,12 @@ fn make_router() &router.Router {
 
 fn run(mut w Worker, mut c Conn, req []u8) {
 	unsafe {
-		c.rbuf.len = 0
-		c.wbuf.len = 0
-		c.rbuf.push_many(req.data, req.len)
+		c.io.rbuf.len = 0
+		c.io.wbuf.len = 0
+		c.io.rbuf.push_many(req.data, req.len)
 	}
 	c.close_after = false
-	c.frame.reset()
+	c.io.frame.reset()
 	w.process(mut c)
 }
 
@@ -111,20 +111,20 @@ fn test_each_shape_is_answered() {
 	mut w := new_worker(make_router(), Options{ send_date: false }, 0)
 	mut c := new_conn()
 	run(mut w, mut c, shapes['get'].bytes())
-	assert c.wbuf.bytestr() == 'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\n\r\n55'
+	assert c.io.wbuf.bytestr() == 'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\n\r\n55'
 	run(mut w, mut c, shapes['get_escaped'].bytes())
-	assert c.wbuf.bytestr().ends_with('\r\n\r\n55')
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\n55')
 	run(mut w, mut c, shapes['post_cl'].bytes())
-	assert c.wbuf.bytestr().ends_with('\r\n\r\n75')
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\n75')
 	run(mut w, mut c, shapes['post_chunked'].bytes())
-	assert c.wbuf.bytestr().ends_with('\r\n\r\n75')
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\n75')
 	run(mut w, mut c, shapes['pipelined'].bytes())
-	assert c.wbuf.bytestr().count('\r\n\r\nok') == 16
+	assert c.io.wbuf.bytestr().count('\r\n\r\nok') == 16
 	run(mut w, mut c, shapes['json'].bytes())
-	assert c.wbuf.bytestr().contains('"count":10}')
+	assert c.io.wbuf.bytestr().contains('"count":10}')
 	run(mut w, mut c, shapes['json_gzip'].bytes())
-	assert c.wbuf.bytestr().contains('Content-Encoding: gzip\r\n')
-	assert c.rbuf.len == 0 && !c.close_after
+	assert c.io.wbuf.bytestr().contains('Content-Encoding: gzip\r\n')
+	assert c.io.rbuf.len == 0 && !c.close_after
 }
 
 // The acceptance gate of the whole rewrite: once buffers have grown to their working
@@ -151,7 +151,7 @@ fn test_silent_handler_gets_500_and_close() {
 	mut c := new_conn()
 	run(mut w, mut c,
 		'GET /silent HTTP/1.1\r\nHost: x\r\n\r\nGET /pipeline HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	assert s.starts_with('HTTP/1.1 500 Internal Server Error\r\n')
 	assert s.contains('Connection: close\r\n') && s.count('HTTP/1.1') == 1
 	assert c.close_after
@@ -162,10 +162,10 @@ fn test_bad_request_mid_pipeline() {
 	mut c := new_conn()
 	ok := 'GET /pipeline HTTP/1.1\r\nHost: x\r\n\r\n'
 	run(mut w, mut c, (ok + ok + 'GET /pipeline HTTP/1.1\r\nHost : x\r\n\r\n' + ok).bytes())
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	assert s.count('\r\n\r\nok') == 2
 	assert s.contains('HTTP/1.1 400 Bad Request\r\n') && s.ends_with('bad header name')
-	assert c.close_after && c.rbuf.len == 0
+	assert c.close_after && c.io.rbuf.len == 0
 }
 
 fn test_expect_continue_and_partial_requests() {
@@ -173,15 +173,15 @@ fn test_expect_continue_and_partial_requests() {
 	mut c := new_conn()
 	run(mut w, mut c,
 		'POST /baseline11?a=1&b=2 HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr() == 'HTTP/1.1 100 Continue\r\n\r\n'
-	assert c.reading && c.rbuf.len > 0
+	assert c.io.wbuf.bytestr() == 'HTTP/1.1 100 Continue\r\n\r\n'
+	assert c.reading && c.io.rbuf.len > 0
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
-	c.rbuf << '20'.bytes()
+	c.io.rbuf << '20'.bytes()
 	w.process(mut c)
-	assert c.wbuf.bytestr().ends_with('\r\n\r\n23')
-	assert !c.reading && c.rbuf.len == 0
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\n23')
+	assert !c.reading && c.io.rbuf.len == 0
 }
 
 fn test_no_continue_for_http10() {
@@ -189,10 +189,10 @@ fn test_no_continue_for_http10() {
 	mut c := new_conn()
 	run(mut w, mut c,
 		'POST /baseline11?a=1&b=2 HTTP/1.0\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n'.bytes())
-	assert !c.wbuf.bytestr().contains('100 Continue')
-	c.rbuf << '20'.bytes()
+	assert !c.io.wbuf.bytestr().contains('100 Continue')
+	c.io.rbuf << '20'.bytes()
 	w.process(mut c)
-	assert c.wbuf.bytestr().ends_with('\r\n\r\n23') && !c.wbuf.bytestr().contains('100 Continue')
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\n23') && !c.io.wbuf.bytestr().contains('100 Continue')
 }
 
 fn test_empty_lines_before_a_request_are_ignored() {
@@ -202,35 +202,35 @@ fn test_empty_lines_before_a_request_are_ignored() {
 	// a CRLF after a POST body, and two before the next request
 	post := 'POST /baseline11?a=1&b=2 HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n20'
 	run(mut w, mut c, (post + '\r\n\r\n\r\n' + ok).bytes())
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	assert s.count('HTTP/1.1 200 OK') == 2 && s.contains('\r\n\r\n23') && s.ends_with('\r\n\r\nok')
-	assert c.rbuf.len == 0 && !c.reading && !c.close_after
+	assert c.io.rbuf.len == 0 && !c.reading && !c.close_after
 	// only empty lines buffered: nothing to answer, nothing partial
 	run(mut w, mut c, '\r\n\r\n'.bytes())
-	assert c.wbuf.len == 0 && c.rbuf.len == 0 && !c.reading
+	assert c.io.wbuf.len == 0 && c.io.rbuf.len == 0 && !c.reading
 	// a CR waits for its LF
 	run(mut w, mut c, '\r'.bytes())
-	assert c.wbuf.len == 0 && c.reading
-	c.rbuf << ('\n' + ok).bytes()
+	assert c.io.wbuf.len == 0 && c.reading
+	c.io.rbuf << ('\n' + ok).bytes()
 	w.process(mut c)
-	assert c.wbuf.bytestr().ends_with('\r\n\r\nok') && c.rbuf.len == 0
+	assert c.io.wbuf.bytestr().ends_with('\r\n\r\nok') && c.io.rbuf.len == 0
 	// an HTTP/1.0 request behind an empty line still gets no 100 Continue
 	run(mut w, mut c,
 		'\r\nPOST /baseline11?a=1&b=2 HTTP/1.0\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n'.bytes())
-	assert c.wbuf.len == 0
+	assert c.io.wbuf.len == 0
 }
 
 fn test_misses_and_missing_host() {
 	mut w := new_worker(make_router(), Options{ send_date: false }, 0)
 	mut c := new_conn()
 	run(mut w, mut c, 'GET /nope HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().starts_with('HTTP/1.1 404 Not Found\r\n')
+	assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 404 Not Found\r\n')
 	run(mut w, mut c, 'DELETE /pipeline HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().starts_with('HTTP/1.1 405 Method Not Allowed\r\n')
+	assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 405 Method Not Allowed\r\n')
 	run(mut w, mut c, 'GET /pipeline HTTP/1.1\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().starts_with('HTTP/1.1 400 Bad Request\r\n') && c.close_after
+	assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 400 Bad Request\r\n') && c.close_after
 	run(mut w, mut c, 'GET /pipeline HTTP/1.0\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().ends_with('ok') && c.close_after
+	assert c.io.wbuf.bytestr().ends_with('ok') && c.close_after
 }
 
 fn test_pipelining_pauses_at_max_pending() {
@@ -240,17 +240,17 @@ fn test_pipelining_pauses_at_max_pending() {
 	}, 0)
 	mut c := new_conn()
 	run(mut w, mut c, shapes['pipelined'].bytes())
-	first := c.wbuf.bytestr().count('\r\n\r\nok')
+	first := c.io.wbuf.bytestr().count('\r\n\r\nok')
 	assert first > 0 && first < 16
 	mut total := first
 	for total < 16 {
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
 		w.process(mut c)
-		total += c.wbuf.bytestr().count('\r\n\r\nok')
+		total += c.io.wbuf.bytestr().count('\r\n\r\nok')
 	}
-	assert total == 16 && c.rbuf.len == 0
+	assert total == 16 && c.io.rbuf.len == 0
 }
 
 fn test_deferred_response_keeps_pipeline_order() {
@@ -258,14 +258,14 @@ fn test_deferred_response_keeps_pipeline_order() {
 	mut c := new_conn()
 	run(mut w, mut c,
 		'GET /delay/5 HTTP/1.1\r\nHost: x\r\n\r\nGET /pipeline HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	assert c.waiting && c.wbuf.len == 0 && c.rbuf.len > 0 && !c.close_after
+	assert c.waiting && c.io.wbuf.len == 0 && c.io.rbuf.len > 0 && !c.close_after
 	assert w.timers.a.len == 1 && w.timers.a[0].fd == c.fd && w.timers.a[0].gen == c.gen
 	w.resume(mut c)
 	w.process(mut c)
-	assert c.wbuf.bytestr() ==
+	assert c.io.wbuf.bytestr() ==
 		'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 1\r\n\r\n5' +
 			'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\n\r\nok'
-	assert !c.waiting && c.rbuf.len == 0
+	assert !c.waiting && c.io.rbuf.len == 0
 }
 
 // Connection: close holds until the deferred response is written, then applies.
@@ -275,7 +275,7 @@ fn test_deferred_response_with_close() {
 	run(mut w, mut c, 'GET /rdelay/7 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'.bytes())
 	assert c.waiting && !c.close_after
 	w.resume(mut c)
-	s := c.wbuf.bytestr()
+	s := c.io.wbuf.bytestr()
 	assert s.contains('Connection: close\r\n') && s.ends_with('\r\n\r\n7') && c.close_after
 }
 
@@ -283,7 +283,7 @@ fn test_deferred_zero_answers_at_once() {
 	mut w := new_worker(make_router(), Options{ send_date: false }, 0)
 	mut c := new_conn()
 	run(mut w, mut c, 'GET /delay/0 HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	assert !c.waiting && c.wbuf.bytestr().ends_with('\r\n\r\n0') && w.timers.a.len == 0
+	assert !c.waiting && c.io.wbuf.bytestr().ends_with('\r\n\r\n0') && w.timers.a.len == 0
 }
 
 fn test_deferred_response_allocates_nothing() {
@@ -327,7 +327,7 @@ fn test_file_answers_allocate_nothing() {
 	mut w := new_worker(r, Options{}, 0)
 	mut c := new_conn()
 	run(mut w, mut c, 'GET /s/a.css HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	etag := c.wbuf.bytestr().all_after('ETag: ').all_before('\r\n')
+	etag := c.io.wbuf.bytestr().all_after('ETag: ').all_before('\r\n')
 	reqs := {
 		'small': 'GET /s/a.css HTTP/1.1\r\nHost: x\r\n\r\n'
 		'304':   'GET /s/a.css HTTP/1.1\r\nHost: x\r\nIf-None-Match: ${etag}\r\n\r\n'
@@ -350,9 +350,9 @@ fn test_file_answers_allocate_nothing() {
 		assert http1.allocated_bytes() - before == 0, '${name} allocates'
 	}
 	run(mut w, mut c, reqs['304'].bytes())
-	assert c.wbuf.bytestr().starts_with('HTTP/1.1 304 ')
+	assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 304 ')
 	run(mut w, mut c, reqs['big'].bytes())
-	assert c.file_fd >= 0 && c.file_left == http1.file_inline_max + 1
+	assert c.io.file_fd >= 0 && c.io.file_left == http1.file_inline_max + 1
 	c.end_file()
 }
 
@@ -360,11 +360,11 @@ fn test_file_answers_allocate_nothing() {
 // read and served, its response written out, the empty buffers taken back.
 fn serve_lent(mut w Worker, mut c Conn, req []u8) string {
 	w.lend(mut c)
-	unsafe { c.rbuf.push_many(req.data, req.len) }
+	unsafe { c.io.rbuf.push_many(req.data, req.len) }
 	w.process(mut c)
-	out := c.wbuf.bytestr()
+	out := c.io.wbuf.bytestr()
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	w.settle(mut c)
 	return out
@@ -375,63 +375,89 @@ fn serve_lent(mut w Worker, mut c Conn, req []u8) string {
 fn test_quiet_connection_holds_no_buffers() {
 	mut w := new_worker(make_router(), Options{ send_date: false }, 0)
 	mut c := &Conn{}
-	assert c.rbuf.cap == 0 && c.wbuf.cap == 0
+	assert c.io.rbuf.cap == 0 && c.io.wbuf.cap == 0
 	out := serve_lent(mut w, mut c, shapes['get'].bytes())
 	assert out.ends_with('\r\n\r\n55')
-	assert c.rbuf.cap == 0 && c.wbuf.cap == 0 && w.rpool.n == 1 && w.wpool.n == 1
+	assert c.idle() && w.ios.n == 1 && w.rpool.n == 0 && w.wpool.n == 0
 	// a request cut short keeps its read buffer until the rest comes; the write buffer,
 	// empty, goes back
 	req := shapes['get'].bytes()
 	assert serve_lent(mut w, mut c, req[..10]) == ''
-	assert c.rbuf.len == 10 && c.rbuf.cap > 0 && c.wbuf.cap == 0 && w.rpool.n == 0
+	assert c.io.rbuf.len == 10 && c.io.rbuf.cap > 0 && c.io.wbuf.cap == 0 && w.ios.n == 0
+	assert w.rpool.n == 0 && w.wpool.n == 1
 	assert serve_lent(mut w, mut c, req[10..]).ends_with('\r\n\r\n55')
-	assert c.rbuf.cap == 0 && w.rpool.n == 1
+	assert c.idle() && w.ios.n == 1
 	// output the socket has not taken keeps the write buffer
 	w.lend(mut c)
-	unsafe { c.rbuf.push_many(req.data, req.len) }
+	unsafe { c.io.rbuf.push_many(req.data, req.len) }
 	w.process(mut c)
 	c.out_armed = true
 	w.settle(mut c)
-	assert c.wbuf.len > 0 && c.wbuf.cap > 0 && c.rbuf.cap == 0
+	assert c.io.wbuf.len > 0 && c.io.wbuf.cap > 0 && c.io.rbuf.cap == 0
 	// a buffer one response grew past what is worth keeping is not pooled
 	c.out_armed = false
-	unsafe { c.wbuf.grow_cap(shrink_wbuf_above) }
+	unsafe { c.io.wbuf.grow_cap(shrink_wbuf_above) }
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	pooled := w.wpool.n
 	w.settle(mut c)
-	assert c.wbuf.cap == 0 && w.wpool.n == pooled && w.bpool.n == 0
+	assert c.io.wbuf.cap == 0 && w.wpool.n == pooled && w.bpool.n == 0
 	// one it grew less is kept apart, a limited number of them, for lend_big
 	assert !c.big_out
 	for i in 0 .. big_pool_max + 2 {
 		c = &Conn{}
 		w.lend(mut c)
-		unsafe { c.wbuf.grow_cap(4 * write_buf_size) }
+		unsafe { c.io.wbuf.grow_cap(4 * write_buf_size) }
 		w.settle(mut c)
-		assert c.wbuf.cap == 0
+		assert c.io.wbuf.cap == 0
 		want := if i < big_pool_max { i + 1 } else { big_pool_max }
 		assert w.bpool.n == want
 	}
 	// a connection whose responses grew wbuf gets a grown one the next time
 	assert c.big_out
 	w.lend(mut c)
-	assert c.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1
+	assert c.io.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1
 	w.settle(mut c)
 	assert w.bpool.n == big_pool_max
 	// any other gets a small one, which lend_big swaps for a grown one
 	mut d := &Conn{}
 	w.lend(mut d)
-	assert d.wbuf.cap == write_buf_size
+	assert d.io.wbuf.cap == write_buf_size
 	small := w.wpool.n
 	w.lend_big(mut d)
-	assert d.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1 && w.wpool.n == small + 1
+	assert d.io.wbuf.cap > write_buf_size && w.bpool.n == big_pool_max - 1 && w.wpool.n == small + 1
 	// and with no grown one left, a small one
 	for w.bpool.n > 0 {
 		_ = w.bpool.take(0)
 	}
 	w.lend(mut c)
-	assert c.wbuf.cap == write_buf_size
+	assert c.io.wbuf.cap == write_buf_size
+}
+
+// A deferred response keeps the connection's Io, with its record, but no buffer. Another
+// connection served meanwhile gets a different one, and the wait answers as it would have.
+fn test_waiting_connection_keeps_its_io() {
+	mut w := new_worker(make_router(), Options{ send_date: false }, 0)
+	mut c := &Conn{}
+	mut d := &Conn{}
+	req := 'GET /delay/1 HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
+	for _ in 0 .. 3 {
+		assert serve_lent(mut w, mut c, req) == ''
+		assert c.waiting && !c.idle() && c.io.rbuf.cap == 0 && c.io.wbuf.cap == 0
+		assert serve_lent(mut w, mut d, shapes['get'].bytes()).ends_with('\r\n\r\n55')
+		assert d.idle() && w.ios.n == 1
+		w.lend(mut c)
+		w.resume(mut c)
+		assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 200 OK\r\n')
+		unsafe {
+			c.io.wbuf.len = 0
+		}
+		w.settle(mut c)
+		assert c.idle() && w.ios.n == 2
+		_ = w.ios.take()
+	}
+	assert idle_io.rbuf.cap == 0 && idle_io.wbuf.cap == 0 && isnil(idle_io.pending.cb)
 }
 
 // Many quiet connections share a few buffers: served one after another, they never
@@ -447,8 +473,8 @@ fn test_quiet_connections_share_the_pool() {
 			assert serve_lent(mut w, mut c, shapes['pipelined'].bytes()).count('\r\n\r\nok') == 16
 		}
 	}
-	assert w.rpool.n == 1 && w.wpool.n == 1
-	assert conns.all(it.rbuf.cap == 0 && it.wbuf.cap == 0)
+	assert w.ios.n == 1 && w.rpool.n == 0 && w.wpool.n == 0
+	assert conns.all(it.idle())
 }
 
 // Lending and taking back allocate nothing once the pools hold a buffer of each.
@@ -465,10 +491,10 @@ fn test_lent_buffers_allocate_nothing() {
 		for _ in 0 .. 5000 {
 			for mut c in pair {
 				w.lend(mut c)
-				unsafe { c.rbuf.push_many(req.data, req.len) }
+				unsafe { c.io.rbuf.push_many(req.data, req.len) }
 				w.process(mut c)
 				unsafe {
-					c.wbuf.len = 0
+					c.io.wbuf.len = 0
 				}
 				w.settle(mut c)
 			}
@@ -487,14 +513,16 @@ fn test_max_headers_limit() {
 	}, 0)
 	mut c := new_conn()
 	run(mut w, mut c, 'GET /pipeline HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().ends_with('ok') && !c.close_after
+	assert c.io.wbuf.bytestr().ends_with('ok') && !c.close_after
 	run(mut w, mut c,
 		'GET /pipeline HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\n\r\n'.bytes())
-	assert c.wbuf.bytestr().starts_with('HTTP/1.1 431 ') && c.close_after
+	assert c.io.wbuf.bytestr().starts_with('HTTP/1.1 431 ') && c.close_after
 }
 
-// Every open connection holds a Conn. Boehm hands out sizes in steps: up to 383 bytes cost
-// 384, up to 447 cost 448, up to 511 cost 512 and the next step is 672.
+// Every open connection holds a Conn, whatever else it does. Boehm hands out up to 127 bytes
+// as 128, two whole cache lines.
 fn test_conn_size() {
-	assert sizeof(Conn) < 384
+	assert sizeof(Conn) < 128
+	// one waiting on a timer or a driver holds an Io too, 256 bytes up to 255
+	assert sizeof(Io) < 256
 }

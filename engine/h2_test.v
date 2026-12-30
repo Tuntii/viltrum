@@ -9,7 +9,7 @@ import viltrum.http2
 import viltrum.router
 
 // HTTP/2 on the worker, driven through process like the HTTP/1.1 tests: frames in
-// through c.rbuf, frames out of c.wbuf, decoded by a small client built on http2.
+// through c.io.rbuf, frames out of c.io.wbuf, decoded by a small client built on http2.
 
 fn h2_sum(mut c http1.Ctx) {
 	c.text_int(200, (c.query_int('a') or { 0 }) + (c.query_int('b') or { 0 }))
@@ -269,11 +269,11 @@ fn open(mut w Worker, params [][]u32) &Conn {
 }
 
 fn feed(mut w Worker, mut c Conn, b []u8) {
-	c.rbuf << b
+	c.io.rbuf << b
 	for {
-		before := c.rbuf.len
+		before := c.io.rbuf.len
 		w.process(mut c)
-		if c.rbuf.len == before || c.close_after {
+		if c.io.rbuf.len == before || c.close_after {
 			break
 		}
 	}
@@ -282,11 +282,11 @@ fn feed(mut w Worker, mut c Conn, b []u8) {
 // take is the output so far, as a socket that takes everything would get it: what
 // h2_pump stages once wbuf is out included.
 fn take(mut w Worker, mut c Conn) []u8 {
-	mut out := c.wbuf.clone()
-	c.wbuf.clear()
+	mut out := c.io.wbuf.clone()
+	c.io.wbuf.clear()
 	for !isnil(c.h2) && w.h2_pump(mut c) {
-		out << c.wbuf
-		c.wbuf.clear()
+		out << c.io.wbuf
+		c.io.wbuf.clear()
 	}
 	return out
 }
@@ -372,7 +372,7 @@ fn test_prior_knowledge_request() {
 	assert r[1].headers['content-type'] == 'text/plain; charset=utf-8'
 	assert r[1].headers['content-length'] == '2'
 	assert 'connection' !in r[1].headers
-	assert !c.close_after && c.rbuf.len == 0
+	assert !c.close_after && c.io.rbuf.len == 0
 }
 
 // A repeated request is answered from the head h2_block remembered, and the same
@@ -435,7 +435,7 @@ fn test_http1_on_an_h2_listener() {
 	mut c := new_conn()
 	c.h2_ok = true
 	feed(mut w, mut c, 'GET /baseline2?a=1&b=2 HTTP/1.1\r\nHost: x\r\n\r\n'.bytes())
-	assert isnil(c.h2) && c.wbuf.bytestr().ends_with('\r\n\r\n3')
+	assert isnil(c.h2) && c.io.wbuf.bytestr().ends_with('\r\n\r\n3')
 	// a preface that goes wrong after its first line is an HTTP/2 client refused
 	mut c2 := new_conn()
 	c2.h2_ok = true
@@ -738,12 +738,12 @@ fn test_rapid_reset_ends_the_connection() {
 
 // feed_all feeds b and takes the output a batch at a time until all of b is read.
 fn feed_all(mut w Worker, mut c Conn, b []u8) []u8 {
-	c.rbuf << b
+	c.io.rbuf << b
 	mut out := []u8{}
 	for _ in 0 .. 10000 {
 		w.process(mut c)
 		out << take(mut w, mut c)
-		if c.rbuf.len == 0 || c.close_after {
+		if c.io.rbuf.len == 0 || c.close_after {
 			break
 		}
 	}
@@ -761,13 +761,13 @@ fn test_one_read_is_answered_a_batch_at_a_time() {
 	feed(mut w, mut c, window_update(0, 0x7fff0000))
 	take(mut w, mut c)
 	for i in 0 .. 8 {
-		c.rbuf << cl.get(u32(2 * i + 1), '/big')
+		c.io.rbuf << cl.get(u32(2 * i + 1), '/big')
 	}
 	w.process(mut c)
-	assert c.rbuf.len > 0, 'the rest of the read waits'
-	assert c.wbuf.cap <= shrink_wbuf_above
+	assert c.io.rbuf.len > 0, 'the rest of the read waits'
+	assert c.io.wbuf.cap <= shrink_wbuf_above
 	mut out := []u8{}
-	for c.rbuf.len > 0 {
+	for c.io.rbuf.len > 0 {
 		out << take(mut w, mut c)
 		w.process(mut c)
 	}
@@ -1371,19 +1371,19 @@ fn test_h2_allocates_nothing() {
 				before = http1.allocated_bytes()
 			}
 			for req in b {
-				unsafe { c.rbuf.push_many(req.data, req.len) }
+				unsafe { c.io.rbuf.push_many(req.data, req.len) }
 				// as Loop.drain: past h2_pump_max of output the rest of rbuf waits a round
 				for {
 					w.process(mut c)
 					for {
 						unsafe {
-							c.wbuf.len = 0
+							c.io.wbuf.len = 0
 						}
 						if !w.h2_pump(mut c) {
 							break
 						}
 					}
-					if c.rbuf.len == 0 {
+					if c.io.rbuf.len == 0 {
 						break
 					}
 				}
@@ -1410,12 +1410,12 @@ fn test_h2_deferred_allocates_nothing() {
 			before = http1.allocated_bytes()
 		}
 		for req in b {
-			unsafe { c.rbuf.push_many(req.data, req.len) }
+			unsafe { c.io.rbuf.push_many(req.data, req.len) }
 			w.process(mut c)
 			t := w.timers.pop()
 			assert w.h2_resume(mut c, t.stream)
 			unsafe {
-				c.wbuf.len = 0
+				c.io.wbuf.len = 0
 			}
 		}
 	}
@@ -1477,7 +1477,7 @@ fn test_h2_fuzz() {
 // generate, until neither moves.
 fn flow(mut w Worker, mut c Conn) []u8 {
 	mut out := take(mut w, mut c)
-	for !isnil(c.h2) && (w.h2_drain(mut c) > 0 || c.wbuf.len > 0) {
+	for !isnil(c.h2) && (w.h2_drain(mut c) > 0 || c.io.wbuf.len > 0) {
 		out << take(mut w, mut c)
 	}
 	return out
@@ -1746,7 +1746,7 @@ fn test_h2_stream_allocates_nothing() {
 		c.touched = false
 		for {
 			unsafe {
-				c.wbuf.len = 0
+				c.io.wbuf.len = 0
 			}
 			if !w.h2_pump(mut c) {
 				break
@@ -1990,16 +1990,16 @@ fn test_a_stat_is_shared_only_by_requests_already_read() {
 		mut cl := Client{}
 		feed(mut w, mut c, window_update(0, 1 << 20))
 		for i in 0 .. 4 {
-			c.rbuf << cl.get(u32(2 * i + 1), '/dir/a.txt')
+			c.io.rbuf << cl.get(u32(2 * i + 1), '/dir/a.txt')
 		}
 		last := cl.get(9, '/dir/a.txt')
-		c.rbuf << last[..last.len / 2]
+		c.io.rbuf << last[..last.len / 2]
 		w.process(mut c)
 		mut out := take(mut w, mut c)
-		assert c.rbuf.len > last.len, 'some of the read waits'
+		assert c.io.rbuf.len > last.len, 'some of the read waits'
 		h2_put('a.txt', new)
 		if late {
-			c.rbuf << last[last.len / 2..]
+			c.io.rbuf << last[last.len / 2..]
 		}
 		out << feed_all(mut w, mut c, [])
 		if !late {
@@ -2090,18 +2090,18 @@ fn test_no_stat_is_shared_across_a_callback() {
 			mut c1 := new_conn() // speaks HTTP/1.1
 			mut cl := Client{}
 			feed(mut w, mut c, window_update(0, 1 << 20))
-			c1.rbuf << 'GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
+			c1.io.rbuf << 'GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n'.bytes()
 			if !other {
-				c.rbuf << cl.get(1, path)
+				c.io.rbuf << cl.get(1, path)
 			} else if path != '/build' {
 				w.process(mut c1) // only its callback is still to come
 			}
 			for id in [u32(3), 5, 7, 9] {
-				c.rbuf << cl.get(id, '/dir/built.txt')
+				c.io.rbuf << cl.get(id, '/dir/built.txt')
 			}
 			w.process(mut c)
 			mut out := take(mut w, mut c)
-			assert c.rbuf.len > 0, 'some of the read waits'
+			assert c.io.rbuf.len > 0, 'some of the read waits'
 			if path == '/build' {
 				w.process(mut c1)
 			}

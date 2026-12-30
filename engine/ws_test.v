@@ -156,12 +156,12 @@ fn after_head(b []u8) []u8 {
 }
 
 fn feed(mut w Worker, mut c Conn, b []u8) {
-	unsafe { c.rbuf.push_many(b.data, b.len) }
+	unsafe { c.io.rbuf.push_many(b.data, b.len) }
 	w.process(mut c)
-	for !c.close_after && c.rbuf.len > 0 {
-		before := c.rbuf.len
+	for !c.close_after && c.io.rbuf.len > 0 {
+		before := c.io.rbuf.len
 		w.process(mut c)
-		if c.rbuf.len == before {
+		if c.io.rbuf.len == before {
 			break
 		}
 	}
@@ -172,9 +172,9 @@ fn fresh(path string, extra string) (&Worker, &Conn, string) {
 	mut c := new_conn()
 	c.fd = 3
 	feed(mut w, mut c, upgrade_req(path, extra).bytes())
-	head := c.wbuf.bytestr()
+	head := c.io.wbuf.bytestr()
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	return w, c, head
 }
@@ -197,14 +197,14 @@ fn test_echo_text_binary_and_burst() {
 		b << ctext('msg-${i}')
 	}
 	feed(mut w, mut c, b)
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 7
 	assert f[0].op == http1.ws_text && f[0].fin && f[0].data.bytestr() == 'hello'
 	assert f[1].op == http1.ws_binary && f[1].data == bin
 	for i in 0 .. 5 {
 		assert f[2 + i].data.bytestr() == 'msg-${i}'
 	}
-	assert c.rbuf.len == 0
+	assert c.io.rbuf.len == 0
 }
 
 fn test_frames_behind_the_upgrade_in_one_read() {
@@ -213,7 +213,7 @@ fn test_frames_behind_the_upgrade_in_one_read() {
 	mut b := upgrade_req('/ws', '').bytes()
 	b << ctext('early')
 	feed(mut w, mut c, b)
-	f := sframes(after_head(c.wbuf))
+	f := sframes(after_head(c.io.wbuf))
 	assert f.len == 1 && f[0].data.bytestr() == 'early'
 }
 
@@ -224,10 +224,10 @@ fn test_frames_split_across_reads() {
 	for i in 0 .. b.len {
 		feed(mut w, mut c, [b[i]])
 		if i < b.len - 1 {
-			assert c.wbuf.len == 0
+			assert c.io.wbuf.len == 0
 		}
 	}
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].data.bytestr() == msg
 }
 
@@ -235,9 +235,9 @@ fn test_large_message_uses_64_bit_length() {
 	mut w, mut c, _ := fresh('/ws', '')
 	bin := []u8{len: 70000, init: u8(index)}
 	feed(mut w, mut c, cframe(http1.ws_binary, true, bin))
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].data == bin
-	assert c.wbuf[1] == 127
+	assert c.io.wbuf[1] == 127
 }
 
 fn test_fragments_with_ping_between() {
@@ -247,7 +247,7 @@ fn test_fragments_with_ping_between() {
 	b << cframe(http1.ws_ping, true, 'p!'.bytes())
 	b << cframe(0, true, 'ted'.bytes())
 	feed(mut w, mut c, b)
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 2
 	assert f[0].op == http1.ws_pong && f[0].data.bytestr() == 'p!'
 	assert f[1].op == http1.ws_text && f[1].data.bytestr() == 'fragmented'
@@ -262,15 +262,15 @@ fn test_fragments_share_a_budget() {
 	feed(mut w, mut c, cframe(http1.ws_text, false, 'abc'.bytes()))
 	assert w.ws_held == 3
 	feed(mut w, mut c, cframe(0, true, 'de'.bytes()))
-	assert w.ws_held == 0 && sframes(c.wbuf)[0].data.bytestr() == 'abcde'
+	assert w.ws_held == 0 && sframes(c.io.wbuf)[0].data.bytestr() == 'abcde'
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	w.ws_held = ws_held_max - 4 // what other connections are joining
 	feed(mut w, mut c, cframe(http1.ws_text, false, 'abcd'.bytes()))
 	assert !c.close_after && w.ws_held == ws_held_max
 	feed(mut w, mut c, cframe(0, false, 'e'.bytes()))
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close
 	assert c.close_after && c.live.ws_code == 1013
 }
@@ -278,7 +278,7 @@ fn test_fragments_share_a_budget() {
 fn test_pong_is_absorbed() {
 	mut w, mut c, _ := fresh('/ws', '')
 	feed(mut w, mut c, cframe(http1.ws_pong, true, []u8{}))
-	assert c.wbuf.len == 0 && !c.close_after
+	assert c.io.wbuf.len == 0 && !c.close_after
 }
 
 fn test_client_close_is_answered() {
@@ -286,20 +286,20 @@ fn test_client_close_is_answered() {
 	mut b := cclose(1000)
 	b << ctext('after close')
 	feed(mut w, mut c, b)
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close && f[0].data == [u8(0x03), 0xe8]
-	assert c.close_after && c.live.ws_code == 1000 && c.rbuf.len == 0
+	assert c.close_after && c.live.ws_code == 1000 && c.io.rbuf.len == 0
 	// a Close without a code is answered without one
 	mut w2, mut c2, _ := fresh('/ws', '')
 	feed(mut w2, mut c2, cframe(http1.ws_close, true, []u8{}))
-	f2 := sframes(c2.wbuf)
+	f2 := sframes(c2.io.wbuf)
 	assert f2.len == 1 && f2[0].data.len == 0 && c2.live.ws_code == 1005
 }
 
 fn fails_with(b []u8, code int) {
 	mut w, mut c, _ := fresh('/small', '')
 	feed(mut w, mut c, b)
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close, b.hex()
 	got := int(u16(f[0].data[0]) << 8 | u16(f[0].data[1]))
 	assert got == code && c.close_after && c.live.ws_code == code, b.hex()
@@ -342,14 +342,14 @@ fn test_server_close_waits_for_the_client() {
 	mut b := ctext('bye')
 	b << ctext('ignored')
 	feed(mut w, mut c, b)
-	f := sframes(c.wbuf)
+	f := sframes(c.io.wbuf)
 	assert f.len == 1 && f[0].op == http1.ws_close && f[0].data.bytestr()[2..] == 'done'
 	assert c.ws_closing && !c.close_after
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	feed(mut w, mut c, cclose(4000))
-	assert c.wbuf.len == 0 && c.close_after && c.live.ws_code == 4000
+	assert c.io.wbuf.len == 0 && c.close_after && c.live.ws_code == 4000
 }
 
 fn test_open_close_params_and_subprotocol() {
@@ -358,25 +358,25 @@ fn test_open_close_params_and_subprotocol() {
 	mut c := new_conn()
 	feed(mut w, mut c,
 		upgrade_req('/room/blue', 'Sec-WebSocket-Protocol: chat, v2.chat\r\n').bytes())
-	assert c.wbuf.bytestr().contains('Sec-WebSocket-Protocol: v2.chat\r\n')
+	assert c.io.wbuf.bytestr().contains('Sec-WebSocket-Protocol: v2.chat\r\n')
 	assert seen.opened == 1 && seen.room == 'blue'
 	// on_open's message follows the 101 in the same output
-	f := sframes(after_head(c.wbuf))
+	f := sframes(after_head(c.io.wbuf))
 	assert f.len == 1 && f[0].data.bytestr() == 'hi blue'
 	assert w.ws.protocol() == 'v2.chat'
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	feed(mut w, mut c, cclose(1001))
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	w.ws_end(mut c)
 	w.ws_end(mut c)
-	assert seen.closed == [1001] && c.wbuf.len == 0 && isnil(c.ws)
+	assert seen.closed == [1001] && c.io.wbuf.len == 0 && isnil(c.ws)
 	mut c2 := new_conn()
 	feed(mut w, mut c2, upgrade_req('/room/red', '').bytes())
-	assert !c2.wbuf.bytestr().contains('Sec-WebSocket-Protocol')
+	assert !c2.io.wbuf.bytestr().contains('Sec-WebSocket-Protocol')
 	assert seen.opened == 2 && seen.room == 'red'
 	// a connection that ends without a Close reports 1006
 	w.ws_end(mut c2)
@@ -397,21 +397,21 @@ fn test_bad_upgrades_are_refused() {
 	}
 	for raw, code in cases {
 		unsafe {
-			c.rbuf.len = 0
-			c.wbuf.len = 0
+			c.io.rbuf.len = 0
+			c.io.wbuf.len = 0
 		}
 		c.reset(3)
 		feed(mut w, mut c, raw.bytes())
-		s := c.wbuf.bytestr()
+		s := c.io.wbuf.bytestr()
 		assert s.starts_with('HTTP/1.1 ${code} '), raw
 		assert isnil(c.ws), raw
 	}
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	c.reset(3)
 	feed(mut w, mut c, upgrade_req('/ws', '').replace('Version: 13', 'Version: 8').bytes())
-	assert c.wbuf.bytestr().contains('Sec-WebSocket-Version: 13\r\n')
+	assert c.io.wbuf.bytestr().contains('Sec-WebSocket-Version: 13\r\n')
 }
 
 fn test_backpressure_pauses_reading_frames() {
@@ -422,25 +422,25 @@ fn test_backpressure_pauses_reading_frames() {
 	mut c := new_conn()
 	feed(mut w, mut c, upgrade_req('/ws', '').bytes())
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	mut b := []u8{}
 	for _ in 0 .. 20 {
 		b << ctext('0123456789')
 	}
-	unsafe { c.rbuf.push_many(b.data, b.len) }
+	unsafe { c.io.rbuf.push_many(b.data, b.len) }
 	w.process(mut c)
-	first := sframes(c.wbuf).len
+	first := sframes(c.io.wbuf).len
 	assert first > 0 && first < 20
 	mut total := first
 	for total < 20 {
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
 		w.process(mut c)
-		total += sframes(c.wbuf).len
+		total += sframes(c.io.wbuf).len
 	}
-	assert total == 20 && c.rbuf.len == 0
+	assert total == 20 && c.io.rbuf.len == 0
 }
 
 fn test_echo_allocates_nothing() {
@@ -450,8 +450,8 @@ fn test_echo_allocates_nothing() {
 	b << cframe(http1.ws_ping, true, 'p'.bytes())
 	run_ws := fn [b] (mut w Worker, mut c Conn) {
 		unsafe {
-			c.wbuf.len = 0
-			c.rbuf.push_many(b.data, b.len)
+			c.io.wbuf.len = 0
+			c.io.rbuf.push_many(b.data, b.len)
 		}
 		w.process(mut c)
 	}
@@ -463,7 +463,7 @@ fn test_echo_allocates_nothing() {
 		run_ws(mut w, mut c)
 	}
 	assert http1.allocated_bytes() - before == 0
-	assert sframes(c.wbuf).len == 3
+	assert sframes(c.io.wbuf).len == 3
 }
 
 fn topic_size(w &Worker, name string) int {
@@ -480,19 +480,19 @@ fn joined(mut w Worker, fd int, mut conns FdTable) &Conn {
 	conns.set(fd, c)
 	feed(mut w, mut c, upgrade_req('/chat', '').bytes())
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 	return c
 }
 
 fn texts(c &Conn) []string {
-	return sframes(c.wbuf).map(it.data.bytestr())
+	return sframes(c.io.wbuf).map(it.data.bytestr())
 }
 
 fn clear_out(cs []&Conn) {
 	for c in cs {
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
 	}
 }
@@ -533,7 +533,7 @@ fn test_publish_subscribe_and_direct_send() {
 	assert topic_size(w, 'room') == 2 && b.live.subs.len == 1
 	clear_out([a, b, c])
 	feed(mut w, mut a, ctext('pub:room:hello'))
-	assert a.wbuf.len == 0 // nothing until the inbox is drained
+	assert a.io.wbuf.len == 0 // nothing until the inbox is drained
 	touched := deliver_all(mut w, mut h, &conns)
 	assert texts(b) == ['hello'] && texts(a).len == 0 && texts(c).len == 0
 	assert touched.len == 1 && voidptr(touched[0]) == voidptr(b)
@@ -542,7 +542,7 @@ fn test_publish_subscribe_and_direct_send() {
 	h.post(http1.ws_post('room', http1.WsId{}, http1.WsId{}, http1.ws_binary, c'x', 1))
 	h.post(http1.ws_post('nobody', http1.WsId{}, http1.WsId{}, http1.ws_text, c'y', 1))
 	deliver_all(mut w, mut h, &conns)
-	assert sframes(a.wbuf)[0].op == http1.ws_binary && texts(a) == ['x'] && texts(b) == ['x']
+	assert sframes(a.io.wbuf)[0].op == http1.ws_binary && texts(a) == ['x'] && texts(b) == ['x']
 	assert texts(c).len == 0
 	// direct send by id; a stale id (the connection was replaced) is dropped
 	clear_out([a, b, c])
@@ -581,7 +581,7 @@ fn test_publish_to_a_slow_client_closes_it() {
 		h.post(http1.ws_post('t', http1.WsId{}, http1.WsId{}, http1.ws_text, c'0123456789', 10))
 	}
 	deliver_all(mut w, mut h, &conns)
-	f := sframes(a.wbuf)
+	f := sframes(a.io.wbuf)
 	assert f.last().op == http1.ws_close && a.close_after && a.live.ws_code == 1008
 	assert f.len < 50
 }

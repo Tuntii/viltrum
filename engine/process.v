@@ -26,15 +26,15 @@ const shrink_wbuf_above = 256 * 1024
 // of grown buffers would end up a grown buffer per connection ever busy at once.
 const big_pool_max = 32
 
-// Conn is one client connection. A worker keeps the Conn after the connection
-// closes and reuses it, buffers included, for its next accepted connection.
+// Conn is one client connection. A worker keeps the Conn after the connection closes and
+// reuses it for its next accepted connection. Most open connections wait for their client,
+// so what only a connection being served needs is lent to it (Io).
 @[heap]
 pub struct Conn {
 pub mut:
 	// What every event reads or writes comes first, together: with many connections held
 	// each request finds its Conn out of the cache, and pays for every line it touches.
 	fd          int = -1
-	woff        int // bytes of wbuf already sent
 	deadline_ms i64
 	gen         u32 // per worker, unique per connection, so a stale timer cannot answer a newer one
 	close_after bool
@@ -51,30 +51,46 @@ pub mut:
 	linger    bool
 	lingering bool
 	counted   bool // holds a max_conns slot
-	rbuf      []u8
-	wbuf      []u8
+	io        &Io                  = idle_io      // its own while it is being served, else idle_io, which nothing may write
 	tls       &TlsConn             = unsafe { nil } // the TLS session while this connection is TLS
 	h2        &H2Conn              = unsafe { nil } // HTTP/2, once the connection speaks it (h2.v)
 	st        &http1.StreamHandler = unsafe { nil } // a streaming response (Ctx.stream), from its head until it ends (stream.v)
 	ws        &http1.WsHandler     = unsafe { nil } // WebSocket, once the connection is upgraded
-	file_fd   int                  = -1           // a file answer being streamed after wbuf: the open file
 	// one word together
-	send_slot  i16  // where in the batch of sends, below ring_entries
-	touched    bool // in the worker's list of connections to flush
-	ws_closing bool // our Close went out
-	ws_proto   i16  // the subprotocol's index, -1 for none
-	ws_frag    u8   // the opcode of the message in live.ws_msg, 0 when none is in progress
-	frame      http1.Frame
+	wait_serial u32  // the timer that answers the deferred response; a kick moves it on
+	touched     bool // in the worker's list of connections to flush
+	ws_closing  bool // our Close went out
+	ws_frag     u8   // the opcode of the message in live.ws_msg, 0 when none is in progress
 	// The rest only some requests touch.
+	send_slot i16 // where in the batch of sends, below ring_entries
+	ws_proto  i16 // the subprotocol's index, -1 for none
+	tls_keep  &TlsConn = unsafe { nil } // kept across connections so mbedtls' buffers are reused
+	h2_keep   &H2Conn  = unsafe { nil } // kept across connections, tables and buffers included
+	live      &Live    = unsafe { nil } // not nil while st or ws is set, and kept across connections
+	data      voidptr // the callbacks' own, for st or ws
+}
+
+// Io is what a connection needs only while it is being served: from the first byte of a
+// request until its response is out, a deferred response and a file included. The worker
+// lends it from a pool, its buffers in it (lend, settle).
+@[heap]
+pub struct Io {
+pub mut:
+	rbuf       []u8
+	wbuf       []u8
+	woff       int // bytes of wbuf already sent
+	file_fd    int = -1 // a file answer being streamed after wbuf: the open file
+	frame      http1.Frame
 	pending    Pending
-	tls_keep   &TlsConn = unsafe { nil } // kept across connections so mbedtls' buffers are reused
-	h2_keep    &H2Conn  = unsafe { nil } // kept across connections, tables and buffers included
-	live       &Live    = unsafe { nil } // not nil while st or ws is set, and kept across connections
-	data       voidptr // the callbacks' own, for st or ws
-	file_off   i64     // where file_fd is, and what is left of it
+	file_off   i64 // where file_fd is, and what is left of it
 	file_left  i64
 	linger_end i64
 }
+
+// idle_io is the Io of every connection that holds none, shared by all workers: its empty
+// buffers and absent file read as what a quiet connection has. Take one of its own with
+// lend or hold before writing.
+const idle_io = &Io{}
 
 // Live is what a connection needs only as a stream or a WebSocket. It is made when a Conn
 // first becomes one, so that a connection that never does (most of the open ones) costs
@@ -104,12 +120,11 @@ struct Pending {
 mut:
 	cb         http1.Resume = nil
 	arg        u64
-	token      u64 // App.wake; 0 when this wait is only a timer
-	driver_val u64 // what c.resumed() gives its callback
-	due        u64 // time.sys_mono_now() ns
+	token      u64          // App.wake; 0 when this wait is only a timer
+	driver_val u64          // what c.resumed() gives its callback
+	due        u64          // time.sys_mono_now() ns
+	method     http1.Method // before the one-byte fields: they share its word
 	driver_err driver.ResumedErr
-	method     http1.Method
-	serial     u32  // the timer that answers this wait; a kick moves it on
 	parking    bool // Ctx.park: a driver's resume or the timer answers it
 	close      bool
 	minor      u8
@@ -117,20 +132,19 @@ mut:
 
 pub fn new_conn() &Conn {
 	return &Conn{
-		rbuf: []u8{cap: read_buf_size}
-		wbuf: []u8{cap: write_buf_size}
+		io: &Io{
+			rbuf: []u8{cap: read_buf_size}
+			wbuf: []u8{cap: write_buf_size}
+		}
 	}
 }
 
 // reset prepares a reused Conn for a new connection on fd.
 pub fn (mut c Conn) reset(fd int) {
 	c.fd = fd
-	unsafe {
-		c.rbuf.len = 0
-		c.wbuf.len = 0
+	if !c.idle() {
+		c.io.clear()
 	}
-	c.woff = 0
-	c.frame.reset()
 	c.close_after = false
 	c.out_armed = false
 	c.reading = false
@@ -150,6 +164,22 @@ pub fn (mut c Conn) reset(fd int) {
 	c.lingering = false
 }
 
+// idle reports whether c holds no Io of its own.
+@[inline]
+fn (c &Conn) idle() bool {
+	return voidptr(c.io) == voidptr(idle_io)
+}
+
+// clear drops what is buffered and the framing state.
+fn (mut o Io) clear() {
+	unsafe {
+		o.rbuf.len = 0
+		o.wbuf.len = 0
+	}
+	o.woff = 0
+	o.frame.reset()
+}
+
 // Worker serves the requests of one event loop. It owns the Ctx, the Date cache
 // and the gzip state, so requests share nothing across threads.
 @[heap]
@@ -161,7 +191,9 @@ pub mut:
 	hub      &Hub = unsafe { nil } // where publish and send go; nil drops them (handle_raw)
 	requests u64
 	timers   Timers // deferred responses, earliest first
-	// read and write buffers no connection holds (lend, settle)
+	// what no connection holds (lend, settle): Ios, most with their buffers, and buffers
+	// taken from an Io that its connection still needs
+	ios   IoPool
 	rpool BufPool
 	wpool BufPool
 	ready []&Peer // the HTTP client's peers to connect or write on this turn (client.v)
@@ -214,13 +246,42 @@ pub fn new_worker(r &router.Router, opts Options, index int) &Worker {
 	return w
 }
 
-// A connection holds its buffers only while there is something in them. The event
-// loop lends a connection rbuf and wbuf from the worker's pools before it reads from
-// or writes to it, and takes back each one left empty once the event is handled. A
-// connection waiting on its client, a timer or a topic then costs its Conn alone, and
-// under keep-alive load the pools stay at a few buffers per worker. Requests are
-// parsed and answered within one event, so nothing points into a buffer across
-// events but what is still in it.
+// A connection holds an Io, and buffers in it, only while there is something in them. The
+// event loop lends a connection both from the worker's pools before it reads from or
+// writes to it, and takes them back once the event is handled, or only a buffer left empty
+// when the connection still needs the rest. A connection waiting on its client or a topic
+// then costs its Conn alone, one waiting on a timer or a driver an Io without buffers, and
+// under keep-alive load the pools stay at a few of each per worker. Requests are parsed
+// and answered within one event, so nothing points into a buffer across events but what
+// is still in it.
+
+// IoPool is a stack of free Ios, written through a pointer as BufPool is.
+struct IoPool {
+mut:
+	slots []&Io // the first n are free; slots only grows, on the cold path
+	n     int
+}
+
+@[inline]
+fn (mut p IoPool) take() &Io {
+	if p.n == 0 {
+		return &Io{} // cold: past the most connections ever served at once
+	}
+	p.n--
+	return unsafe { *(&&Io(p.slots.data) + p.n) }
+}
+
+@[inline]
+fn (mut p IoPool) put(o &Io) {
+	if p.n == p.slots.len {
+		p.slots << unsafe { o } // cold: grows to the most connections ever served at once
+	} else {
+		unsafe {
+			*(&&Io(p.slots.data) + p.n) = o
+		}
+	}
+	p.n++
+}
 
 // BufPool is a stack of free buffers. Lend and settle run on every event, and V's
 // array pop, push, element store and empty literal each go through runtime calls and
@@ -265,21 +326,29 @@ fn (mut p BufPool) put(b []u8) {
 	p.n++
 }
 
-// lend gives c a read and a write buffer, if it has none. Inlined, like settle and
-// give_back: all three run on every event.
+// hold gives c an Io of its own, if it has none.
+@[inline]
+fn (mut w Worker) hold(mut c Conn) {
+	if c.idle() {
+		c.io = w.ios.take()
+	}
+}
+
+// lend gives c an Io with a read and a write buffer, if it has none. Inlined, like settle
+// and give_back: all three run on every event.
 @[inline]
 pub fn (mut w Worker) lend(mut c Conn) {
-	if c.rbuf.cap == 0 {
-		c.rbuf = w.rpool.take(read_buf_size)
+	w.hold(mut c)
+	if c.io.rbuf.cap == 0 {
+		c.io.rbuf = w.rpool.take(read_buf_size)
 	}
-	if c.wbuf.cap == 0 {
+	if _unlikely_(c.big_out) {
 		// a connection whose responses outgrow write_buf_size (a large page, from a
 		// deferred callback too) would grow a fresh one every time
-		c.wbuf = if c.big_out && w.bpool.n > 0 {
-			w.bpool.take(0)
-		} else {
-			w.wpool.take(write_buf_size)
-		}
+		w.lend_big(mut c)
+	}
+	if c.io.wbuf.cap == 0 {
+		c.io.wbuf = w.wpool.take(write_buf_size)
 	}
 	if !isnil(c.tls) {
 		mut t := c.tls
@@ -287,21 +356,50 @@ pub fn (mut w Worker) lend(mut c Conn) {
 	}
 }
 
-// settle takes back c's buffers that are empty: rbuf with no request in part, wbuf
-// with nothing left in it, even while the socket is full (what waits then is in the
-// TLS session's records, or a file, which do not need wbuf; flush lends it again).
+// settle takes back c's Io once nothing is in it, or else its buffers that are empty: rbuf
+// with no request in part, wbuf with nothing left in it, even while the socket is full
+// (what waits then is in the TLS session's records, or a file, which do not need wbuf;
+// flush lends it again).
 @[inline]
 pub fn (mut w Worker) settle(mut c Conn) {
-	if c.rbuf.len == 0 && c.rbuf.cap > 0 {
-		w.give_back(mut c, true)
-	}
-	if c.wbuf.len == 0 && c.wbuf.cap > 0 {
-		w.give_back(mut c, false)
+	if c.io.rbuf.len == 0 && c.io.wbuf.len == 0 && !c.waiting && c.io.file_fd < 0 && !c.lingering {
+		if !c.idle() {
+			w.release(mut c)
+		}
+	} else {
+		if c.io.rbuf.len == 0 && c.io.rbuf.cap > 0 {
+			w.give_back(mut c, true)
+		}
+		if c.io.wbuf.len == 0 && c.io.wbuf.cap > 0 {
+			w.give_back(mut c, false)
+		}
 	}
 	if !isnil(c.tls) {
 		mut t := c.tls
 		w.tls_settle(mut t, false)
 	}
+	$if viltrum_debug ? {
+		if idle_io.rbuf.cap != 0 || idle_io.wbuf.cap != 0 || idle_io.woff != 0
+			|| idle_io.file_fd != -1 || idle_io.file_left != 0 || idle_io.linger_end != 0
+			|| idle_io.pending.token != 0 || idle_io.frame.head_end != 0 {
+			panic('viltrum: a connection without an Io was written to')
+		}
+	}
+}
+
+// release returns c's Io, which holds nothing any more, to the pool with its buffers. One
+// that grew is not left in it (give_back).
+@[inline]
+fn (mut w Worker) release(mut c Conn) {
+	if _unlikely_(c.io.rbuf.cap > read_buf_size) {
+		w.give_back(mut c, true)
+	}
+	if _unlikely_(c.io.wbuf.cap > write_buf_size) {
+		w.give_back(mut c, false)
+	}
+	c.io.woff = 0
+	w.ios.put(c.io)
+	c.io = idle_io
 }
 
 // give_back returns c's read (or write) buffer to the pool, emptied: a grown write
@@ -310,27 +408,27 @@ pub fn (mut w Worker) settle(mut c Conn) {
 @[inline]
 fn (mut w Worker) give_back(mut c Conn, read bool) {
 	if read {
-		if c.rbuf.cap <= shrink_rbuf_above {
+		if c.io.rbuf.cap <= shrink_rbuf_above {
 			unsafe {
-				c.rbuf.len = 0
+				c.io.rbuf.len = 0
 			}
-			w.rpool.put(c.rbuf)
+			w.rpool.put(c.io.rbuf)
 		}
-		c.rbuf = w.rpool.empty
+		c.io.rbuf = w.rpool.empty
 	} else {
 		unsafe {
-			c.wbuf.len = 0
+			c.io.wbuf.len = 0
 		}
-		if c.wbuf.cap <= write_buf_size {
-			w.wpool.put(c.wbuf)
-		} else if c.wbuf.cap <= shrink_wbuf_above {
+		if c.io.wbuf.cap <= write_buf_size {
+			w.wpool.put(c.io.wbuf)
+		} else if c.io.wbuf.cap <= shrink_wbuf_above {
 			c.big_out = true
 			if w.bpool.n < big_pool_max {
-				w.bpool.put(c.wbuf)
+				w.bpool.put(c.io.wbuf)
 			}
 		}
-		c.wbuf = w.wpool.empty
-		c.woff = 0
+		c.io.wbuf = w.wpool.empty
+		c.io.woff = 0
 	}
 }
 
@@ -338,11 +436,11 @@ fn (mut w Worker) give_back(mut c Conn, read bool) {
 // that would grow it (HTTP/2), so it is not grown again for every read.
 @[inline]
 fn (mut w Worker) lend_big(mut c Conn) {
-	if c.wbuf.len == 0 && c.wbuf.cap <= write_buf_size && w.bpool.n > 0 {
-		if c.wbuf.cap > 0 {
-			w.wpool.put(c.wbuf)
+	if c.io.wbuf.len == 0 && c.io.wbuf.cap <= write_buf_size && w.bpool.n > 0 {
+		if c.io.wbuf.cap > 0 {
+			w.wpool.put(c.io.wbuf)
 		}
-		c.wbuf = w.bpool.take(0)
+		c.io.wbuf = w.bpool.take(0)
 	}
 }
 
@@ -356,8 +454,8 @@ fn is_http10(buf []u8, off int) bool {
 	return i > off && i < buf.len && buf[i - 1] == `0`
 }
 
-// process serves every complete request buffered in c.rbuf, appending responses to
-// c.wbuf, and compacts what is left. It never touches the socket.
+// process serves every complete request buffered in c.io.rbuf, appending responses to
+// c.io.wbuf, and compacts what is left. It never touches the socket.
 pub fn (mut w Worker) process(mut c Conn) {
 	if !isnil(c.ws) {
 		w.ws_process(mut c)
@@ -369,7 +467,7 @@ pub fn (mut w Worker) process(mut c Conn) {
 	}
 	if c.h2_ok {
 		// the first bytes on a listener that also speaks HTTP/2 with prior knowledge
-		match h2_preface_state(c.rbuf) {
+		match h2_preface_state(c.io.rbuf) {
 			1 {
 				w.h2_open(mut c)
 				w.h2_process(mut c)
@@ -398,59 +496,59 @@ pub fn (mut w Worker) process(mut c Conn) {
 	}
 	mut off := 0
 	// requests behind a deferred response, a file being sent or a stream wait their turn
-	for !c.close_after && !c.waiting && c.file_fd < 0 && isnil(c.st) && off < c.rbuf.len
-		&& c.wbuf.len < w.opts.max_pending {
-		if c.frame.head_end == 0 {
+	for !c.close_after && !c.waiting && c.io.file_fd < 0 && isnil(c.st) && off < c.io.rbuf.len
+		&& c.io.wbuf.len < w.opts.max_pending {
+		if c.io.frame.head_end == 0 {
 			// empty lines before a request line are ignored (RFC 9112 2.2): some
 			// clients send a CRLF after a POST body
-			for off + 1 < c.rbuf.len && c.rbuf[off] == `\r` && c.rbuf[off + 1] == `\n` {
+			for off + 1 < c.io.rbuf.len && c.io.rbuf[off] == `\r` && c.io.rbuf[off + 1] == `\n` {
 				off += 2
 			}
-			if off == c.rbuf.len {
+			if off == c.io.rbuf.len {
 				break
 			}
 		}
-		msg := http1.view(c.rbuf, off, c.rbuf.len - off)
-		resumed := c.frame.head_end != 0
-		n := http1.frame_fast_n(msg, mut c.frame, mut w.ctx.head, w.opts.limits, mut w.refused)
+		msg := http1.view(c.io.rbuf, off, c.io.rbuf.len - off)
+		resumed := c.io.frame.head_end != 0
+		n := http1.frame_fast_n(msg, mut c.io.frame, mut w.ctx.head, w.opts.limits, mut w.refused)
 		if _unlikely_(n == -2) {
 			w.refuse(mut c, w.refused)
-			off = c.rbuf.len
+			off = c.io.rbuf.len
 			break
 		}
 		if n < 0 {
-			if c.frame.expect_continue && !c.frame.continue_sent && !is_http10(c.rbuf, off) {
-				http1.append_str(mut c.wbuf, 'HTTP/1.1 100 Continue\r\n\r\n')
-				c.frame.continue_sent = true
+			if c.io.frame.expect_continue && !c.io.frame.continue_sent && !is_http10(c.io.rbuf, off) {
+				http1.append_str(mut c.io.wbuf, 'HTTP/1.1 100 Continue\r\n\r\n')
+				c.io.frame.continue_sent = true
 			}
 			break
 		}
 		if _unlikely_(resumed) {
-			http1.parse_head(msg, c.frame.head_end, mut w.ctx.head) or {
+			http1.parse_head(msg, c.io.frame.head_end, mut w.ctx.head) or {
 				w.refuse(mut c, err)
-				off = c.rbuf.len
+				off = c.io.rbuf.len
 				break
 			}
 		}
 		w.serve(mut c, http1.view(msg, 0, n))
 		off += n
-		c.frame.reset()
+		c.io.frame.reset()
 		if !isnil(c.ws) {
 			break // what follows the upgrade is WebSocket frames
 		}
 	}
 	if _unlikely_(c.close_after) {
-		c.linger = c.linger || off < c.rbuf.len
-		off = c.rbuf.len
+		c.linger = c.linger || off < c.io.rbuf.len
+		off = c.io.rbuf.len
 	}
-	c.reading = off < c.rbuf.len && isnil(c.ws) && isnil(c.st)
+	c.reading = off < c.io.rbuf.len && isnil(c.ws) && isnil(c.st)
 	if off > 0 {
-		rest := c.rbuf.len - off
+		rest := c.io.rbuf.len - off
 		if rest > 0 {
-			unsafe { C.memmove(c.rbuf.data, &u8(c.rbuf.data) + off, rest) }
+			unsafe { C.memmove(c.io.rbuf.data, &u8(c.io.rbuf.data) + off, rest) }
 		}
 		unsafe {
-			c.rbuf.len = rest
+			c.io.rbuf.len = rest
 		}
 	}
 }
@@ -473,12 +571,12 @@ fn (mut w Worker) serve(mut c Conn, msg []u8) {
 		})
 		return
 	}
-	x.out = c.wbuf
+	x.out = c.io.wbuf
 	x.begin(msg)
-	if _unlikely_(c.frame.chunked) {
-		x.set_chunked_body(c.frame.head_end)
+	if _unlikely_(c.io.frame.chunked) {
+		x.set_chunked_body(c.io.frame.head_end)
 	} else {
-		x.set_body(http1.view(msg, c.frame.head_end, c.frame.content_length))
+		x.set_body(http1.view(msg, c.io.frame.head_end, c.io.frame.content_length))
 	}
 	idx := w.run_chain(mut x)
 	w.finish(mut c, idx)
@@ -529,21 +627,21 @@ fn (mut w Worker) run_chain(mut x http1.Ctx) int {
 // resume writes the response deferred on c; the caller then serves what was
 // pipelined behind it (process).
 pub fn (mut w Worker) resume(mut c Conn) {
-	token := c.pending.token
-	c.pending.token = 0
+	token := c.io.pending.token
+	c.io.pending.token = 0
 	if token != 0 && !isnil(w.hub) {
 		w.hub.clear(token)
 	}
 	c.waiting = false
 	mut x := &w.ctx
-	x.out = c.wbuf
-	x.begin_resumed(c.pending.method, int(c.pending.minor), !c.pending.close)
+	x.out = c.io.wbuf
+	x.begin_resumed(c.io.pending.method, int(c.io.pending.minor), !c.io.pending.close)
 	x.park_resumed = driver.Resumed{
-		err: c.pending.driver_err
-		val: c.pending.driver_val
+		err: c.io.pending.driver_err
+		val: c.io.pending.driver_val
 	}
 	w.park_names(mut c) // cb may park again
-	c.pending.cb(mut x, c.pending.arg)
+	c.io.pending.cb(mut x, c.io.pending.arg)
 	w.reply_done()
 	w.finish(mut c, 0)
 }
@@ -562,17 +660,17 @@ fn (mut w Worker) park_names(mut c Conn) {
 	w.ctx.gen = c.gen
 	w.ctx.stream_id = 0
 	w.ctx.proto = 0
-	w.ctx.park_serial = next_serial(c.pending.serial)
+	w.ctx.park_serial = next_serial(c.wait_serial)
 }
 
 // process_waiting is process that sleeps out deferred responses in place. For
 // handle_raw and tests only: the event loop never blocks a worker like this.
 pub fn (mut w Worker) process_waiting(mut c Conn) {
 	for {
-		before := c.rbuf.len
+		before := c.io.rbuf.len
 		w.process(mut c)
-		for c.waiting || c.file_fd >= 0 || !isnil(c.st) {
-			if c.file_fd >= 0 {
+		for c.waiting || c.io.file_fd >= 0 || !isnil(c.st) {
+			if c.io.file_fd >= 0 {
 				w.inline_file(mut c)
 			} else if !isnil(c.st) {
 				w.st_run_inline(mut c)
@@ -580,17 +678,17 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
 				// a sleep can end early (Windows rounds it down to whole milliseconds)
 				for {
 					now := time.sys_mono_now()
-					if now >= c.pending.due {
+					if now >= c.io.pending.due {
 						break
 					}
-					time.sleep(time.Duration(i64(c.pending.due - now)))
+					time.sleep(time.Duration(i64(c.io.pending.due - now)))
 				}
 				w.resume(mut c)
 			}
 			w.process(mut c)
 		}
 		// after an upgrade the rest of the input is WebSocket frames
-		if c.close_after || c.rbuf.len == 0 || c.rbuf.len == before {
+		if c.close_after || c.io.rbuf.len == 0 || c.io.rbuf.len == before {
 			break
 		}
 	}
@@ -603,14 +701,14 @@ pub fn (mut w Worker) process_waiting(mut c Conn) {
 // inline_file appends what is left of a streamed file to wbuf, for process_waiting:
 // handle_raw and tests have no socket to stream it to.
 fn (mut w Worker) inline_file(mut c Conn) {
-	n := c.file_left
-	if c.wbuf.cap - c.wbuf.len < n {
-		c.wbuf.grow_cap(int(n)) // cold: tests only
+	n := c.io.file_left
+	if c.io.wbuf.cap - c.io.wbuf.len < n {
+		c.io.wbuf.grow_cap(int(n)) // cold: tests only
 	}
-	got := http1.read_at(c.file_fd, unsafe { &u8(c.wbuf.data) + c.wbuf.len }, n, c.file_off)
+	got := http1.read_at(c.io.file_fd, unsafe { &u8(c.io.wbuf.data) + c.io.wbuf.len }, n, c.io.file_off)
 	if got > 0 {
 		unsafe {
-			c.wbuf.len += int(got)
+			c.io.wbuf.len += int(got)
 		}
 	}
 	c.end_file()
@@ -621,11 +719,11 @@ fn (mut w Worker) inline_file(mut c Conn) {
 
 // end_file closes the file being streamed, if any.
 pub fn (mut c Conn) end_file() {
-	if c.file_fd >= 0 {
-		http1.close_file(c.file_fd)
-		c.file_fd = -1
+	if c.io.file_fd >= 0 {
+		http1.close_file(c.io.file_fd)
+		c.io.file_fd = -1
+		c.io.file_left = 0
 	}
-	c.file_left = 0
 }
 
 // finish takes the Ctx's response, or its deferral, back into c. idx is the route
@@ -635,31 +733,31 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 	if x.deferred {
 		// the connection stays open until the deferred response is out
 		c.waiting = true
-		c.pending.cb = x.defer_cb
-		c.pending.arg = x.defer_arg
+		c.io.pending.cb = x.defer_cb
+		c.io.pending.arg = x.defer_arg
 		// a park's timer answers it with .timeout unless its driver answers first
-		c.pending.parking = x.parking
-		c.pending.driver_val = 0
-		c.pending.driver_err = if x.parking { driver.ResumedErr.timeout } else { .none }
-		c.pending.method = x.head.method
-		c.pending.minor = u8(x.head.minor)
-		c.pending.close = x.close_after
+		c.io.pending.parking = x.parking
+		c.io.pending.driver_val = 0
+		c.io.pending.driver_err = if x.parking { driver.ResumedErr.timeout } else { .none }
+		c.io.pending.method = x.head.method
+		c.io.pending.minor = u8(x.head.minor)
+		c.io.pending.close = x.close_after
 		// park_names gave a park's ticket this same serial
-		c.pending.serial = next_serial(c.pending.serial)
-		c.pending.token = x.defer_token
+		c.wait_serial = next_serial(c.wait_serial)
+		c.io.pending.token = x.defer_token
 		if x.parking && x.defer_ms < 0 {
-			c.pending.due = 0 // no timer: only the driver answers it, and no clock is read
-			c.wbuf = x.out
+			c.io.pending.due = 0 // no timer: only the driver answers it, and no clock is read
+			c.io.wbuf = x.out
 			return
 		}
-		c.pending.due = time.sys_mono_now() +
+		c.io.pending.due = time.sys_mono_now() +
 			u64(if x.defer_ms > 0 { x.defer_ms } else { 0 }) * 1_000_000
 		if x.defer_token != 0 && !isnil(w.hub) {
-			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.pending.serial) {
-				c.pending.due = time.sys_mono_now() // wake already arrived
+			if w.hub.note(x.defer_token, w.ctx.worker, c.fd, c.gen, c.wait_serial) {
+				c.io.pending.due = time.sys_mono_now() // wake already arrived
 			}
 		}
-		c.wbuf = x.out
+		c.io.wbuf = x.out
 		if x.fetching {
 			// the reply, or the peer's timeout, answers it (Loop.answer); no timer
 			w.fetch_start(Waiter{
@@ -668,17 +766,17 @@ fn (mut w Worker) finish(mut c Conn, idx int) {
 			})
 			return
 		}
-		w.timers.push_serial(c.pending.due, c.fd, c.gen, 0, c.pending.serial)
+		w.timers.push_serial(c.io.pending.due, c.fd, c.gen, 0, c.wait_serial)
 		return
 	}
 	w.answer_default(idx)
-	c.wbuf = x.out
+	c.io.wbuf = x.out
 	c.close_after = x.close_after
 	if x.file_fd >= 0 {
 		// the head is in wbuf; the engine sends the file after it
-		c.file_fd = x.file_fd
-		c.file_off = x.file_off
-		c.file_left = x.file_left
+		c.io.file_fd = x.file_fd
+		c.io.file_off = x.file_off
+		c.io.file_left = x.file_left
 		x.file_fd = -1
 	}
 	if !isnil(x.ws) && x.status == 101 && !c.close_after {
@@ -714,10 +812,10 @@ fn (mut w Worker) refuse(mut c Conn, err IError) {
 	x.head.method = .get
 	x.head.minor = 1
 	x.head.keep_alive = false
-	x.out = c.wbuf
-	x.begin(http1.view(c.rbuf, 0, 0))
+	x.out = c.io.wbuf
+	x.begin(http1.view(c.io.rbuf, 0, 0))
 	x.text(status, err.msg())
-	c.wbuf = x.out
+	c.io.wbuf = x.out
 	c.close_after = true
 	c.linger = true // the rest of the request may still be on its way
 }

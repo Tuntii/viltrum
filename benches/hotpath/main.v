@@ -40,10 +40,10 @@ fn main() {
 			t0 := time.sys_mono_now()
 			for _ in 0 .. 62500 {
 				unsafe {
-					c.rbuf.len = 0
-					c.wbuf.len = 0
+					c.io.rbuf.len = 0
+					c.io.wbuf.len = 0
 				}
-				c.rbuf << req
+				c.io.rbuf << req
 				w.process(mut c)
 			}
 			dt := time.sys_mono_now() - t0

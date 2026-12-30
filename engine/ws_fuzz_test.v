@@ -33,11 +33,11 @@ fn fuzz_worker() &Worker {
 }
 
 fn fuzz_feed(mut w Worker, mut c Conn, b []u8) {
-	unsafe { c.rbuf.push_many(b.data, b.len) }
+	unsafe { c.io.rbuf.push_many(b.data, b.len) }
 	for {
-		before := c.rbuf.len
+		before := c.io.rbuf.len
 		w.process(mut c)
-		if c.close_after || c.rbuf.len == 0 || c.rbuf.len == before {
+		if c.close_after || c.io.rbuf.len == 0 || c.io.rbuf.len == before {
 			break
 		}
 	}
@@ -48,9 +48,9 @@ fn upgrade(mut w Worker, mut c Conn, path string) {
 	c.reset(3)
 	fuzz_feed(mut w, mut c,
 		'GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'.bytes())
-	assert !isnil(c.ws) && c.wbuf.bytestr().starts_with('HTTP/1.1 101 ')
+	assert !isnil(c.ws) && c.io.wbuf.bytestr().starts_with('HTTP/1.1 101 ')
 	unsafe {
-		c.wbuf.len = 0
+		c.io.wbuf.len = 0
 	}
 }
 
@@ -219,7 +219,7 @@ fn test_fuzz_ws_frames() {
 			fuzz_feed(mut w, mut c, b[at..at + step])
 			at += step
 		}
-		frames := server_frames(c.wbuf)
+		frames := server_frames(c.io.wbuf)
 		if c.close_after {
 			closes := frames.filter(it.op == http1.ws_close)
 			assert closes.len == 1 && frames.last().op == http1.ws_close, b.hex()
@@ -233,8 +233,8 @@ fn test_fuzz_ws_frames() {
 			for f in frames {
 				assert f.op in [http1.ws_text, http1.ws_binary, http1.ws_pong], b.hex()
 			}
-			size := frame_size(c.rbuf)
-			assert size == 0 || size > u64(c.rbuf.len), b.hex()
+			size := frame_size(c.io.rbuf)
+			assert size == 0 || size > u64(c.io.rbuf.len), b.hex()
 		}
 		w.ws_end(mut c)
 	}

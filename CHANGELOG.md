@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.20.6](https://github.com/Tuntii/viltrum/compare/v2.20.5...v2.20.6) (2026-12-30)
+
+### Performance Improvements
+
+* **engine:** an open connection that waits costs 128 bytes, not 384 ([9c2c03d](https://github.com/Tuntii/viltrum/commit/9c2c03dc0af56f2404a1b8e53c0c5757e56441ee))
+* **engine:** fewer cold cache lines for a request that wakes a worker ([73d8fe3](https://github.com/Tuntii/viltrum/commit/73d8fe302889ce4c51d44712c73c79e39ae6b324))
+
 ## [2.20.5](https://github.com/Tuntii/viltrum/compare/v2.20.4...v2.20.5) (2026-12-29)
 
 ### Bug Fixes

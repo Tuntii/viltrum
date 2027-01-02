@@ -5,6 +5,7 @@ import net.mbedtls
 import os
 import time
 import viltrum.http1
+import viltrum.http2
 import viltrum.router
 
 const tls_testdata = os.join_path(os.dir(@FILE), 'testdata', 'tls')
@@ -19,6 +20,12 @@ fn h_path(mut c http1.Ctx) {
 
 fn h_echo(mut c http1.Ctx) {
 	c.bytes(200, 'application/octet-stream', c.body())
+}
+
+const mid_body = '0123456789'.repeat(1000)
+
+fn h_mid(mut c http1.Ctx) {
+	c.text(200, mid_body)
 }
 
 fn h_big(mut c http1.Ctx) {
@@ -76,6 +83,7 @@ fn make_router() &router.Router {
 	r.add(.get, '/p/*rest', [http1.Handler(h_path)]) or { panic(err) }
 	r.add(.get, '/ws', [http1.Handler(h_ws)]) or { panic(err) }
 	r.add(.post, '/echo', [http1.Handler(h_echo)]) or { panic(err) }
+	r.add(.get, '/mid', [http1.Handler(h_mid)]) or { panic(err) }
 	r.add(.get, '/big', [http1.Handler(h_big)]) or { panic(err) }
 	return r
 }
@@ -627,6 +635,91 @@ fn test_alpn_h2() {
 	}
 	plain := sh('curl -sk --http2 -w " %{http_version}" https://${addrs[0]}/p/x')
 	assert plain.output == '/p/x 1.1', plain.output
+}
+
+// h2_get asks for paths on one HTTP/2 connection to addr, in one write, with windows
+// that hold nothing back. It returns what each stream's DATA frames carried and how many
+// TLS records came shorter than a full one.
+fn h2_get(addr string, paths []string) ([][]u8, int) {
+	mut s := mbedtls.new_ssl_conn(mbedtls.SSLConnectConfig{
+		validate:       false
+		alpn_protocols: ['h2']
+	}) or { panic(err) }
+	s.dial('127.0.0.1', addr.all_after_last(':').int()) or { panic(err) }
+	mut req := http2.preface.bytes()
+	req << [u8(0), 0, 6, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0x80, 0, 0] // INITIAL_WINDOW_SIZE 8 MiB
+	req << [u8(0), 0, 4, 8, 0, 0, 0, 0, 0, 0, 0x80, 0, 0] // and as much for the connection
+	for i, p in paths {
+		req << [u8(0), 0, u8(p.len + 7), 1, 5, 0, 0, 0, u8(2 * i + 1)] // HEADERS, whole, ends the stream
+		req << [u8(0x82), 0x87, 0x04, u8(p.len)] // GET, https, :path
+		req << p.bytes()
+		req << [u8(0x01), 1, `h`] // :authority
+	}
+	s.write(req) or { panic(err) }
+	mut bodies := [][]u8{len: paths.len}
+	mut buf := []u8{}
+	mut tmp := []u8{len: 64 * 1024}
+	mut short := 0
+	for left := paths.len; left > 0; {
+		n := s.read(mut tmp) or { panic(err) } // at most one record
+		assert n > 0
+		if n < tls_record_max {
+			short++
+		}
+		buf << tmp[..n]
+		mut off := 0
+		for buf.len - off >= 9 {
+			size := int(buf[off]) << 16 | int(buf[off + 1]) << 8 | int(buf[off + 2])
+			if buf.len - off < 9 + size {
+				break
+			}
+			typ, flags := buf[off + 3], buf[off + 4]
+			id := int(buf[off + 7]) << 8 | int(buf[off + 8])
+			assert typ != 3 && typ != 7, 'RST_STREAM or GOAWAY'
+			if typ == 0 {
+				bodies[id / 2] << buf[off + 9..off + 9 + size]
+			}
+			if typ < 2 && flags & 1 != 0 {
+				left--
+			}
+			off += 9 + size
+		}
+		buf = buf[off..].clone()
+	}
+	s.shutdown() or {}
+	return bodies, short
+}
+
+// Over kTLS the batches of one read, and those of a large file, go out in whole records:
+// one short record at the end, not one a batch.
+fn test_h2_sends_whole_records() {
+	os.write_file(file_path, file_body) or { panic(err) }
+	defer {
+		os.rm(file_path) or {}
+	}
+	a := free_addr()
+	mut stop := serve_test([
+		Listener{
+			addr:  a
+			tls:   tls_opts(tls_testdata, 'a')
+			http2: true
+		},
+	], Options{})
+	defer {
+		stop.request()
+	}
+	bodies, short := h2_get(a, []string{len: 40, init: '/mid'})
+	for b in bodies {
+		assert b.bytestr() == mid_body
+	}
+	if ktls_host() {
+		assert short < 6, '${short} short records' // of 10 batches
+	}
+	file, cut := h2_get(a, ['/file'])
+	assert file[0].bytestr() == file_body
+	if ktls_host() {
+		assert cut < 40, '${cut} short records' // of 96 batches; a full socket cuts some short
+	}
 }
 
 // A streamed body over TLS: generated as the socket takes it, whole and in order,

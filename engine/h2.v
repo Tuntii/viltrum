@@ -845,6 +845,7 @@ fn (mut w Worker) h2_block(mut c Conn, id u32) {
 // malformed (RFC 9113 8.2 and 8.3): pseudo-fields missing, repeated, unknown or after a
 // regular one; a name with uppercase or a non-token byte; a value with NUL, CR or LF,
 // or space at either end; a connection-specific field.
+@[direct_array_access]
 fn (mut w Worker) h2_head() i64 {
 	buf := w.h2dec
 	mut method := -1
@@ -1001,13 +1002,7 @@ fn h2_value_ok(buf []u8, off int, n int) bool {
 			return false
 		}
 	}
-	for k in off .. off + n {
-		b := buf[k]
-		if b == 0 || b == `\r` || b == `\n` {
-			return false
-		}
-	}
-	return true
+	return http1.valid_value(http1.str_view(buf, off, n))
 }
 
 // h2_serve runs the request whose HTTP/1.1 head is in w.h2req, with body, and sends
@@ -1215,6 +1210,7 @@ fn (mut w Worker) h2_error(mut c Conn, id u32, status int, reason string, send_w
 // back waits on the stream. With open set the head alone goes, a stream's: its body
 // follows. A body in the file cache (Ctx.file_mem) comes from mem: a large one in pieces,
 // like a file. False when the stream was reset instead.
+@[direct_array_access]
 fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file_left i64, send_win i64, open bool, mem &u8) bool {
 	mut h := c.h2
 	out := w.h2out
@@ -1266,15 +1262,15 @@ fn (mut w Worker) h2_respond(mut c Conn, id u32, file_fd int, file_off i64, file
 	if !h.enc.cached(text, hend - 9, mut w.h2blk) {
 		h.enc.field(mut w.h2blk, ':status', http1.str_view(out, 9, 3), .incremental)
 		p += 2
-		for p + 1 < out.len && !(out[p] == `\r` && out[p + 1] == `\n`) {
+		for p < hend + 2 {
 			ns := p
-			for out[p] != `:` {
+			for p < hend && out[p] != `:` {
 				p++
 			}
 			name := http1.str_view(out, ns, p - ns)
 			p += 2 // ": "
 			vs := p
-			for out[p] != `\r` {
+			for p < hend && out[p] != `\r` {
 				p++
 			}
 			value := http1.str_view(out, vs, p - vs)
@@ -1429,6 +1425,7 @@ fn h2_hop_by_hop(name string) bool {
 }
 
 // eq_lower is whether s equals the lowercase t, ignoring ASCII case in s.
+@[direct_array_access]
 fn eq_lower(s string, t string) bool {
 	if s.len != t.len {
 		return false

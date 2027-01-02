@@ -39,7 +39,7 @@ Over TLS it is the same route: serve it from `app.listen_tls` or a TLS `Listener
 | `on_close fn (mut s Ws, code int)` | once, however the connection ends |
 | `s.send_text(t)`, `s.send_binary(b)` | one unfragmented message |
 | `s.ping(payload)` | a Ping (the client's Pong is absorbed) |
-| `s.close(code, reason)` | start the closing handshake |
+| `s.close(code, reason)` | start the closing handshake; `reason` is cut to 123 bytes, between characters |
 | `s.data` | `voidptr` for the connection's own state, set in `on_open` |
 | `s.subscribe(topic)`, `s.unsubscribe(topic)` | join or leave a topic; a closing connection leaves its topics |
 | `s.publish(topic, t)`, `s.publish_binary` | to every subscriber of topic, on every worker, except this connection |
@@ -87,7 +87,7 @@ and `check_origin`.
 | `Sec-WebSocket-Version` other than 13 | 426, `Sec-WebSocket-Version: 13` |
 | HTTP/1.0, `Connection` without `upgrade` or with `close`, a body, a malformed `Sec-WebSocket-Key` | 400 |
 | `Origin` rejected by `check_origin` | 403 |
-| otherwise | 101 with `Sec-WebSocket-Accept`, and `Sec-WebSocket-Protocol` when one of `protocols` was offered |
+| otherwise | 101 with `Sec-WebSocket-Accept`, and `Sec-WebSocket-Protocol` when one of `protocols` was offered (names are case-sensitive) |
 
 Browsers send `Origin`; set `check_origin` on browser-facing endpoints so other sites cannot open sockets
 with your users' cookies. It is off by default for non-browser clients.

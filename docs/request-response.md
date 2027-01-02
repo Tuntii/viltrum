@@ -72,8 +72,8 @@ to close the connection after the response. One response per request; a second c
 `-d viltrum_debug` builds).
 
 `c.json` writes what `x.json2.encode` writes: strings, bools, numbers, arrays, maps, structs (embedded ones
-flattened), enums by name, options, pointers, sum types (a struct variant with `"_type"`), interfaces as `null`
-and `time.Time` as RFC 3339. None and nil fields are left out; `@[json: 'name']`, `@[json: '-']`, `@[skip]`,
+flattened), enums by name (a value without one, such as two bits of a `@[flag]` enum, by number), options,
+pointers, sum types (a struct variant with `"_type"`), interfaces as `null` and `time.Time` as RFC 3339. None and nil fields are left out; `@[json: 'name']`, `@[json: '-']`, `@[skip]`,
 `@[omitempty]` and `@[json_null]` work as in `x.json2`. A string field marked `@[raw]` holds JSON text, as vlib
 `json` decodes into one, and is written as it is (`null` when empty): a `jsonb` column from `c.db_query` goes
 out without being decoded.

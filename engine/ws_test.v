@@ -383,6 +383,23 @@ fn test_open_close_params_and_subprotocol() {
 	assert seen.closed == [1001, 1006]
 }
 
+fn test_subprotocol_is_case_sensitive() {
+	mut w := new_ws_worker(Options{ send_date: false })
+	for offer, want in {
+		'V2.CHAT':          ''
+		'V2.Chat, v2.chat': 'v2.chat'
+	} {
+		mut c := new_conn()
+		req := upgrade_req('/room/red', 'sEC-WebSocket-Protocol: ${offer}\r\n')
+		feed(mut w, mut c, req.replace('Upgrade: websocket', 'Upgrade: WebSocket').bytes())
+		answer := c.io.wbuf.bytestr()
+		assert answer.starts_with('HTTP/1.1 101')
+		assert w.ws.protocol() == want
+		assert answer.contains('Sec-WebSocket-Protocol: ${want}\r\n') == (want != '')
+		w.ws_end(mut c)
+	}
+}
+
 fn test_bad_upgrades_are_refused() {
 	mut w := new_ws_worker(Options{ send_date: false })
 	mut c := new_conn()

@@ -45,7 +45,7 @@ fn build_static_at() [128]u8 {
 		if static_names[i] == static_names[i - 1] {
 			continue
 		}
-		mut k := int(fnv(static_names[i], false) & 127)
+		mut k := int(text_hash(static_names[i], true) & 127)
 		for at[k] != 0 {
 			k = (k + 1) & 127
 		}
@@ -54,18 +54,27 @@ fn build_static_at() [128]u8 {
 	return at
 }
 
-// fnv is the FNV-1a hash of s, ASCII-lowercased when fold is set.
+// text_hash is a hash of s, ignoring ASCII case when fold is set (it then takes a few other
+// bytes for the same too: whoever finds a hash equal compares the texts).
 @[direct_array_access]
-fn fnv(s string, fold bool) u32 {
-	mut h := u32(2166136261)
-	for k in 0 .. s.len {
-		mut b := s[k]
-		if fold && b >= `A` && b <= `Z` {
-			b += 32
-		}
-		h = (h ^ b) * 16777619
+fn text_hash(s string, fold bool) u32 {
+	blur := if fold { u64(0x2020202020202020) } else { u64(0) }
+	mut h := u64(s.len)
+	mut k := 0
+	for k + 8 <= s.len {
+		mut w := u64(0)
+		unsafe { C.memcpy(&w, s.str + k, 8) }
+		h = (h ^ (w | blur)) * 0x9e3779b97f4a7c15
+		h ^= h >> 32
+		k += 8
 	}
-	return h
+	mut w := u64(0)
+	for k < s.len {
+		w = w << 8 | s[k]
+		k++
+	}
+	h = (h ^ (w | blur)) * 0x9e3779b97f4a7c15
+	return u32(h >> 32)
 }
 
 // HField is one decoded field: where its name and value are in the decoder's output.
@@ -495,7 +504,7 @@ mut:
 	memo_gen   u32
 	memo_clean bool // the block being encoded started without a size update
 	memo_gen0  u32  // the table's gen when it started
-	// the hashes (fnv) of each dynamic entry's name and value, by ring slot: entries are
+	// the hashes (text_hash) of each dynamic entry's name and value, by ring slot: entries are
 	// compared byte by byte only when both match
 	nhash [max_entries]u32
 	vhash [max_entries]u32
@@ -587,7 +596,7 @@ pub fn (mut e Encoder) begin(mut out []u8) {
 @[direct_array_access]
 pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index) {
 	// a whole match in either table is one index
-	nh := fnv(name, true)
+	nh := text_hash(name, true)
 	mut name_idx := 0
 	for k := int(nh & 127); static_at[k] != 0; k = (k + 1) & 127 {
 		first := int(static_at[k])
@@ -605,7 +614,7 @@ pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index)
 	}
 	// a field sent without indexing is one whose values do not repeat (an etag): the
 	// table is not searched for it, which costs at most a shorter encoding
-	vh := if idx == .incremental { fnv(value, false) } else { u32(0) }
+	vh := if idx == .incremental { text_hash(value, false) } else { u32(0) }
 	searched := if idx == .incremental { e.t.count } else { 0 }
 	mut s := e.t.slot(1)
 	for i in 1 .. searched + 1 {

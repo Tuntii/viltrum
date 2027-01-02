@@ -130,6 +130,7 @@ fn (mut t Table) set_max(n int) {
 // add inserts name (ASCII-lowercased when fold is set) and value as the newest entry,
 // evicting the oldest ones to make room. An entry larger than the limit empties the
 // table and is not added (RFC 7541 4.4).
+@[direct_array_access]
 fn (mut t Table) add(name &u8, nlen int, value &u8, vlen int, fold bool) {
 	t.gen++
 	need := nlen + vlen + entry_overhead
@@ -160,7 +161,7 @@ fn (mut t Table) add(name &u8, nlen int, value &u8, vlen int, fold bool) {
 }
 
 // value_off is where the value of the entry in ring slot s starts.
-@[inline]
+@[direct_array_access; inline]
 fn (t &Table) value_off(s int) int {
 	return (int(t.off[s]) + int(t.nlen[s])) % default_table_size
 }
@@ -178,6 +179,7 @@ fn (t &Table) copy_out(off int, n int, mut out []u8) {
 
 // ring_eq is whether n bytes of the ring from off equal s, ignoring ASCII case in s
 // when fold is set (entry names are lowercase).
+@[direct_array_access]
 fn (t &Table) ring_eq(off int, n int, s string, fold bool) bool {
 	if n != s.len {
 		return false
@@ -582,6 +584,7 @@ pub fn (mut e Encoder) begin(mut out []u8) {
 }
 
 // field appends one field. name may be in any case; HTTP/2 sends it lowercase.
+@[direct_array_access]
 pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index) {
 	// a whole match in either table is one index
 	nh := fnv(name, true)
@@ -641,6 +644,7 @@ pub fn (mut e Encoder) field(mut out []u8, name string, value string, idx Index)
 }
 
 // eq_lower is whether s equals the lowercase name t, ignoring ASCII case in s.
+@[direct_array_access]
 fn eq_lower(s string, t string) bool {
 	if s.len != t.len {
 		return false

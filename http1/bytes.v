@@ -126,7 +126,7 @@ fn make_hostchars() [256]bool {
 }
 
 // is_tchar reports whether c may appear in an RFC 9110 token.
-@[inline]
+@[direct_array_access; inline]
 pub fn is_tchar(c u8) bool {
 	return tchars[c]
 }

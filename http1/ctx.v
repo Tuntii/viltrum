@@ -707,7 +707,7 @@ fn valid_name(name string) bool {
 // valid_value refuses CR, LF and NUL, 8 bytes at a time: a mark in a word means one
 // of them is there.
 @[direct_array_access]
-fn valid_value(v string) bool {
+pub fn valid_value(v string) bool {
 	mut k := 0
 	for k + 8 <= v.len {
 		w := unsafe { load8(v.str + k) }

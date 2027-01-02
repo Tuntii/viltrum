@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.20.9](https://github.com/Tuntii/viltrum/compare/v2.20.8...v2.20.9) (2027-01-02)
+
+### Performance Improvements
+
+* **http2:** hash header texts eight bytes at a time ([39564d3](https://github.com/Tuntii/viltrum/commit/39564d36dc68921ba73c3941638a8858ad7a92a2))
+* **http2:** header loops stop at the head's end instead of checking every index ([2e5bbc4](https://github.com/Tuntii/viltrum/commit/2e5bbc44b45bf00acf80972b7efc70a6b3bd8800))
+* **http2:** no index checks where the ring keeps the index in range ([ed5aae8](https://github.com/Tuntii/viltrum/commit/ed5aae8d6030f229aa23d42c5b5e300740e0d0c2))
+
 ## [2.20.8](https://github.com/Tuntii/viltrum/compare/v2.20.7...v2.20.8) (2027-01-02)
 
 ### Bug Fixes

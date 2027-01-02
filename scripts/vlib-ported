@@ -1,0 +1,1 @@
+d79ff9266 jsonenc: an enum value without a member as its number (the writer here returns a pointer)

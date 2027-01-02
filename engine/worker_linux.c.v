@@ -1062,7 +1062,9 @@ fn (mut l Loop) drain(mut c Conn) {
 	for {
 		before := c.io.rbuf.len
 		l.w.process(mut c)
-		l.flush(mut c)
+		// process stopped at a full batch with requests left: the next pass adds to it
+		more := c.io.rbuf.len > 0 && c.io.rbuf.len != before && c.io.wbuf.len >= h2_pump_max
+		l.flush_batch(mut c, more)
 		if c.fd < 0 || c.out_armed || c.lingering || c.io.rbuf.len == before {
 			return
 		}
@@ -1070,6 +1072,14 @@ fn (mut l Loop) drain(mut c Conn) {
 }
 
 fn (mut l Loop) flush(mut c Conn) {
+	l.flush_batch(mut c, false)
+}
+
+// flush_batch is flush; more says that drain calls it again with more output at once.
+// HTTP/2 over kTLS then sends whole records only, and what is left of the last one goes
+// with that output: the kernel sends each record through TCP on its own, however short
+// it is. tls13 sends several at once, and mbedtls' records hold a byte less.
+fn (mut l Loop) flush_batch(mut c Conn, more bool) {
 	// send_batch finishes it, with what was added to wbuf meanwhile
 	if c.sending {
 		return
@@ -1081,13 +1091,19 @@ fn (mut l Loop) flush(mut c Conn) {
 	mut drained := 0 // what on_drain wrote in this flush
 	mut ended := false // and whether it ended its stream
 	mut moved := false // whether the socket took anything: write progress
+	mut whole := !isnil(c.h2) && !isnil(c.tls) && c.tls.ktls && !c.close_after && !c.out_armed
 	if c.io.woff < c.io.wbuf.len && !isnil(l.ring) && !l.direct && c.plain_io() && !c.out_armed
 		&& l.queue_send(mut c) {
 		return
 	}
 	for {
-		for c.io.woff < c.io.wbuf.len {
-			n := l.write(mut c, unsafe { &u8(c.io.wbuf.data) + c.io.woff }, c.io.wbuf.len - c.io.woff)
+		mut tail := 0
+		if whole && (more || (c.h2.sending > 0 && c.h2.send_win > 0)) {
+			tail = (c.io.wbuf.len - c.io.woff) % tls_record_max
+		}
+		end := c.io.wbuf.len - tail
+		for c.io.woff < end {
+			n := l.write(mut c, unsafe { &u8(c.io.wbuf.data) + c.io.woff }, end - c.io.woff)
 			if _unlikely_(n < 0) {
 				if n == -1 {
 					l.arm_out(mut c, moved)
@@ -1100,7 +1116,10 @@ fn (mut l Loop) flush(mut c Conn) {
 			moved = moved || n > 0
 		}
 		unsafe {
-			c.io.wbuf.len = 0
+			if tail > 0 && end > 0 {
+				C.memmove(c.io.wbuf.data, &u8(c.io.wbuf.data) + end, tail)
+			}
+			c.io.wbuf.len = tail
 		}
 		c.io.woff = 0
 		// TLS 1.3 takes what it seals: records the socket has not taken wait in the
@@ -1127,6 +1146,13 @@ fn (mut l Loop) flush(mut c Conn) {
 		// then its streams with nothing left to send write more, if they generate
 		if !isnil(c.h2) {
 			if l.w.h2_pump(mut c) {
+				continue
+			}
+			if tail > 0 {
+				if more {
+					return
+				}
+				whole = false // the windows let nothing more out: the rest goes as it is
 				continue
 			}
 			if c.h2.streaming == 0 {

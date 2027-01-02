@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.10](https://github.com/Tuntii/viltrum/compare/v2.20.9...v2.20.10) (2027-01-02)
+
+### Performance Improvements
+
+* **http2:** over kTLS a batch goes out in whole records ([7d2bb9c](https://github.com/Tuntii/viltrum/commit/7d2bb9c302d1fc72f98fea899a81863a740197f4))
+
 ## [2.20.9](https://github.com/Tuntii/viltrum/compare/v2.20.8...v2.20.9) (2027-01-02)
 
 ### Performance Improvements

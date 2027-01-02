@@ -131,3 +131,16 @@ fn test_frame_header_lengths() {
 	ws_close_frame(mut out, 0, 'ignored')
 	assert out == [u8(0x88), 0]
 }
+
+fn test_close_reason_is_cut_between_characters() {
+	for suffix in ['é', '€', '😀'] {
+		for split in 0 .. suffix.len + 1 {
+			prefix := 'a'.repeat(123 - split)
+			mut out := []u8{}
+			ws_close_frame(mut out, 1000, prefix + suffix + 'x')
+			want := if split == suffix.len { prefix + suffix } else { prefix }
+			assert out[1] == want.len + 2
+			assert out[4..].bytestr() == want
+		}
+	}
+}

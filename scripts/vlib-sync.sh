@@ -9,7 +9,8 @@
 # V's maintainers edit vlib/viltrum too, so the script never throws their work away (what this repo
 # cannot take while it supports V 0.5.3 stays in vlib as a patch in scripts/vlib-patches/):
 # - it stops when a source file there changed after the last sync (the last commit on its v.mod) and
-#   this repo does not have the change: port it first, then sync. FORCE=1 overwrites anyway.
+#   this repo does not have the change: port it first, then sync. FORCE=1 overwrites anyway. A
+#   commit whose change looks different here once ported is listed in scripts/vlib-ported.
 # - the tests there are V's: they keep their own layout (several of ours merged into one file to save
 #   builds), so *_test.v files and tests/ are left alone. The test files this repo changed since that
 #   release are listed at the end, to port by hand.
@@ -70,6 +71,9 @@ if [ -n "$was" ] && [ "${FORCE:-}" != 1 ]; then
 	changed=
 	for f in $(git -C "$v_root" diff --no-renames --name-only "$synced" HEAD -- vlib/viltrum \
 		':(exclude)*_test.v' ':(exclude)vlib/viltrum/tests' ':(exclude)vlib/viltrum/README.md'); do
+		# commits ported by hand, where the code around them differs here
+		git -C "$v_root" log --format=%h --abbrev=9 "$synced..HEAD" -- "$f" |
+			grep -vFf <(cut -d' ' -f1 "$here/scripts/vlib-ported") >/dev/null || continue
 		# a change the new sources have already can be taken back out of them
 		git -C "$v_root" diff --no-renames "$synced" HEAD -- "$f" |
 			patch -s -R -p3 --force --dry-run -d "$tmp/new" >/dev/null 2>&1 || changed+=$f$'\n'

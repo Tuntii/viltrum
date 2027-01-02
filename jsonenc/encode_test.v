@@ -346,6 +346,68 @@ fn test_encoding_allocates_nothing() {
 	assert u64(gc_heap_usage().total_bytes) - before == 0
 }
 
+@[flag]
+enum Perm {
+	read
+	write
+}
+
+struct PermHolder {
+	perm Perm
+}
+
+enum SmallUnsigned as u8 {
+	zero
+}
+
+enum MidUnsigned as u32 {
+	zero
+}
+
+enum SmallSigned as i8 {
+	zero
+}
+
+enum PlainSigned {
+	zero
+}
+
+enum BigSigned as i64 {
+	zero
+}
+
+enum BigUnsigned as u64 {
+	zero
+}
+
+// Several flag bits or a cast number name no single member: the value is written as a
+// number with the sign and the width of the enum's backing type, never as nothing.
+fn test_enum_without_a_member_is_a_number() {
+	assert enc(PermHolder{ perm: .read | .write }) == '{"perm":3}'
+	assert enc(PermHolder{ perm: unsafe { Perm(0) } }) == '{"perm":0}'
+	assert enc(PermHolder{ perm: .write }) == '{"perm":"write"}'
+	small := u8(200)
+	assert enc(unsafe { SmallUnsigned(small) }) == '200'
+	mid := u32(4294967295)
+	assert enc(unsafe { MidUnsigned(mid) }) == '4294967295'
+	negative := -5
+	assert enc(unsafe { SmallSigned(negative) }) == '-5'
+	assert enc(unsafe { PlainSigned(negative) }) == '-5'
+	big := i64(-5000000000)
+	assert enc(unsafe { BigSigned(big) }) == '-5000000000'
+	max := u64(18446744073709551615)
+	assert enc(unsafe { BigUnsigned(max) }) == '18446744073709551615'
+	mut out := []u8{cap: 4096}
+	before := u64(gc_heap_usage().total_bytes)
+	for _ in 0 .. 10000 {
+		unsafe {
+			out.len = 0
+		}
+		encode_into(mut out, unsafe { PlainSigned(negative) })
+	}
+	assert u64(gc_heap_usage().total_bytes) - before == 0
+}
+
 fn test_attributes_allocate_nothing() {
 	w := WithRaw{
 		id:   1

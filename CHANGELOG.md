@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.8](https://github.com/Tuntii/viltrum/compare/v2.20.7...v2.20.8) (2027-01-02)
+
+### Bug Fixes
+
+* take the fixes V's maintainers made in vlib/viltrum ([e27284b](https://github.com/Tuntii/viltrum/commit/e27284b816adc42043e7ee4807beed65ffad3785)), closes [vlang/v#39115](https://github.com/vlang/v/issues/39115) [vlang/v#39115](https://github.com/vlang/v/issues/39115) [vlang/v#38993](https://github.com/vlang/v/issues/38993) [vlang/v#38996](https://github.com/vlang/v/issues/38996) [vlang/v#39513](https://github.com/vlang/v/issues/39513)
+
 ## [2.20.7](https://github.com/Tuntii/viltrum/compare/v2.20.6...v2.20.7) (2026-12-30)
 
 ### Bug Fixes
